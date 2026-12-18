@@ -1,0 +1,332 @@
+name: Build C28-R2 unsigned iOS package
+on:
+  workflow_dispatch:
+  push:
+    branches: [build110-consolidated28]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: c28-source
+jobs:
+  # Validate inventory before starting any expensive Swift regression shard.
+  regression-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cat c28-upload/c28.zip.part-* > "$RUNNER_TEMP/c28-source.zip"
+          echo '27b8ce9ac3f4231d911c09ed35c2b3311af32da17701895bb95382da0a456833  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+          # C28 test-only compatibility repair: preserve the offline boundary and add guarded-record check.
+          python3 - <<'PY'
+          import hashlib, pathlib
+          p = pathlib.Path('c28-source/Tests/run-stage16g2-smoke.sh')
+          data = p.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == 'a9264364a1e9d4437da914db27a831115f582925d42ecf5688349a0910cb5370'
+          old = b"'if loop != nil && !offline' in p"
+          new = b"('let context = loop != nil && !offline\\n        ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil' in p and 'if let context {\\n        segmentContext.record(work: context.work, target: result, warning: interpreterQualityWarning)' in p)"
+          assert data.count(old) == 1
+          corrected = data.replace(old, new)
+          assert hashlib.sha256(corrected).hexdigest() == '2b2bf0e0291cf1a8830292fbb6edc1986c645309abe2cfdee0f61a510687753f'
+          p.write_bytes(corrected)
+          print('Verified C28 test-only repair; production source unmodified.')
+          PY
+      - name: Validate release gates and derive regression matrix
+        id: plan
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Scripts/check-build-dependencies.py
+          matrix=$(python3 Scripts/regression-plan-matrix.py Tests/stage16h-regression-plan.json)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  # Portable regressions run separately from the macOS compilation queue.
+  # A single failed shard blocks the build and retains its own diagnostics.
+  regression:
+    needs: regression-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.regression-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cat c28-upload/c28.zip.part-* > "$RUNNER_TEMP/c28-source.zip"
+          echo '27b8ce9ac3f4231d911c09ed35c2b3311af32da17701895bb95382da0a456833  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+          # C28 test-only compatibility repair: preserve the offline boundary and add guarded-record check.
+          python3 - <<'PY'
+          import hashlib, pathlib
+          p = pathlib.Path('c28-source/Tests/run-stage16g2-smoke.sh')
+          data = p.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == 'a9264364a1e9d4437da914db27a831115f582925d42ecf5688349a0910cb5370'
+          old = b"'if loop != nil && !offline' in p"
+          new = b"('let context = loop != nil && !offline\\n        ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil' in p and 'if let context {\\n        segmentContext.record(work: context.work, target: result, warning: interpreterQualityWarning)' in p)"
+          assert data.count(old) == 1
+          corrected = data.replace(old, new)
+          assert hashlib.sha256(corrected).hexdigest() == '2b2bf0e0291cf1a8830292fbb6edc1986c645309abe2cfdee0f61a510687753f'
+          p.write_bytes(corrected)
+          print('Verified C28 test-only repair; production source unmodified.')
+          PY
+      - name: Run unified portable regression shard
+        run: |
+          swift --version
+          python3 Tests/run-stage13f-regression.py --plan Tests/stage16h-regression-plan.json --offset ${{ matrix.offset }} --limit ${{ matrix.limit }} --jobs 2 --compile-timeout 240 --run-timeout 240 --script-timeout 360 --out "$RUNNER_TEMP/lingua-regression"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        if: always()
+        with:
+          name: LinguaBridge-regression-${{ matrix.offset }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-regression
+          if-no-files-found: warn
+  build:
+    needs: regression
+    runs-on: xcode-27
+    # Soft Xcode deadlines below keep the job alive for diagnostic uploads.
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cat c28-upload/c28.zip.part-* > "$RUNNER_TEMP/c28-source.zip"
+          echo '27b8ce9ac3f4231d911c09ed35c2b3311af32da17701895bb95382da0a456833  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+          # C28 test-only compatibility repair: preserve the offline boundary and add guarded-record check.
+          python3 - <<'PY'
+          import hashlib, pathlib
+          p = pathlib.Path('c28-source/Tests/run-stage16g2-smoke.sh')
+          data = p.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == 'a9264364a1e9d4437da914db27a831115f582925d42ecf5688349a0910cb5370'
+          old = b"'if loop != nil && !offline' in p"
+          new = b"('let context = loop != nil && !offline\\n        ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil' in p and 'if let context {\\n        segmentContext.record(work: context.work, target: result, warning: interpreterQualityWarning)' in p)"
+          assert data.count(old) == 1
+          corrected = data.replace(old, new)
+          assert hashlib.sha256(corrected).hexdigest() == '2b2bf0e0291cf1a8830292fbb6edc1986c645309abe2cfdee0f61a510687753f'
+          p.write_bytes(corrected)
+          print('Verified C28 test-only repair; production source unmodified.')
+          PY
+      - name: Record actual ARM64 Xcode and SDK
+        id: sdk
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          sim_sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          printf 'iphoneos=%s iphonesimulator=%s\n' "$sdk" "$sim_sdk"
+          [[ $(uname -m) == arm64 ]]
+          [[ ${sdk%%.*} -ge 27 && "$sdk" == "$sim_sdk" ]]
+          df -h "$RUNNER_TEMP"
+      - name: Run portable XCTest queue tests
+        id: portable
+        timeout-minutes: 8
+        run: swift test
+      - name: Verify release package policy and extension wiring
+        id: policy
+        timeout-minutes: 8
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-ios-sdk-preflight.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+      - name: Install bounded Xcode driver and prioritize iPhone compilation
+        id: prepare
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Change only the CI build driver, after the exact source/policy checks.
+          # Keep the actual source, project, signing, dependencies and test selection intact.
+          python3 - <<'PY2'
+          import hashlib, pathlib
+          p = pathlib.Path('Scripts/build-ios.sh')
+          data = p.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == '82799c1c0ec0b6b55429a428a749b56f6cd4cdfcdb80c3d2e6cbdbfeacea0feb'
+          lines = data.splitlines(keepends=True)
+          sim = [i for i, line in enumerate(lines) if line.startswith(b'xcodebuild -project ') and b'-sdk iphonesimulator' in line]
+          device = [i for i, line in enumerate(lines) if line.startswith(b'xcodebuild -project ') and b'-sdk iphoneos' in line]
+          assert len(sim) == len(device) == 1 and device[0] == sim[0] + 1
+          lines[sim[0]], lines[device[0]] = lines[device[0]], lines[sim[0]]
+          p.write_bytes(b''.join(lines))
+          print('Device-first CI build order; both builds and all original package checks remain mandatory.')
+          PY2
+          bash -n Scripts/build-ios.sh
+          mkdir -p "$RUNNER_TEMP/c28-tools" "$RUNNER_TEMP/c28-ci"
+          real_xcode=$(command -v xcodebuild)
+          [[ "$real_xcode" = /* && -x "$real_xcode" ]]
+          printf 'C28_REAL_XCODEBUILD=%s\n' "$real_xcode" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/c28-tools/xcodebuild" <<'PY2'
+          #!/usr/bin/env python3
+          import os, signal, subprocess, sys, time
+
+          args = sys.argv[1:]
+          real = os.environ['C28_REAL_XCODEBUILD']
+          if args and args[-1] in ('build', 'test'):
+              action = args[-1]
+              limit = 25 * 60 if action == 'test' else 20 * 60
+              # Keep all reviewed Xcode arguments; append a timing summary only.
+              args = args[:-1] + ['-showBuildTimingSummary', action]
+          elif '-resolvePackageDependencies' in args:
+              action, limit = 'resolve', 5 * 60
+          else:
+              os.execv(real, [real, *args])
+          start = time.monotonic()
+          print(f'[C28 watchdog] {action}: deadline {limit:g}s', file=sys.stderr, flush=True)
+          child = subprocess.Popen([real, *args], start_new_session=True)
+
+          def stop_group():
+              try:
+                  os.killpg(child.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+              try:
+                  child.wait(timeout=10)
+              except subprocess.TimeoutExpired:
+                  pass
+              # Xcode can exit before a compiler child. Kill residual group members too.
+              try:
+                  os.killpg(child.pid, signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
+              child.wait()
+
+          def interrupted(signum, _frame):
+              stop_group()
+              raise SystemExit(128 + signum)
+
+          for sig in (signal.SIGTERM, signal.SIGINT):
+              signal.signal(sig, interrupted)
+          code = None
+          while code is None:
+              elapsed = time.monotonic() - start
+              if elapsed >= limit:
+                  print(f'[C28 watchdog] {action} timed out after {elapsed:.1f}s; terminating Xcode process group', file=sys.stderr, flush=True)
+                  stop_group()
+                  code = 124
+                  break
+              try:
+                  code = child.wait(timeout=min(60, limit - elapsed))
+              except subprocess.TimeoutExpired:
+                  # Only record process names, CPU and runtime, never full command arguments or environment.
+                  print(f'[C28 watchdog] {action} still running: {time.monotonic()-start:.1f}s', file=sys.stderr, flush=True)
+                  try:
+                      snapshot = subprocess.run(['ps', '-ax', '-o', 'pid=,ppid=,%cpu=,etime=,comm='], capture_output=True, text=True, timeout=5, check=False)
+                      for line in snapshot.stdout.splitlines():
+                          if any(name in line for name in ('swift-frontend', 'swiftc', 'xcodebuild', 'XCBBuildService', 'Simulator')):
+                              print(line, file=sys.stderr, flush=True)
+                  except (OSError, subprocess.TimeoutExpired):
+                      print('[C28 watchdog] process snapshot unavailable', file=sys.stderr, flush=True)
+          print(f'[C28 watchdog] {action} exit={code} elapsed={time.monotonic()-start:.1f}s', file=sys.stderr, flush=True)
+          sys.exit(code if code >= 0 else 128 - code)
+          PY2
+          chmod 755 "$RUNNER_TEMP/c28-tools/xcodebuild"
+          python3 -m py_compile "$RUNNER_TEMP/c28-tools/xcodebuild"
+          printf '%s\n' "$RUNNER_TEMP/c28-tools" >> "$GITHUB_PATH"
+      - name: Compile iPhone first, then simulator; validate private unsigned candidate
+        id: standard
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/build-ios.sh "$RUNNER_TEMP/lingua-build" 2>&1 | tee "$RUNNER_TEMP/c28-ci/standard.log"
+          shasum -a 256 "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa" > "$RUNNER_TEMP/c28-ci/unsigned-ipa.sha256"
+      - name: Preserve standard build diagnostics before any native test
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-standard-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/standard.log
+            ${{ runner.temp }}/c28-ci/unsigned-ipa.sha256
+            ${{ runner.temp }}/lingua-build/*.log
+            ${{ runner.temp }}/lingua-build/*.txt
+            ${{ runner.temp }}/lingua-build/simulator.xcresult
+            ${{ runner.temp }}/lingua-build/device.xcresult
+          if-no-files-found: warn
+      - name: Reclaim standard build scratch after diagnostics (keep candidate)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/lingua-build/derived-simulator" "$RUNNER_TEMP/lingua-build/derived-device" "$RUNNER_TEMP/lingua-build/source-packages" "$RUNNER_TEMP/lingua-build/package"
+          df -h "$RUNNER_TEMP"
+      - name: Run native iOS XCTest on an available simulator (25-minute deadline)
+        id: native
+        if: ${{ !cancelled() && steps.standard.outcome == 'success' }}
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/test-ios.sh "$RUNNER_TEMP/lingua-native-tests" 2>&1 | tee "$RUNNER_TEMP/c28-ci/native.log"
+      - name: Preserve native XCTest diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-native-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/native.log
+            ${{ runner.temp }}/lingua-native-tests/*.log
+            ${{ runner.temp }}/lingua-native-tests/*.txt
+            ${{ runner.temp }}/lingua-native-tests/*.json
+            ${{ runner.temp }}/lingua-native-tests/native-tests.xcresult
+          if-no-files-found: warn
+      - name: Reclaim native test scratch after diagnostics
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/lingua-native-tests/derived-tests" "$RUNNER_TEMP/lingua-native-tests/source-packages"
+          df -h "$RUNNER_TEMP"
+      - name: Compile experimental ScreenCaptureKit separately (no IPA)
+        id: experimental
+        if: ${{ !cancelled() && steps.standard.outcome == 'success' }}
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Tests/check-stage16e7-native-sdk.sh "$RUNNER_TEMP/lingua-sck-check" 2>&1 | tee "$RUNNER_TEMP/c28-ci/experimental.log"
+      - name: Preserve experimental ScreenCaptureKit diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-experimental-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/experimental.log
+            ${{ runner.temp }}/lingua-sck-check/*.log
+            ${{ runner.temp }}/lingua-sck-check/*.txt
+            ${{ runner.temp }}/lingua-sck-check/*.xcresult
+          if-no-files-found: warn
+      - name: Confirm every required gate passed before IPA publication
+        if: ${{ success() && steps.sdk.outcome == 'success' && steps.portable.outcome == 'success' && steps.policy.outcome == 'success' && steps.prepare.outcome == 'success' && steps.standard.outcome == 'success' && steps.native.outcome == 'success' && steps.experimental.outcome == 'success' }}
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa"
+          shasum -a 256 -c "$RUNNER_TEMP/c28-ci/unsigned-ipa.sha256"
+          unzip -tq "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa"
+      - name: Upload unsigned IPA only after all gates pass
+        if: ${{ success() && steps.release.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-unsigned-IPA-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-build/LinguaBridge_unsigned.ipa
+          if-no-files-found: error
