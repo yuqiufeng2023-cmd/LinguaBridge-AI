@@ -1,0 +1,2664 @@
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12ASmoke.swift | SHA256: 77a787af8ac7fa3c7d3d35fd8ad0e2805c67bb6fa61fc6852b5c2715adc80616 | BYTES: 2233 =====
+import Foundation
+@main struct Fix12ASmoke {
+  static func main() throws {
+    var count = 0
+    func check(_ value: Bool, _ label: String) { precondition(value, label); count += 1 }
+    let local = Provider(name: "Local", base: "http://192.168.1.10:11434/v1", model: "local-model", mode: .localChat)
+    let https = Provider(name: "Local TLS", base: "https://192.168.1.10:11434/v1", model: "local-model", mode: .localChat)
+    let cloud = Provider(name: "Cloud", base: "https://api.openai.com/v1", model: "gpt-4o", mode: .chat)
+    let secret = "test-secret-12345"
+    for p in [local, https, cloud] {
+      check(!TranslationAPI.canAuthenticate(p, key: nil), "unavailable must fail closed")
+    }
+    check(TranslationAPI.canAuthenticate(local, key: ""), "keyless HTTP allowed")
+    check(TranslationAPI.canAuthenticate(https, key: ""), "keyless HTTPS allowed")
+    check(!TranslationAPI.canAuthenticate(cloud, key: ""), "cloud requires key")
+    check(!TranslationAPI.canAuthenticate(local, key: secret), "HTTP cannot send key")
+    check(TranslationAPI.canAuthenticate(https, key: secret), "TLS key allowed")
+    check(TranslationAPI.canAuthenticate(cloud, key: secret), "cloud key allowed")
+    check(try CredentialAccess.require("") == "", "absent remains empty")
+    check(try CredentialAccess.require(secret) == secret, "available preserved")
+    do { _ = try CredentialAccess.require(nil); preconditionFailure("unavailable accepted") }
+    catch { check(!error.localizedDescription.contains(secret), "safe failure") }
+    let keyless = try RegionCloudConfiguration(provider: local, key: "")
+    check(keyless.matches(provider: local, key: ""), "keyless cached authorization")
+    check(!keyless.matches(provider: local, key: nil), "unavailable invalidates cached authorization")
+    check(!keyless.matches(provider: local, key: secret), "credential changed")
+    let keyed = try RegionCloudConfiguration(provider: cloud, key: secret)
+    check(keyed.matches(provider: cloud, key: secret), "same credential")
+    check(!keyed.matches(provider: cloud, key: nil), "keyed unavailable")
+    check(!keyed.matches(provider: cloud, key: ""), "deleted credential")
+    print("PASS \(count) credential availability assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12BSmoke.swift | SHA256: d87a90b531c9cd2ffbe6dac2e6f62f2f608d2a1dbd5a9837078bc247152dc91b | BYTES: 4101 =====
+import Foundation
+@main struct Fix12BSmoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); count += 1 }
+    let bad: [Double] = [.nan, .infinity, -.infinity]
+    for value in bad {
+      check(SafeNumericPreference.font(value) == 23, "invalid font")
+      check(SafeNumericPreference.bounded(value, in: 0.1...1, fallback: 0.8) == 0.8, "invalid opacity")
+      check(OCRNormalizedBox(x: value, bottom: 0.2, width: 0.1, height: 0.1) == nil, "invalid x")
+      check(OCRNormalizedBox(x: 0.2, bottom: value, width: 0.1, height: 0.1) == nil, "invalid y")
+      check(OCRNormalizedBox(x: 0.2, bottom: 0.2, width: value, height: 0.1) == nil, "invalid width")
+      check(OCRNormalizedBox(x: 0.2, bottom: 0.2, width: 0.1, height: value) == nil, "invalid height")
+    }
+    check(SafeNumericPreference.font(.greatestFiniteMagnitude) == 40, "huge font")
+    check(SafeNumericPreference.font(-.greatestFiniteMagnitude) == 16, "negative huge font")
+    check(SafeNumericPreference.font(24.5) == 24.5, "valid font")
+    check(SafeNumericPreference.bounded(.nan, in: 1...3, fallback: 1.5) == 1.5, "silence")
+    check(SafeNumericPreference.bounded(2, in: 0.8...1.2, fallback: 1) == 1.2, "pitch")
+    let supported = ["en-US", "zh-Hant", "zh-Hans", "it-IT", "pt-BR", "pt", "ja-JP"]
+    check(ImageOCRLanguagePolicy.select(["it-IT", "zh-CN"], supported: supported) == ["it-IT", "zh-Hans", "en-US"], "priority and dedup")
+    check(ImageOCRLanguagePolicy.select(["zh-TW", "it-IT"], supported: supported) == ["zh-Hant", "it-IT", "en-US"], "traditional without simplified default")
+    check(ImageOCRLanguagePolicy.select(["zh-TW"], supported: ["zh-Hans"]).isEmpty, "no script substitution")
+    check(ImageOCRLanguagePolicy.match("zh-Hans", supported: ["zh-Hant"]) == nil, "no reverse substitution")
+    check(ImageOCRLanguagePolicy.match("PT_pt", supported: supported) == "pt", "generic before region")
+    check(ImageOCRLanguagePolicy.match("zh_HK", supported: supported) == "zh-Hant", "script alias")
+    check(ImageOCRLanguagePolicy.match("JA_jp", supported: supported) == "ja-JP", "normalized tag")
+    check(ImageOCRLanguagePolicy.select(["it-IT"], supported: []).isEmpty, "no fabricated support")
+    check(ImageOCRLanguagePolicy.select([], supported: supported) == ["zh-Hans", "it-IT", "en-US"], "default priorities")
+    check(ImageOCRLanguagePolicy.select(["ja-JP"], supported: ["ja-JP"]) == ["ja-JP"], "other languages")
+    check(ImageOCRLanguagePolicy.select(["zh-CN", "zh-TW"], supported: supported) == ["zh-Hans", "zh-Hant", "it-IT", "en-US"], "explicit both scripts")
+    check(ImageOCRLanguagePolicy.match("zh", supported: ["zh-Hans"]) == nil, "ambiguous script")
+    let top = OCRNormalizedBox(x: 0.2, bottom: 0.8, width: 0.3, height: 0.1)!
+    let lower = OCRNormalizedBox(x: 0.2, bottom: 0.1, width: 0.3, height: 0.1)!
+    check(top.row > lower.row, "top-to-bottom ordering")
+    check(abs(top.y - 0.1) < 1e-12, "coordinate origin")
+    let clip = OCRNormalizedBox(x: -0.02, bottom: 0.95, width: 0.22, height: 0.1)!
+    check(clip.x == 0 && clip.y == 0 && abs(clip.width - 0.2) < 1e-12 && abs(clip.height - 0.05) < 1e-12, "edge clipping")
+    check(OCRNormalizedBox(x: 1, bottom: 0.5, width: 0.1, height: 0.1) == nil, "outside")
+    check(OCRNormalizedBox(x: 0, bottom: 0, width: -.leastNonzeroMagnitude, height: 1) == nil, "negative width")
+    check(OCRNormalizedBox(x: 0, bottom: 0, width: .greatestFiniteMagnitude, height: 1) == nil, "huge width")
+    check(OCRNormalizedBox(x: .greatestFiniteMagnitude, bottom: 0, width: 1, height: 1) == nil, "huge coordinate")
+    for i in 0..<1000 {
+      let x = Double(i % 100) / 100, bottom = Double(i / 100) / 10
+      let box = OCRNormalizedBox(x: x, bottom: bottom, width: 0.1, height: 0.1)!
+      check((0...100).contains(box.row), "safe quantization")
+      check(box.x >= 0 && box.y >= 0 && box.x + box.width <= 1.000000000001 && box.y + box.height <= 1.000000000001, "bounded overlay")
+    }
+    print("PASS \(count) numeric, language, and geometry assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12CSmoke.swift | SHA256: 5b47a9947f73bc1ccfb4109004a5f01daafd4d656f9a18d7a61753a02e7ad4fe | BYTES: 2771 =====
+import Foundation
+@main struct Fix12CSmoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); count += 1
+    }
+    for input in [8_000.0, 16_000, 24_000, 44_100, 48_000, 96_000, 192_000, 384_000] {
+      for output in [16_000.0, 24_000, 48_000] {
+        for frames: UInt32 in [1, 128, 480, 1024, 4096, 8192] {
+          let expected = UInt32(ceil(Double(frames) * output / input)) + 32
+          check(LiveAudioGeometry.conversionCapacity(frames: frames, inputRate: input, outputRate: output) == expected, "normal capacity unchanged")
+        }
+      }
+    }
+    for bad in [Double.nan, .infinity, -.infinity, 0, -1, 0.00001, 7_999, 384_001, Double.greatestFiniteMagnitude] {
+      check(LiveAudioGeometry.conversionCapacity(frames: 1024, inputRate: bad, outputRate: 24_000) == nil, "invalid input")
+      check(LiveAudioGeometry.conversionCapacity(frames: 1024, inputRate: 48_000, outputRate: bad) == nil, "invalid output")
+    }
+    for frames: UInt32 in [0, 384_001, UInt32.max] {
+      check(LiveAudioGeometry.conversionCapacity(frames: frames, inputRate: 48_000, outputRate: 24_000) == nil, "invalid frames")
+    }
+    check(LiveAudioGeometry.conversionCapacity(frames: 384_000, inputRate: 8_000, outputRate: 48_000) == nil, "scaled cap")
+    check(LiveAudioGeometry.conversionCapacity(frames: 384_000, inputRate: 48_000, outputRate: 48_000) == 384_032, "exact cap")
+    for bad in [Double.nan, .infinity, -.infinity] {
+      check(MediaPlaybackClock.seekPosition(milliseconds: bad, durationMS: 1000) == nil, "invalid seek")
+      check(MediaPlaybackClock.confirmedPosition(seconds: bad, ready: true, durationMS: 1000) == nil, "invalid clock")
+    }
+    for ms in 0...1000 {
+      check(MediaPlaybackClock.seekPosition(milliseconds: Double(ms), durationMS: 1000) == ms, "normal seek")
+    }
+    check(MediaPlaybackClock.seekPosition(milliseconds: -1, durationMS: 1000) == 0, "negative seek")
+    check(MediaPlaybackClock.seekPosition(milliseconds: .greatestFiniteMagnitude, durationMS: 1000) == 1000, "large seek")
+    check(MediaPlaybackClock.seekPosition(milliseconds: Double(Int.max), durationMS: Int.max) == Int.max, "integer boundary")
+    check(MediaPlaybackClock.seekPosition(milliseconds: 12.9, durationMS: 1000) == 12, "fractional seek")
+    check(MediaPlaybackClock.seekPosition(milliseconds: 0, durationMS: 0) == nil, "missing duration")
+    check(MediaPlaybackClock.confirmedPosition(seconds: 10, ready: false, durationMS: 1000) == nil, "unready clock")
+    check(MediaPlaybackClock.confirmedPosition(seconds: .greatestFiniteMagnitude, ready: true, durationMS: 1000) == nil, "overflowing clock")
+    print("PASS \(count) portable assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12DSmoke.swift | SHA256: fb5b4cd86b74f942cd532e919af41ce6dedf2bad28e9830b69e13331d33aad0f | BYTES: 2249 =====
+import Foundation
+
+@main struct Build110Stage16I4Fix12DSmoke {
+  static func main() throws {
+    var checks = 0
+    func check(_ condition: Bool) { precondition(condition); checks += 1 }
+    let loss = LiveCaptureLoss()
+    check(loss.recordCaptured(Int.max - 1)); check(!loss.recordCaptured(2))
+    check(!loss.recordCaptured(-1)); check(loss.accounting.captured == Int.max - 1)
+    check(loss.recordTransmitted(Int.max)); check(!loss.recordTransmitted(1))
+    check(!loss.recordTransmitted(-1)); check(loss.accounting.transmitted == Int.max)
+    let frames = LiveCaptureLoss()
+    check(frames.observeInput(sampleTime: 0, frames: Int.max, sampleRate: 48_000))
+    check(!frames.observeInput(sampleTime: Int64.max, frames: 1, sampleRate: 48_000))
+    check(frames.accounting.inputFrames == Int.max)
+    let timestamps = LiveCaptureLoss()
+    check(!timestamps.observeInput(sampleTime: Int64.max, frames: 1, sampleRate: 48_000))
+    for i in 0..<1000 {
+      let a = LiveCaptureLoss()
+      check(a.recordCaptured(i * 480)); check(a.recordTransmitted(i * 480))
+      check(a.accounting.captured == a.accounting.transmitted)
+    }
+    for (a,b) in [(0,0), (10,9), (-1,10), (Int.min,Int.max), (0,Int.max), (0,12_001)] {
+      do {
+        _ = try LiveVideoWindow(startMS: a, endMS: b).ownedWord(start: 0, duration: 0.1, extraction: 0..<15_000)
+        preconditionFailure("accepted invalid window")
+      } catch MediaSubtitleError.invalidTimeline { checks += 1 }
+    }
+    for a in [0, 1000, 12_000, Int.max - 12_000] {
+      let w = LiveVideoWindow(startMS: a, endMS: a + 12_000)
+      let r = w.recognitionRange(total: w.endMS)
+      let offset = Double(a - r.lowerBound) / 1000
+      let word = try w.ownedWord(start: offset + 0.2, duration: 0.3, extraction: r)
+      check(word?.start == 0.2); check(word?.duration == 0.3)
+    }
+    for i in 1...8 { check(RegionBroadcastRasterBudget.orientationCode(Double(i)) == UInt32(i)) }
+    for value in [Double.nan, .infinity, -.infinity, -1, 0, 9, 1.5, 4294967297, -4294967295, Double.greatestFiniteMagnitude] {
+      check(RegionBroadcastRasterBudget.orientationCode(value) == nil)
+    }
+    print("PASS Fix12D: \(checks) assertions (checked capture counters, word ranges, orientation metadata)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12ESmoke.swift | SHA256: 27ee6ff84ed38693ef719b2b289adf0a077dae75ed55abd346fe75d4b3652092 | BYTES: 5875 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// No real API calls: URLProtocol intercepts every request.
+final class Fix12EFixture: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() {
+    guard let url = request.url else { return }
+    let path = url.lastPathComponent
+    let status: Int
+    let text: String
+    var headers = ["Content-Type":"application/json"]
+    switch path {
+    case "milliseconds": status = 429; text = #"{"error":{"code":"rate_limit_exceeded"}}"#; headers["retry-after-ms"] = "3000"
+    case "conflict": status = 503; text = #"{"error":{"code":"server_is_overloaded"}}"#; headers["Retry-After"] = "3"; headers["retry-after-ms"] = "100"
+    case "valid": status = 503; text = #"{"error":{"code":"server_is_overloaded"}}"#; headers["retry-after-ms"] = "1000"
+    case "html": status = 503; text = "<html>Bad gateway</html>"; headers["Content-Type"] = "text/html"
+    case "empty": status = 503; text = ""
+    case "malformed": status = 503; text = #"{"error":{"code":"server_is_overloaded""#
+    case "quota": status = 429; text = #"{"error":{"code":"rate_limit_exceeded","type":"insufficient_quota"}}"#; headers["retry-after-ms"] = "0"
+    case "ok": status = 200; text = #"{"message":"ok"}"#
+    default: fatalError("unexpected fixture route")
+    }
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:headers)!, cacheStoragePolicy:.notAllowed)
+    client?.urlProtocol(self, didLoad: Data(text.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+@main struct Fix12ESmoke {
+  static func main() async throws {
+    var count = 0
+    func check(_ actual: TranslationRecovery, _ expected: TranslationRecovery, _ label: String) {
+      guard actual == expected else { print("FAIL \(label): \(actual) expected \(expected)"); exit(1) }
+      count += 1
+    }
+    let providers: [Provider] = [
+      .init(name:"OpenAI",base:"https://api.openai.com/v1",model:"fixture",mode:.chat),
+      .init(name:"Gemini",base:"https://generativelanguage.googleapis.com/v1beta",model:"fixture",mode:.gemini),
+      .init(name:"DeepSeek",base:"https://api.deepseek.com/v1",model:"fixture",mode:.chat),
+      .init(name:"Claude",base:"https://api.anthropic.com/v1",model:"fixture",mode:.claude),
+      .init(name:"Proxy",base:"https://fixture.invalid/v1",model:"fixture",mode:.chat)
+    ]
+    let now = Date(timeIntervalSince1970:0)
+    for p in providers {
+      func classify(_ status:Int,_ error:[String:Any]?,_ headers:[String:String] = [:]) -> TranslationRecovery {
+        TranslationRecovery.response(HTTPURLResponse(url:URL(string:p.base)!,statusCode:status,httpVersion:nil,headerFields:headers),remoteError:error,provider:p,now:now)
+      }
+      for status in [429,503] {
+        let error = ["code":status == 429 ? "rate_limit_exceeded" : "server_is_overloaded"]
+        for (value, wanted) in [("0",TranslationRecovery.retry),("1",.retry),("999",.retry),("1000",.retry),(" 1000 ",.retry),("0001",.retry),("1001",.pause),("3000",.pause),("-1",.pause),("+1",.pause),("1.5",.pause),("NaN",.pause),("inf",.pause),("1e3",.pause),("1, 2",.pause),("",.pause),(String(repeating:"9",count:100),.pause),("１０００",.pause)] {
+          check(classify(status,error,["retry-after-ms":value]),wanted,"\(p.name) \(status) ms \(value)")
+        }
+        for (seconds,milliseconds,wanted) in [("0","3000",TranslationRecovery.pause),("3","0",.pause),("1","1000",.retry),("bad","0",.pause),("0","bad",.pause),("Thu, 01 Jan 1970 00:00:02 GMT","0",.pause),("Thu, 01 Jan 1970 00:00:01 GMT","1000",.retry)] {
+          check(classify(status,error,["Retry-After":seconds,"retry-after-ms":milliseconds]),wanted,"combined hints")
+        }
+        for (value,wanted) in [("true",TranslationRecovery.retry),(" TRUE ",.retry),("false",.pause),(" FALSE ",.pause),("true, false",.pause),("",.pause),("unknown",.pause)] {
+          check(classify(status,error,["x-should-retry":value]),wanted,"veto")
+        }
+        check(classify(status,["code":"rate_limit_exceeded","type":"insufficient_quota"],["x-should-retry":"true","retry-after-ms":"0"]),.pause,"quota overrides hints")
+      }
+      for error: [String:Any]? in [nil,[:],["code":""],["type":"  "],["message":"busy"],["code":503]] {
+        check(classify(503,error),.singleFailure,"missing machine-readable rejection")
+      }
+      check(classify(503,["status":"UNAVAILABLE"]),.retry,"structured overload")
+      check(classify(503,nil,["retry-after-ms":"9000"]),.pause,"ambiguous overload with long wait")
+      for status in [408,409,500,502,504] { check(classify(status,["code":"rate_limit_exceeded"],["x-should-retry":"true"]),.singleFailure,"no broad replay") }
+      check(classify(402,nil,["x-should-retry":"true"]),.pause,"balance")
+    }
+    let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [Fix12EFixture.self]
+    let session = URLSession(configuration:cfg); defer { session.invalidateAndCancel() }
+    let api = TranslationAPI(provider:providers[0],key:"fixture-never-sent",session:session)
+    for (route,wanted) in [("milliseconds",TranslationRecovery.pause),("conflict",.pause),("valid",.retry),("html",.singleFailure),("empty",.singleFailure),("malformed",.singleFailure),("quota",.pause)] {
+      do { _ = try await api.request(route,body:[:]); fatalError("error accepted") }
+      catch let error as AppError { check(error.recovery,wanted,"production HTTP \(route)") }
+    }
+    let result = try await api.request("ok",body:[:]); precondition(result["message"] as? String == "ok"); count += 1
+    print("PASS Fix12E: \(count) classifier and intercepted HTTP assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12FSmoke.swift | SHA256: 7a30f9a3a5b309c0c49bf63b02d909ae731365ce77b8d174863621fe287f88d6 | BYTES: 5152 =====
+import Foundation
+@main struct Fix12FSmoke {
+  static func main() throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) { precondition(condition(), label); checks += 1 }
+    func rejects(_ mode: Provider.Mode, _ payload: String) {
+      var s = TranslationStreamAccumulator(mode: mode, key: "")
+      do { try s.accept(payload); fatalError("accepted malformed event: \(payload)") } catch { checks += 1 }
+    }
+    let c = Provider(name: "Claude", base: "https://example.org/v1", model: "m", mode: .claude)
+    let o = Provider(name: "OpenAI", base: "https://example.org/v1", model: "m", mode: .chat)
+    let g = Provider(name: "Gemini", base: "https://example.org/v1", model: "m", mode: .gemini)
+    func receipt(_ p: Provider, _ u: [String: Any]) -> UsageReceipt { .parse(provider: p, json: ["usage": u]) }
+    let r = receipt(c, ["input_tokens":50,"cache_creation_input_tokens":20,"cache_read_input_tokens":100,"output_tokens":10])
+    check(r.input == 170 && r.output == 10, "Claude cache accounting")
+    for i in 0..<100 {
+      check(receipt(c,["input_tokens":i,"cache_creation_input_tokens":i*2,"cache_read_input_tokens":i*3]).input == i*6, "cache sum")
+    }
+    for bad: Any in [true, -1, 0.5, "1", Int.max] { check(receipt(c,["input_tokens":1,"cache_read_input_tokens":bad]).input == nil, "invalid cache") }
+    check(receipt(c,["input_tokens":UsageReceipt.maximumTokenCount,"cache_read_input_tokens":1]).input == nil,"cache cap")
+    check(receipt(c,["input_tokens":12,"cache_creation_input_tokens":NSNull()]).input == 12,"null cache")
+    check(receipt(o,["prompt_tokens":100,"cache_read_input_tokens":80]).input == 100,"no double count OpenAI")
+    check(receipt(g,["promptTokenCount":100,"cachedContentTokenCount":80,"candidatesTokenCount":10,"thoughtsTokenCount":5]).input == 100,"no double count Gemini")
+    let large = receipt(c,["input_tokens":1_000_000,"output_tokens":0])
+    check(UsageReceipt.aggregateEstimate([large,large],inputRate:1e308,outputRate:0) == nil,"aggregate overflow")
+    check(UsageReceipt.aggregateEstimate([large,r],inputRate:Double.greatestFiniteMagnitude,outputRate:Double.greatestFiniteMagnitude) == nil,"overflow not silently omitted")
+    check(UsageReceipt.aggregateEstimate([r,r],inputRate:2,outputRate:10).map{abs($0 - 0.00088) < 1e-12} == true,"normal cost")
+    check(UsageReceipt.aggregateEstimate([receipt(c,[:])],inputRate:1,outputRate:1) == nil,"unknown cost")
+    check(UsageReceipt.aggregateEstimate([r,receipt(c,[:])],inputRate:2,outputRate:10) == r.estimate(inputRate:2,outputRate:10),"incomplete skipped")
+    for raw in [#"{"type":"response.output_text.delta","delta":42}"#, #"{"type":"response.output_text.delta"}"#] { rejects(.responses,raw) }
+    for raw in [#"{"choices":{}}"#, #"{"choices":[{"index":"0","delta":{"content":"x"}}]}"#, #"{"choices":[{"index":false,"delta":{"content":"x"}}]}"#, #"{"choices":[{"delta":42}]}"#, #"{"choices":[{"delta":{},"finish_reason":42}]}"#] { rejects(.chat,raw) }
+    for raw in [#"{"type":"content_block_delta","delta":{"type":"text_delta","text":42}}"#, #"{"type":"content_block_start","content_block":{"type":"text"}}"#, #"{"type":"content_block_delta","delta":[]}"#, #"{"type":"message_delta","delta":{"stop_reason":42}}"#] { rejects(.claude,raw) }
+    for raw in [#"{"candidates":{}}"#, #"{"candidates":[{"index":false}]}"#, #"{"candidates":[{"content":{"parts":{}}}]}"#, #"{"candidates":[{"content":42}]}"#, #"{"candidates":[{"finishReason":false}]}"#] { rejects(.gemini,raw) }
+    var chat = TranslationStreamAccumulator(mode:.chat,key:"")
+    try chat.accept(#"{"choices":[{"index":0,"delta":{"content":"Ciao"},"finish_reason":null}]}"#)
+    try chat.accept(#"{"choices":[{"delta":{},"finish_reason":"stop"}]}"#)
+    try chat.accept(#"{"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":1}}"#)
+    try chat.accept("[DONE]"); let text = try chat.result(); check(text == "Ciao","valid chat")
+    check(UsageReceipt.parse(provider:o,json:chat.usageEnvelope).input == 10,"usage-only chunk")
+    var claude = TranslationStreamAccumulator(mode:.claude,key:"")
+    try claude.accept(#"{"type":"message_start","message":{"usage":{"input_tokens":50,"cache_creation_input_tokens":20,"cache_read_input_tokens":100,"output_tokens":1}}}"#)
+    try claude.accept(#"{"type":"content_block_start","content_block":{"type":"text","text":""}}"#)
+    try claude.accept(#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Ciao"}}"#)
+    try claude.accept(#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":10}}"#)
+    do { try claude.accept(#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"late"}}"#); fatalError("late text accepted") } catch { checks += 1 }
+    try claude.accept(#"{"type":"message_stop"}"#)
+    let final = try claude.result(); check(final == "Ciao","valid Claude")
+    let u = UsageReceipt.parse(provider:c,json:claude.usageEnvelope); check(u.input == 170 && u.output == 10,"cumulative usage not added twice")
+    print("PASS: \(checks) assertions: malformed SSE, cache accounting, finite aggregate estimates")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12GComparisonSmoke.swift | SHA256: c17ec6518ceaea6092420bdb6d81f53b4608b5248001386ed142dca9352b5bac | BYTES: 2589 =====
+// Compiled in the same file as the exact CompareSlot/RunContext/Job declarations extracted from Extras.swift.
+@main struct Fix12GComparisonSmoke {
+  static func main() throws {
+    let suite = "LinguaBridge.Fix12G.Compare.\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let p = Provider(name: "Local", base: "http://192.168.1.1:11434/v1", model: "m", mode: .localChat)
+    let a = CompareSlot(providerID: p.id)
+    let b = CompareSlot(providerID: p.id, model: "m2")
+    let prefs = TranslationPreferences.Snapshot(defaults: defaults)
+    let revision = UUID()
+    let original = CompareRunContext(source: "ciao", fromID: "it-IT", toID: "zh-CN", slots: [a,b], providers: [p], writable: true, prompt: "P1", preferences: prefs, credentialRevision: revision)
+    var count = 0
+    func check(_ condition: Bool) { precondition(condition); count += 1 }
+    func context(source: String = "ciao", from: String = "it-IT", to: String = "zh-CN", slots: [CompareSlot] = [a,b], providers: [Provider] = [p], writable: Bool = true, prompt: String = "P1", preferences: TranslationPreferences.Snapshot = prefs, credentialRevision: UUID = revision) -> CompareRunContext {
+      .init(source: source, fromID: from, toID: to, slots: slots, providers: providers, writable: writable, prompt: prompt, preferences: preferences, credentialRevision: credentialRevision)
+    }
+    check(original == context()); check(original != context(credentialRevision: UUID()))
+    check(original != context(source: "grazie")); check(original != context(from: "en-US")); check(original != context(to: "en-US"))
+    check(original != context(slots: [b,a])); var changed = b; changed.model = "m3"; check(original != context(slots: [a,changed]))
+    changed = b; changed.useApple = true; check(original != context(slots: [a,changed]))
+    var updated = p; updated.model = "m4"; check(original != context(providers: [updated]))
+    check(original != context(writable: false)); check(original != context(prompt: "P2"))
+    defaults.set("business", forKey: TranslationPreferences.sceneKey)
+    defaults.set("ciao = 你好", forKey: TranslationPreferences.glossaryKey)
+    let newer = TranslationPreferences.Snapshot(defaults: defaults)
+    check(original.preferences == prefs); check(original != context(preferences: newer))
+    let elapsed = CompareJob.elapsed(ContinuousClock.now); check(elapsed.isFinite && elapsed >= 0)
+    print("PASS Fix12G: \(count) comparison snapshot and elapsed time assertions (production declarations, no native UI)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12GComparisonSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12GSmoke.swift | SHA256: bb45365f33ee118897a981d9f8424c89c19ee0b7dc0bc98437c30889304d7e82 | BYTES: 4409 =====
+import Foundation
+
+@main struct Fix12GSmoke {
+  static func main() async throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.Fix12G.\(UUID())"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: dir); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: dir, defaults: defaults)
+    var count = 0
+    func check(_ condition: Bool, _ message: String) {
+      precondition(condition, message); count += 1
+    }
+    let a = Entry(original: "ciao", translated: "你好", from: "it", to: "zh", model: "a")
+    let b = Entry(original: "grazie", translated: "谢谢", from: "it", to: "zh", model: "b")
+    defaults.set("not data", forKey: "history")
+    do { _ = try HistoryTools.load(in: storage); fatalError("bad legacy accepted") } catch { count += 1 }
+    check(defaults.string(forKey: "history") == "not data", "legacy preserved")
+    check(!fm.fileExists(atPath: storage.url("history").path), "no file created")
+    do { _ = try HistoryTools.commit([a], previous: [], in: storage); fatalError("bad legacy overwritten") } catch is HistoryConflictError { count += 1 }
+    defaults.removeObject(forKey: "history")
+    let empty = try HistoryTools.load(in: storage); check(empty.isEmpty, "fresh store")
+    defaults.set(try JSONEncoder().encode([a]), forKey: "history")
+    let migrated = try HistoryTools.load(in: storage)
+    check(migrated == [a], "legacy migrates exactly")
+    check(defaults.object(forKey: "history") == nil, "legacy removed only after save")
+    var starred = a; starred.starred = true
+    let changed = try HistoryTools.commit([starred], previous: migrated, in: storage)
+    check(changed == [starred], "new favorite saved")
+    let bytes = try Data(contentsOf: storage.url("history"))
+    do { _ = try HistoryTools.commit([b, a], previous: migrated, in: storage); fatalError("stale update accepted") } catch is HistoryConflictError { count += 1 }
+    let afterConflict = try Data(contentsOf: storage.url("history")); check(afterConflict == bytes, "stale write preserves favorite bytes")
+    let latest = try HistoryTools.load(in: storage); check(latest == [starred], "reload updated favorite")
+    let merged = try HistoryTools.mergingNew([a,b,b], into: latest)
+    check(merged == [b,starred], "stable ID retry preserves favorite")
+    let saved = try HistoryTools.commit(merged, previous: latest, in: storage)
+    check(saved == merged, "normal commit")
+    let invalid = Data("not JSON".utf8); try invalid.write(to: storage.url("history"))
+    do { _ = try HistoryTools.commit([], previous: saved, in: storage); fatalError("corrupt disk overwritten") } catch is HistoryConflictError { count += 1 }
+    let stillInvalid = try Data(contentsOf: storage.url("history")); check(stillInvalid == invalid, "corrupt bytes preserved")
+    try storage.save(saved, key: "history", maximumBytes: HistoryTools.maximumBytes)
+    try storage.removeFile(key: "history")
+    do { _ = try HistoryTools.commit([a], previous: saved, in: storage); fatalError("deleted history resurrected") } catch is HistoryConflictError { count += 1 }
+    let clean = try HistoryTools.load(in: storage); check(clean.isEmpty, "deleted history remains absent")
+    let first = try HistoryTools.commit([a], previous: [], in: storage); check(first == [a], "new history works")
+    do { _ = try HistoryTools.commit([a,a], previous: first, in: storage); fatalError("duplicate accepted") } catch is HistoryValidationError { count += 1 }
+    let unchanged = try HistoryTools.load(in: storage); check(unchanged == first, "validation failure preserves valid file")
+    // Race two writers through the actual shared transaction lock: exactly one may commit.
+    let successes = await withTaskGroup(of: Bool.self, returning: Int.self) { group in
+      for next in [[b,a], [starred]] {
+        group.addTask { (try? HistoryTools.commit(next, previous: first, in: storage)) != nil }
+      }
+      var n = 0; for await ok in group { if ok { n += 1 } }; return n
+    }
+    check(successes == 1, "compare-and-commit allows only one writer")
+    let winner = try HistoryTools.load(in: storage); check(winner == [b,a] || winner == [starred], "winner persisted")
+    print("PASS Fix12G: \(count) history assertions using real files and shared transaction lock")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12GSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12HSmoke.swift | SHA256: 63f2a693e88766f9d9e67f8ec371287306ad3a1ded1d265b954a1a0f1be07365 | BYTES: 3952 =====
+import Foundation
+
+@main struct Fix12HSmoke {
+  static func main() {
+    var assertions = 0
+    func check(_ value: Bool, _ label: String) {
+      precondition(value, label); assertions += 1
+    }
+    let p = Provider.presets[0]
+    var changed = p; changed.model += "-different"
+    let text = TextTranslationSnapshot(input: "ciao", sourceID: "it-IT", targetID: "zh-CN")
+    let edit = TextTranslationSnapshot(input: "ciao!", sourceID: "it-IT", targetID: "zh-CN")
+    let reverse = TextTranslationSnapshot(input: "ciao", sourceID: "zh-CN", targetID: "it-IT")
+    func route(_ provider: Provider = p, _ local: String = "zh-CN", _ remote: String = "it-IT", _ offline: Bool = false, _ writable: Bool = true) -> InterpreterRequestRoute {
+      .init(provider: provider, localID: local, remoteID: remote, offline: offline, configurationAvailable: writable)
+    }
+    let base = route()
+    check(base.permits(current: base), "normal cloud route")
+    check(!base.permits(current: route(changed)), "model changed")
+    var differentID = p; differentID.id = UUID()
+    check(!base.permits(current: route(differentID)), "provider changed")
+    var differentBase = p; differentBase.base += "/changed"
+    check(!base.permits(current: route(differentBase)), "endpoint changed")
+    check(!base.permits(current: route(p, "it-IT", "zh-CN")), "pair reversed")
+    check(!base.permits(current: route(p, "zh-CN", "en-US")), "language changed")
+    check(!base.permits(current: route(p, "zh-CN", "it-IT", true)), "engine changed")
+    check(!base.permits(current: route(p, "zh-CN", "it-IT", false, false)), "configuration unreadable")
+    let blocked = route(p, "zh-CN", "it-IT", false, false)
+    check(!blocked.permits(current: blocked), "unavailable even if unchanged")
+    let equal = route(p, "it-IT", "it-IT")
+    check(!equal.permits(current: equal), "same language invalid")
+    let offline = route(p, "zh-CN", "it-IT", true)
+    check(offline.permits(current: route(changed, "zh-CN", "it-IT", true, false)), "offline independent of cloud config")
+    check(!offline.permits(current: base), "offline must not switch to cloud")
+    let key = DraftAutoKey(snapshot: text, enabled: true, active: true, composing: false, route: base)
+    check(key != DraftAutoKey(snapshot: text, enabled: true, active: true, composing: false, route: route(changed)), "old debounce key invalidated")
+    check(key != DraftAutoKey(snapshot: reverse, enabled: true, active: true, composing: false, route: base), "old direction key invalidated")
+    check(key != DraftAutoKey(snapshot: text, enabled: true, active: true, composing: true, route: base), "IME cancels old debounce")
+    check(key != DraftAutoKey(snapshot: text, enabled: true, active: false, composing: false, route: base), "inactive cancels old debounce")
+    for enabled in [true, false] { for active in [true, false] { for busy in [true, false] { for composing in [true, false] { for mismatch in [true, false] {
+      let expected = enabled && active && !busy && !composing && !mismatch
+      check(InterpreterDraftPolicy.shouldSubmit(text, current: text, baseline: "", enabled: enabled, active: active, busy: busy, composing: composing, mismatch: mismatch) == expected, "initial submission")
+      check(!InterpreterDraftPolicy.shouldSubmit(text, current: text, baseline: text.input, enabled: enabled, active: active, busy: busy, composing: composing, mismatch: mismatch), "claimed attempt not repeated even after failure or foreground return")
+      check(InterpreterDraftPolicy.shouldSubmit(edit, current: edit, baseline: text.input, enabled: enabled, active: active, busy: busy, composing: composing, mismatch: mismatch) == expected, "changed input eligible")
+    } } } } }
+    check(!InterpreterDraftPolicy.shouldSubmit(text, current: edit, baseline: "", enabled: true, active: true, busy: false), "stale draft")
+    print("PASS \(assertions) route and draft policy assertions (portable; not native UI)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix12HSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix12ISmoke.swift | SHA256: 75281eafc21dae4a7cbc74cbf35f603f7bb46500a2d77c33de55d0ede01070db | BYTES: 3438 =====
+// Runs the exact controller with the existing Apple-platform mocks.
+extension LiveController {
+  @MainActor static func testReconnectAuthorization() async {
+    let p = Provider(name: "fixture", base: "https://api.openai.com/v1", model: "fixture", mode: .responses)
+    var altered = p; altered.base = "https://example.invalid/v1"
+    let expected = "fixture-key"
+    var count = 0
+    for candidate in [Optional(p), Optional(altered), nil] {
+      for key in [Optional(expected), Optional("new-key"), Optional(""), nil] {
+        for available in [true, false] {
+          precondition(LiveCredentialAuthorization.permits(expected: p, key: expected, current: candidate, currentKey: key, configurationAvailable: available) == (available && candidate == p && key == expected))
+          count += 1
+        }
+      }
+    }
+    let from = Language(id: "it-IT", name: "意大利语", english: "Italian")
+    let to = Language(id: "zh-CN", name: "简体中文", english: "Chinese")
+    func fixture() -> LiveController {
+      let c = LiveController()
+      c.configuration = .init(backend: .openAI, model: "fixture", key: expected, from: from, to: to,
+        playback: false, custom: "", noiseReduction: .off)
+      c.active = true; c.ready = true; c.reconnectEnabled = true; c.sessionBudget = .init()
+      c.sourceCaption.append("confirmed")
+      return c
+    }
+    let denied = fixture(); denied.authorizeConnection = { false }
+    denied.transportFailed(URLError(.networkConnectionLost), fallback: "failed")
+    precondition(!denied.active && denied.retryTask == nil && denied.attempts == 0 && denied.source == "confirmed" + LiveConnectionCaptionMarker.configurationChanged)
+    count += 1
+    let pending = fixture(); var valid = true
+    pending.authorizeConnection = { valid }
+    pending.transportFailed(URLError(.networkConnectionLost), fallback: "failed")
+    precondition(pending.retryTask != nil && pending.active && pending.attempts == 1)
+    count += 1
+    let queued = pending.retryTask!; valid = false
+    await queued.value
+    precondition(!pending.active && pending.socket == nil && pending.session == nil && pending.retryTask == nil && pending.source == "confirmed" + LiveConnectionCaptionMarker.interrupted + LiveConnectionCaptionMarker.configurationChanged)
+    count += 1
+    let handshake = fixture(); handshake.ready = false; handshake.authorizeConnection = { false }
+    let id = handshake.generation
+    precondition(!handshake.acceptHandshake(id: id, until: .now.advanced(by: .seconds(15))))
+    precondition(!handshake.active && handshake.generation != id && handshake.source == "confirmed")
+    count += 2
+    let stale = fixture(); stale.ready = false; var checked = 0
+    stale.authorizeConnection = { checked += 1; return true }
+    precondition(!stale.acceptHandshake(id: UUID(), until: .now.advanced(by: .seconds(15))) && checked == 0 && stale.active)
+    count += 1; stale.stop()
+    let start = LiveController()
+    await start.start(backend: .openAI, model: "fixture", key: expected, from: from, to: to,
+      playback: false, custom: "", authorize: { false })
+    precondition(!start.active && start.socket == nil && start.session == nil && !MediaWorkerGate.shared.isBusy)
+    count += 1
+    print("PASS Fix12I: \(count) credential/actual controller assertions; no network")
+  }
+}
+@main struct Fix12ISmoke { @MainActor static func main() async { await LiveController.testReconnectAuthorization() } }
+
+===== END FILE: Tests/Build110Stage16I4Fix12ISmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix1Smoke.swift | SHA256: 9dfd2aa985ef1b0bfb3a1b1f5627519368b25b3d7dd154f92514e84cb2c6c976 | BYTES: 8265 =====
+import Foundation
+
+@main struct Build110Stage16I4Fix1Smoke {
+  static func main() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    let enc = JSONEncoder()
+    var count = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); count += 1; print("PASS \(label)") }
+    func rejects(_ label: String, _ operation: () throws -> Void) {
+      do { try operation(); fatalError("unexpected success: \(label)") }
+      catch { check(true, label) }
+    }
+    let provider = Provider(name: "Example", base: "https://example.com/v1", model: "test", mode: .responses)
+    let good = UsageReceipt(providerID: provider.id, provider: provider.name, model: provider.model, input: 5, output: 9)
+    let bad = UsageReceipt(providerID: provider.id, provider: provider.name, model: provider.model, input: -1, output: 9)
+    let usageKey = "translationUsageV04"
+    let invalid = try enc.encode([bad])
+    let valid = try enc.encode([good])
+    defaults.set(invalid, forKey: usageKey)
+    let ledger = UsageLedger(storage: storage)
+    let badSnapshot = await ledger.snapshot()
+    check(badSnapshot.hasError && badSnapshot.items.isEmpty, "R01 invalid legacy usage rejected")
+    check(defaults.data(forKey: usageKey) == invalid && !fm.fileExists(atPath: storage.url(usageKey).path), "R01 rejected migration preserves exact legacy bytes and creates no file")
+    await ledger.record(good)
+    check(defaults.data(forKey: usageKey) == invalid && !fm.fileExists(atPath: storage.url(usageKey).path), "R01 recording cannot overwrite rejected legacy usage")
+    defaults.set("unexpected legacy type", forKey: usageKey)
+    let wrong = await UsageLedger(storage: storage).snapshot()
+    check(wrong.hasError && defaults.string(forKey: usageKey) == "unexpected legacy type", "wrong legacy defaults type is not treated as absence")
+    defaults.set(valid, forKey: usageKey)
+    let migrated = await UsageLedger(storage: storage).snapshot()
+    check(!migrated.hasError && migrated.items.count == 1 && migrated.items[0].input == 5 && migrated.items[0].output == 9, "R01 valid migration")
+    check(defaults.data(forKey: usageKey) == nil && fm.fileExists(atPath: storage.url(usageKey).path), "R01 cleanup only after successful write")
+    try invalid.write(to: storage.url(usageKey), options: .atomic)
+    defaults.set(valid, forKey: usageKey)
+    let existing = await UsageLedger(storage: storage).snapshot()
+    check(existing.hasError && existing.items.isEmpty, "R01 invalid canonical rejects fallback")
+    check(try Data(contentsOf: storage.url(usageKey)) == invalid && defaults.data(forKey: usageKey) == valid, "R01 invalid canonical and legacy preserved")
+    let blocked = root.appendingPathComponent("blocked")
+    try Data([1]).write(to: blocked)
+    let failed = await UsageLedger(storage: LocalJSONStorage(directory: blocked, defaults: defaults)).snapshot()
+    check(failed.hasError && defaults.data(forKey: usageKey) == valid, "R01 failed write retains original defaults")
+    let keys = ["providers", "favoriteModelsV04", "savedPhrasesV07"]
+    let config = ConfigurationSnapshot(providers: [provider], favorites: [provider.id.uuidString: ["test"]], phrases: SavedPhrase.starter)
+    let badValues = [try enc.encode(config.providers), try enc.encode([UUID().uuidString: ["test"]]), try enc.encode(config.phrases)]
+    let goodValues = [try enc.encode(config.providers), try enc.encode(config.favorites), try enc.encode(config.phrases)]
+    func set(_ values: [Data]) { for (key, value) in zip(keys, values) { defaults.set(value, forKey: key) } }
+    func preserved(_ values: [Data]) -> Bool { zip(keys, values).allSatisfy { defaults.data(forKey: $0.0) == $0.1 } }
+    func noIntermediate() -> Bool { keys.allSatisfy { !fm.fileExists(atPath: storage.url($0).path) } }
+    set(badValues)
+    rejects("R02 orphan favorite rejected") { _ = try ConfigurationSnapshot.load(from: storage) }
+    check(preserved(badValues) && noIntermediate() && !fm.fileExists(atPath: storage.url(ConfigurationSnapshot.key).path), "R02 all invalid legacy bytes retained, no partial migration")
+    defaults.set("unexpected", forKey: keys[1])
+    rejects("R02 wrong legacy type rejected") { _ = try ConfigurationSnapshot.load(from: storage) }
+    check(defaults.string(forKey: keys[1]) == "unexpected" && noIntermediate(), "R02 wrong legacy type retained")
+    set(goodValues)
+    rejects("R02 canonical write failure") { _ = try ConfigurationSnapshot.load(from: LocalJSONStorage(directory: blocked, defaults: defaults)) }
+    check(preserved(goodValues) && noIntermediate(), "R02 failed canonical write preserves all legacy defaults")
+    check(try ConfigurationSnapshot.load(from: storage) == config, "R02 successful canonical migration")
+    check(preserved(goodValues) && noIntermediate(), "R02 successful canonical migration retains recovery originals without extra intermediate files")
+    set(badValues)
+    check(try ConfigurationSnapshot.load(from: storage) == config && preserved(badValues), "R02 canonical always preferred without touching legacy data")
+    try fm.removeItem(at: storage.url(ConfigurationSnapshot.key))
+    try badValues[1].write(to: storage.url(keys[1]))
+    set(goodValues)
+    rejects("R02 invalid intermediate refuses fallback to valid old default") { _ = try ConfigurationSnapshot.load(from: storage) }
+    check(try Data(contentsOf: storage.url(keys[1])) == badValues[1] && preserved(goodValues), "R02 invalid intermediate and defaults both preserved")
+    try goodValues[1].write(to: storage.url(keys[1]), options: .atomic)
+    check(try ConfigurationSnapshot.load(from: storage) == config, "R02 mixed intermediate/default migration")
+    check(try Data(contentsOf: storage.url(keys[1])) == goodValues[1] && preserved(goodValues), "R02 intermediate recovery file remains unchanged")
+    let file = root.appendingPathComponent("file.json")
+    let original = Data(repeating: 65, count: 1_500_000)
+    let replacement = Data(repeating: 66, count: original.count)
+    let limit = ConfigurationBackup.maximumBytes
+    try original.write(to: file)
+    check(try OCRPhotoImport.read(file, limit: limit) == original, "R03 stable file read")
+    func mutation(_ label: String, at call: Int = 3, _ change: () throws -> Void) throws {
+      try original.write(to: file, options: .atomic)
+      var calls = 0
+      do {
+        _ = try OCRPhotoImport.read(file, limit: limit) { calls += 1; if calls == call { try change() } }
+        fatalError("mutation accepted: \(label)")
+      } catch OCRPhotoImport.Failure.changed { check(true, label) }
+    }
+    func rewrite(_ bytes: Data) throws {
+      let writer = try FileHandle(forWritingTo: file)
+      defer { try? writer.close() }
+      try writer.write(contentsOf: bytes); try writer.synchronize()
+    }
+    try mutation("R03 same-length in-place mutation rejected") { try rewrite(replacement) }
+    try mutation("R03 same-length mutation with restored mtime rejected by ctime") {
+      let modified = try fm.attributesOfItem(atPath: file.path)[.modificationDate] as! Date
+      try rewrite(replacement)
+      try fm.setAttributes([.modificationDate: modified], ofItemAtPath: file.path)
+    }
+    try mutation("R03 final cancellation-check callback mutation rejected", at: 5) { try rewrite(replacement) }
+    try mutation("R03 same-length atomic path replacement rejected") { try replacement.write(to: file, options: .atomic) }
+    try mutation("R03 truncation rejected") {
+      let writer = try FileHandle(forWritingTo: file); defer { try? writer.close() }; try writer.truncate(atOffset: 1_100_000)
+    }
+    try mutation("R03 growth rejected") {
+      let writer = try FileHandle(forWritingTo: file); defer { try? writer.close() }; try writer.seekToEnd(); try writer.write(contentsOf: Data([1]))
+    }
+    print("PASS \(count) real file/defaults regression cases")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix2Smoke.swift | SHA256: 4a3e5f99a2b4ba698853c0aa7e63629b5ce5e8ed9def3179835f21674bcdc16e | BYTES: 4979 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@main struct Fix2Smoke {
+  static func main() throws {
+    var count = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); count += 1 }
+    func parse(_ backend: LiveBackend, _ event: [String: Any], expected: String? = "it", ids: LiveEventIDs? = nil) throws -> [LiveEvent] {
+      try backend.events(JSONSerialization.data(withJSONObject: event), deduplicating: ids, expectedTarget: expected)
+    }
+    func failed(_ events: [LiveEvent]) -> Bool {
+      guard case .failure = events.first else { return false }; return events.count == 1
+    }
+    func ack(_ language: Any, type: Any = "translation", eventType: String = "session.updated") -> [String: Any] {
+      ["type": eventType, "session": ["type": type, "audio": ["output": ["language": language]]]]
+    }
+    for language in ["es", "pt", "fr", "ja", "ru", "zh", "de", "ko", "hi", "id", "vi", "it", "en", "zh-CN", "zh-TW", "pt-BR"] {
+      try LiveBackend.openAI.validateTarget(locale: language, model: "gpt-realtime-translate"); count += 1
+    }
+    for language in ["ar", "th", "uk", "nl", "pl", "", "auto"] {
+      do { try LiveBackend.openAI.validateTarget(locale: language, model: "gpt-realtime-translate"); fatalError("unsupported target accepted") } catch { count += 1 }
+      try LiveBackend.gemini.validateTarget(locale: language, model: "gemini-4-live-translate"); count += 1
+      try LiveBackend.openAI.validateTarget(locale: language, model: "future-model"); count += 1
+    }
+    check(try parse(.openAI, ack("it")) == [.ready], "correct language")
+    check(try parse(.openAI, ack("IT")) == [.ready], "case")
+    check(try parse(.openAI, ack("zh"), expected: "zh") == [.ready], "Chinese base code")
+    check(try parse(.openAI, ack("it", eventType: "session.created")).isEmpty, "created is not ready")
+    for language: Any in ["en", "it-IT", " it", "", 1, true, NSNull(), ["it"]] {
+      check(failed(try parse(.openAI, ack(language))), "invalid language echo")
+    }
+    for type: Any in ["transcription", "realtime", "", NSNull(), true] {
+      check(failed(try parse(.openAI, ack("it", type: type))), "wrong session type")
+    }
+    for event: [String: Any] in [["type":"session.updated"], ["type":"session.updated", "session":[:]], ["type":"session.updated", "session":["type":"translation","audio":["output":[:]]]]] {
+      check(failed(try parse(.openAI, event)), "missing ack fields")
+    }
+    check(failed(try parse(.openAI, ack("it"), expected:nil)), "missing expected configuration")
+    var repeated = ack("it"); repeated["event_id"] = "one"; let ids = LiveEventIDs()
+    check(try parse(.openAI, repeated, ids:ids) == [.ready], "first ack")
+    check(try parse(.openAI, repeated, ids:ids).isEmpty, "dedup ack")
+    var wrong = ack("en"); wrong["event_id"] = "two"
+    check(failed(try parse(.openAI, wrong, ids:ids)), "later wrong ack rejected")
+    for (duration, seconds) in [("0s",0.0),("50s",50),("0.001s",0.001),("10.123456789s",10.123456789)] {
+      check(try parse(.gemini,["goAway":["timeLeft":duration]]) == [.goAway(seconds)], "valid goAway")
+    }
+    for duration: Any in ["", "50", "-1s", "+1s", "1e3s", "NaNs", "1.s", ".1s", "1.1234567890s", "1.2.3s", "315576000001s", 50, true, NSNull()] {
+      check(failed(try parse(.gemini,["goAway":["timeLeft":duration]])), "invalid goAway duration")
+    }
+    for value: Any in [[:], NSNull(), true, "50s"] { check(failed(try parse(.gemini,["goAway":value])), "invalid goAway object") }
+    check(!LiveNativeInboundPolicy.accepts(.goAway(50), ready:false), "pre-ready goAway")
+    check(LiveNativeInboundPolicy.accepts(.goAway(50), ready:true), "ready goAway")
+    func delay(_ enabled:Bool = true, _ ready:Bool = true, _ finishing:Bool = false, _ attempts:Int = 0, _ remaining:Double = 100, _ reconnecting:Bool = false, _ error: Error = LiveServerRetirement(seconds:50)) -> Double? {
+      LiveRetryPolicy.delay(enabled:enabled,ready:ready,finishing:finishing,attempts:attempts,remaining:remaining,error:error,reconnecting:reconnecting)
+    }
+    check(delay() == 2, "first retirement retry")
+    check(delay(true,true,false,1) == 4, "second retirement retry")
+    check(delay(false) == nil, "opt-out")
+    check(delay(true,false) == nil, "not ready")
+    check(delay(true,true,true) == nil, "finishing")
+    check(delay(true,true,false,2) == nil, "retry limit")
+    check(delay(true,true,false,0,17) == nil, "remaining budget")
+    check(delay(true,false,false,1,100,true) == nil, "retirement cannot retry pre-ready")
+    check(delay(true,true,false,0,100,false,LiveServerRetirement(seconds:.nan)) == nil, "invalid notice")
+    check(delay(true,true,false,0,100,false,URLError(.networkConnectionLost)) == 2, "existing retry retained")
+    check(delay(true,true,false,0,100,false,URLError(.userAuthenticationRequired)) == nil, "auth failure not retried")
+    print("PASS: \(count) Fix2 protocol assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix3Smoke.swift | SHA256: 55b53a2cec301af36576684c5620e4fa93a15c9ca8c090ed7fa95a1e00667317 | BYTES: 10757 =====
+import Foundation
+
+@main @MainActor struct Build110Stage16I4Fix3Smoke {
+  enum Failure: Error { case expected }
+  static var checks = 0
+  static func check(_ value: Bool, _ label: String) { precondition(value, label); checks += 1 }
+  static func reject(_ label: String, _ action: () throws -> Void) {
+    do { try action(); fatalError("unexpected success: \(label)") } catch { checks += 1 }
+  }
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.fix3." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let store = LocalJSONStorage(directory: root, defaults: defaults)
+    let journal = ConfigurationCredentialIntent.storageKey
+    let old = ConfigurationSnapshot.starter
+    var next = old; next.providers[0].name += " revised"
+    let provider = next.providers[0]
+    let edit = ConfigurationCredentialEdit(provider: provider, value: "test-key-fix3-12345")
+    let clear = ConfigurationCredentialEdit(provider: provider, value: "")
+    var marker: UUID? = nil
+    var present = true
+    var inaccessible = false
+    var changes = 0
+    let applied: (ConfigurationCredentialIntent) throws -> Bool = { intent in
+      if inaccessible { throw Failure.expected }
+      return intent.clears ? !present : present && marker == intent.id
+    }
+    let mutate: (ConfigurationCredentialEdit, UUID) throws -> Void = { edit, id in
+      changes += 1
+      let bytes = try Data(contentsOf: store.url(journal))
+      check(!String(decoding: bytes, as: UTF8.self).contains("test-key-fix3-12345"), "no key in journal")
+      check(try store.filePresent(key: journal), "intent precedes key")
+      marker = id; present = !edit.value.isEmpty
+    }
+    func reset() throws {
+      try store.removeFile(key: journal); _ = try old.persisted(in: store)
+      marker = nil; present = true; inaccessible = false; changes = 0
+    }
+    func intent(_ clears: Bool = false, previous: ConfigurationSnapshot? = nil, target: ConfigurationSnapshot? = nil) throws -> ConfigurationCredentialIntent {
+      let i = ConfigurationCredentialIntent(id: UUID(), providerID: provider.id, clears: clears, previous: previous ?? old, next: target ?? next)
+      try store.save(i, key: journal, maximumBytes: ConfigurationCredentialIntent.maximumBytes); return i
+    }
+    func current() throws -> ConfigurationSnapshot { try ConfigurationSnapshot.load(from: store) }
+    check(try !store.filePresent(key: journal), "absent directory")
+    try reset()
+    check(try ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: edit, in: store, mutate: mutate, applied: applied), "commit")
+    check(try current() == next, "committed config"); check(changes == 1, "single key update"); check(try !store.filePresent(key: journal), "removed")
+    try reset()
+    check(try !ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: edit, in: store, mutate: { _, _ in throw Failure.expected }, applied: applied), "failed key")
+    check(try current() == old, "old unchanged"); check(try !store.filePresent(key: journal), "failed intent removed")
+    try reset(); _ = try intent()
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == old, "crash before key")
+    check(try !store.filePresent(key: journal), "cleanup before key")
+    try reset(); let afterKey = try intent(); marker = afterKey.id
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == next, "crash after key")
+    check(try current() == next, "roll forward"); check(try !store.filePresent(key: journal), "cleanup after key")
+    try reset(); let afterFile = try intent(); marker = afterFile.id; _ = try next.persisted(in: store)
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == next, "crash after file")
+    check(try !store.filePresent(key: journal), "idempotent cleanup")
+    try reset(); let locked = try intent(); marker = locked.id; inaccessible = true
+    reject("locked") { _ = try ConfigurationCredentialTransaction.recover(in: store, applied: applied) }
+    check(try current() == old, "locked keeps old"); check(try store.filePresent(key: journal), "locked keeps journal")
+    reject("second edit") { _ = try ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: edit, in: store, mutate: mutate, applied: applied) }
+    check(changes == 0, "no second mutation"); inaccessible = false
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == next, "unlock recovers")
+    try reset(); let mismatch = try intent(); marker = mismatch.id
+    var unrelated = old; unrelated.providers[1].name += " unrelated"; _ = try unrelated.persisted(in: store)
+    reject("divergence") { _ = try ConfigurationCredentialTransaction.recover(in: store, applied: applied) }
+    check(try current() == unrelated, "unrelated preserved"); check(try store.filePresent(key: journal), "divergence retained")
+    try reset(); _ = try intent(); _ = try next.persisted(in: store)
+    reject("new without marker") { _ = try ConfigurationCredentialTransaction.recover(in: store, applied: applied) }
+    check(try current() == next, "no guessed rollback")
+    try reset(); _ = try intent(true); present = false
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == next, "clear completed")
+    try reset(); _ = try intent(true)
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == old, "clear not started")
+    try reset(); check(try ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: clear, in: store, mutate: mutate, applied: applied), "clear committed")
+    check(!present, "clear absent"); check(try current() == next, "clear config")
+    try reset(); var invalid = next; invalid.providers[0].name = ""
+    reject("invalid snapshot") { _ = try ConfigurationCredentialTransaction.commit(previous: old, next: invalid, edit: edit, in: store, mutate: mutate, applied: applied) }
+    check(changes == 0, "invalid no mutate"); check(try !store.filePresent(key: journal), "invalid no intent")
+    try reset(); let corrupt = Data("not JSON".utf8); try corrupt.write(to: store.url(journal))
+    reject("corrupt journal") { _ = try ConfigurationCredentialTransaction.recover(in: store, applied: applied) }
+    check(try Data(contentsOf: store.url(journal)) == corrupt, "corrupt preserved"); check(try current() == old, "old preserved")
+    try reset(); let same = ConfigurationCredentialEdit(provider: old.providers[0], value: edit.value)
+    check(try ConfigurationCredentialTransaction.commit(previous: old, next: old, edit: same, in: store, mutate: mutate, applied: applied), "key only edit")
+    check(try current() == old, "same snapshot")
+    try reset(); check(try ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: edit, in: store, mutate: { e, id in try mutate(e, id); throw Failure.expected }, applied: applied), "reported failure after actual key update")
+    check(try current() == next, "confirmed by marker not error")
+    let historyKey = "history"
+    reject("missing history") { _ = try HistoryTools.archiveInvalidCanonical(in: store) }
+    let entry = Entry(original: "hello", translated: "ciao", from: "en", to: "it", model: "m")
+    let good = try JSONEncoder().encode([entry])
+    try good.write(to: store.url(historyKey))
+    reject("valid history must not reset") { _ = try HistoryTools.archiveInvalidCanonical(in: store) }
+    check(try Data(contentsOf: store.url(historyKey)) == good, "valid exact bytes")
+    check(store.recoveryArchives(key: historyKey).isEmpty, "no archive for valid input")
+    defaults.set(good, forKey: historyKey)
+    try corrupt.write(to: store.url(historyKey))
+    let archive = try HistoryTools.archiveInvalidCanonical(in: store)
+    check(try Data(contentsOf: archive) == corrupt, "exact corrupt archive")
+    check(try store.existing([Entry].self, key: historyKey, maximumBytes: HistoryTools.maximumBytes)?.isEmpty == true, "new empty history")
+    check(defaults.data(forKey: historyKey) == good, "legacy retained")
+    check(store.recoveryArchives(key: historyKey) == [archive], "archive discoverable")
+    try store.save([entry], key: historyKey, maximumBytes: HistoryTools.maximumBytes)
+    check(try store.existing([Entry].self, key: historyKey)?.first?.id == entry.id, "new history usable")
+    let duplicate = try JSONEncoder().encode([entry, entry]); try duplicate.write(to: store.url(historyKey))
+    let semanticArchive = try HistoryTools.archiveInvalidCanonical(in: store)
+    check(try Data(contentsOf: semanticArchive) == duplicate, "semantic corruption archived")
+    check(Set(store.recoveryArchives(key: historyKey)) == Set([archive, semanticArchive]), "multiple archives retained")
+    try Data(repeating: 1, count: HistoryTools.maximumBytes + 1).write(to: store.url(historyKey))
+    reject("oversized history") { _ = try HistoryTools.archiveInvalidCanonical(in: store) }
+    check(try Data(contentsOf: store.url(historyKey)).count == HistoryTools.maximumBytes + 1, "oversize preserved")
+    try store.removeFile(key: historyKey)
+    try fm.createSymbolicLink(at: store.url(historyKey), withDestinationURL: archive)
+    reject("symlink history") { _ = try HistoryTools.archiveInvalidCanonical(in: store) }
+    check(try Data(contentsOf: archive) == corrupt, "symlink target preserved")
+    try store.removeFile(key: historyKey)
+    try good.write(to: store.url(historyKey))
+    try store.deleteRecoveryArchives(key: historyKey)
+    check(store.recoveryArchives(key: historyKey).isEmpty, "explicit archive deletion")
+    check(try Data(contentsOf: store.url(historyKey)) == good, "archive deletion preserves active history")
+    try reset()
+    let pendingWrite = try intent(); marker = pendingWrite.id
+    try store.removeFile(key: ConfigurationSnapshot.key)
+    try fm.createDirectory(at: store.url(ConfigurationSnapshot.key), withIntermediateDirectories: false)
+    reject("unreadable canonical after key") { _ = try ConfigurationCredentialTransaction.recover(in: store, applied: applied) }
+    check(try store.filePresent(key: journal), "pending preserved after canonical I/O failure")
+    try fm.removeItem(at: store.url(ConfigurationSnapshot.key)); _ = try old.persisted(in: store)
+    check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == next, "recover when storage usable again")
+    print("Stage16I4Fix3: \(checks) assertions passed (real filesystem, simulated Keychain and interruption boundaries)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix4Smoke.swift | SHA256: 520559e3dc08efbffaaeb2d8f6618b5dd767f0d78918390c790954cbc5cedd6b | BYTES: 2798 =====
+import Foundation
+@main struct Fix4Smoke {
+  static func main() {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    for rate in [16_000.0, 24_000.0, 48_000.0] {
+      let b = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      let block = Int(rate / 50) * 2
+      for i in 0..<2_950 { check(b.admit(block, now: 100 + Double(i)/50), "59s audio with realistic callback frequency") }
+      check(b.open(now: 159.5), "open before absolute expiry")
+      for _ in 0..<2_950 { b.consume(block) }
+      for _ in 0..<200 { check(b.admit(block, now: 250), "4s ordinary queue after catch-up") }
+      check(!b.admit(2, now: 250), "post-open bound after catch-up")
+      let full = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(full.admit(Int(rate*120), now: 159), "exact staging cap")
+      check(full.open(now: 159.9), "full backlog can open")
+      check(!full.admit(2, now: 160), "open does not bypass byte cap")
+      let expired = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(!expired.open(now: 160), "absolute expiry")
+      let released = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(released.admit(Int(rate*20), now: 110), "10s backlog")
+      check(released.open(now: 111), "10s backlog opened")
+      released.consume(Int(rate*20))
+      check(released.admit(Int(rate*8), now: 130), "return to short queue")
+      check(!released.admit(2, now: 130), "short queue fails closed")
+      let cancelled = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(cancelled.open(now: 101), "open empty")
+      cancelled.cancel(); check(!cancelled.admit(2, now: 102), "cancel stays closed")
+    }
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 100, earlyHandoff: true, stagedRemaining: 40) == 15, "inherited normal handshake")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 100, earlyHandoff: true, stagedRemaining: 8) == 8, "remaining staged budget")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 6, earlyHandoff: true, stagedRemaining: 20) == 6, "session cap")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 100, earlyHandoff: true) == 4, "serial handoff unchanged")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 100, earlyHandoff: false, stagedRemaining: 1) == 15, "normal handshake unchanged")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: 100, earlyHandoff: true, stagedRemaining: 0) == 0, "expired staging")
+    check(LiveHandoffBudget.setupSeconds(sessionRemaining: .nan, earlyHandoff: false) == 0, "invalid budget")
+    print("PASS Fix4: \(checks) assertions (portable production budget)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix5Smoke.swift | SHA256: caacccaf9a13b1bb9eb81427403ea1bd37617e5a635882f6d60e04d1e7566cf0 | BYTES: 3227 =====
+import Foundation
+private final class Audit: @unchecked Sendable {
+  private let lock = NSLock()
+  private var values: [String] = []
+  func add(_ value: String) { lock.lock(); defer { lock.unlock() }; values.append(value) }
+  var snapshot: [String] { lock.lock(); defer { lock.unlock() }; return values }
+}
+@main struct Fix5Smoke {
+  static func main() {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    let log = Audit(), old = LiveCaptureLoss(), new = LiveCaptureLoss()
+    let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0), ended = DispatchSemaphore(value: 0), drained = DispatchSemaphore(value: 0)
+    let router = LiveCaptureRouter<Int, Int>(.init(loss: old) { frame, time in
+      log.add("old:\(frame):\(time)"); entered.signal()
+      precondition(release.wait(timeout: .now()+5) == .success)
+      log.add("old finished")
+    })
+    DispatchQueue.global().async { router.route(1, 100); ended.signal() }
+    check(entered.wait(timeout: .now()+5) == .success, "old admitted")
+    router.replace(.init(loss: new) { frame, time in log.add("new:\(frame):\(time)") })
+    old.closeInput { log.add("old drained"); drained.signal() }
+    check(drained.wait(timeout: .now()) == .timedOut, "drain waits for admitted old callback")
+    router.route(2, 200); router.route(3, 300)
+    check(log.snapshot == ["old:1:100", "new:2:200", "new:3:300"], "new callbacks progress while old conversion still in flight")
+    release.signal()
+    check(ended.wait(timeout: .now()+5) == .success, "old callback finished")
+    check(drained.wait(timeout: .now()+5) == .success, "old drained exactly after callback")
+    check(log.snapshot.suffix(2) == ["old finished", "old drained"], "ordered old finalization")
+    router.route(4, 400)
+    check(log.snapshot.last == "new:4:400", "old closure does not consume new samples")
+    new.cancelInput(); router.route(5, 500)
+    check(log.snapshot.last == "new:4:400", "cancel closes admission immediately")
+    router.clear(); router.route(6, 600)
+    check(log.snapshot.last == "new:4:400", "removed tap cannot dispatch")
+    let next = LiveCaptureLoss(), fresh = LiveCaptureRouter<Int, Int>(.init(loss: next) { frame, _ in log.add("fresh:\(frame)") })
+    router.route(7, 700); fresh.route(8, 800)
+    check(log.snapshot.last == "fresh:8" && !log.snapshot.contains("fresh:7"), "fresh router independent of stale tap")
+    let ordered = Audit(), a = LiveCaptureLoss()
+    let rotating = LiveCaptureRouter<Int, Int>(.init(loss: a) { frame, _ in ordered.add("0:\(frame)") })
+    rotating.route(0, 0)
+    var previous = a
+    for i in 1...1000 {
+      let current = LiveCaptureLoss()
+      rotating.replace(.init(loss: current) { frame, _ in ordered.add("\(i):\(frame)") })
+      previous.closeInput {}
+      rotating.route(i, i)
+      previous = current
+    }
+    rotating.clear(); rotating.route(1001, 1001)
+    check(ordered.snapshot == (0...1000).map { "\($0):\($0)" }, "no duplicated, missing or misrouted frames across 1000 replacements")
+    print("PASS Fix5: \(checks) assertions (one in-flight callback, cancellation, stale tap, 1000 replacements)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix5Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix6Smoke.swift | SHA256: 843ddacf2a4a810d4994417920b34725d18609896b49544398d16ae0c807d637 | BYTES: 6474 =====
+import Foundation
+
+private final class ReplyBox: @unchecked Sendable {
+  private let lock = NSLock()
+  private var callback: (@Sendable (Bool) -> Void)?
+  func set(_ value: @escaping @Sendable (Bool) -> Void) { lock.lock(); callback = value; lock.unlock() }
+  func get() -> (@Sendable (Bool) -> Void)? { lock.lock(); defer { lock.unlock() }; return callback }
+}
+
+@main struct Build110Stage16I4Fix6Smoke {
+  @MainActor static func main() async throws {
+    var count = 0
+    func check(_ ok: Bool, _ label: String) { precondition(ok, label); count += 1 }
+    let clock = ContinuousClock()
+    let immediate = NativeDeadlineReply<Int>()
+    check(immediate.finish(.success(42)), "early callback accepted")
+    check(!immediate.finish(.success(99)), "duplicate callback rejected")
+    let immediateValue = try await immediate.wait(until: clock.now.advanced(by: .seconds(1)), message: "timeout")
+    check(immediateValue == 42, "first callback wins")
+    let delayed = NativeDeadlineReply<Int>()
+    let delayedWorker = Task.detached { try await Task.sleep(for: .milliseconds(5)); delayed.finish(.success(12)) }
+    let delayedValue = try await delayed.wait(until: clock.now.advanced(by: .seconds(1)), message: "timeout")
+    check(delayedValue == 12, "asynchronous callback")
+    _ = try await delayedWorker.value
+    let stalled = NativeDeadlineReply<Int>()
+    let start = clock.now
+    do {
+      _ = try await stalled.wait(until: start.advanced(by: .milliseconds(30)), message: "timeout")
+      preconditionFailure("stalled callback returned success")
+    } catch { check(error.localizedDescription == "timeout", "deadline surfaced") }
+    check(start.duration(to: clock.now) < .seconds(2), "wait bounded")
+    check(!stalled.finish(.success(77)), "late callback rejected")
+    let cancelled = NativeDeadlineReply<Int>()
+    let waiting = Task { try await cancelled.wait(until: clock.now.advanced(by: .seconds(30)), message: "timeout") }
+    await Task.yield(); waiting.cancel()
+    do { _ = try await waiting.value; preconditionFailure("cancel success") }
+    catch { check(error is CancellationError, "cancel promptly") }
+    check(!cancelled.finish(.success(1)), "callback after cancellation ignored")
+    let expired = NativeDeadlineReply<Int>()
+    expired.finish(.success(3))
+    do { _ = try await expired.wait(until: clock.now.advanced(by: .milliseconds(-1)), message: "expired"); preconditionFailure("expired success") }
+    catch { check(error.localizedDescription == "expired", "expired buffered result rejected") }
+    for _ in 0..<100 {
+      let reply = NativeDeadlineReply<Int>()
+      let winners = await withTaskGroup(of: Bool.self, returning: Int.self) { group in
+        for i in 0..<8 { group.addTask { reply.finish(.success(i)) } }
+        var result = 0; for await won in group { if won { result += 1 } }; return result
+      }
+      check(winners == 1, "exactly one racing callback")
+      let value = try await reply.wait(until: clock.now.advanced(by: .seconds(1)), message: "timeout")
+      check((0..<8).contains(value), "valid winning result")
+    }
+    let permission = ReplyBox()
+    let old = Task { try await NativePermissionDecision.request(timeout: .milliseconds(20)) { permission.set($0) } }
+    do { _ = try await old.value; preconditionFailure("permission success") }
+    catch { check(error.localizedDescription.contains("超时"), "missing permission callback returns") }
+    permission.get()?(true)
+    let denied = try await NativePermissionDecision.request { $0(false) }
+    check(!denied, "permission denial preserved")
+    let granted = try await NativePermissionDecision.request { $0(true); $0(false) }
+    check(granted, "duplicate permission callback ignored")
+    let pending = ReplyBox()
+    let cancelPermission = Task { try await NativePermissionDecision.request { pending.set($0) } }
+    while pending.get() == nil { await Task.yield() }
+    cancelPermission.cancel()
+    do { _ = try await cancelPermission.value; preconditionFailure("cancel permission success") }
+    catch { check(error is CancellationError, "permission cancellation") }
+    pending.get()?(true)
+    // Native gate must outlive the waiting UI, including its scratch file.
+    let gate = MediaWorkerGate(); let root = gate.acquire()!
+    let child = gate.acquireChild(of: root)!
+    check(!gate.canAcquireChild(of: root), "second recognition blocked")
+    let parent = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: parent) }
+    var scratch: MediaRecognitionScratch? = try MediaRecognitionScratch.make(in: parent)
+    let url = scratch!.url; try Data([1]).write(to: url)
+    var terminal = false, cleaned = false
+    let retirement = Task { @MainActor [lease = scratch!] in
+      defer { gate.release(child); cleaned = true; withExtendedLifetime(lease) {} }
+      await MediaNativeDrain.waitUntilTerminal(isTerminal: { terminal }, pause: { await Task.yield() })
+    }
+    scratch = nil; gate.release(root)
+    for _ in 0..<20 {
+      await Task.yield()
+      check(gate.acquire() == nil, "UI exit does not release native ownership")
+      check(FileManager.default.fileExists(atPath: url.path), "scratch retained during drain")
+    }
+    terminal = true; await retirement.value
+    check(cleaned && !gate.isBusy, "native terminal releases token")
+    check(!FileManager.default.fileExists(atPath: url.path), "scratch released after terminal")
+    let fresh = gate.acquire()!; gate.release(child)
+    check(gate.owns(fresh), "late retirement cannot release new owner"); gate.release(fresh)
+    let admission = OCRWorkAdmission(); let first = admission.reserve()!; admission.abandon(first); let second = admission.reserve()!
+    let ocr = NativeDeadlineReply<Int>()
+    do { _ = try await ocr.wait(until: clock.now.advanced(by: .milliseconds(10)), message: "OCR timeout"); preconditionFailure("OCR success") }
+    catch { check(error.localizedDescription == "OCR timeout", "OCR caller can exit") }
+    check(admission.reserve() == nil, "OCR timeout retains native slot")
+    admission.release(first); check(!ocr.finish(.success(10)), "late OCR reply ignored")
+    admission.abandon(second); let next = admission.reserve()!; admission.release(second); admission.release(next)
+    print("PASS Fix6 \(count) assertions (portable callbacks and simulated native ownership)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix6Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix7Smoke.swift | SHA256: 3fdc63c23b7393708e5200b1dc03e0d2e6e0ea3e065918f536e2c1a9e330c9fc | BYTES: 1833 =====
+import Foundation
+
+@main struct Fix7Smoke {
+  static func main() {
+    var checks = 0
+    func expect(_ result: Bool, _ label: String) {
+      precondition(result, label); checks += 1
+    }
+    for pending in [false, true] {
+      for active in [false, true] {
+        for suspended in [false, true] {
+          let terminal = RegionPiPRetirementPolicy.canReleaseFailedStart(pending: pending, active: active, suspended: suspended)
+          expect(terminal == (pending && !active && !suspended), "only matching inactive failed-start terminal")
+          if pending && (active || suspended) {
+            expect(RegionPiPRetirementPolicy.requiresAcknowledgement(starting: pending, active: false, systemActive: active || suspended, terminalCallback: terminal), "contradictory callback must retain ownership")
+          }
+        }
+      }
+    }
+    for _ in 0..<100 {
+      var lifetime = RegionPiPSurfaceLifetime()
+      expect(lifetime.valid, "new surface")
+      lifetime.invalidate()
+      expect(!lifetime.valid, "dismantled before deferred attachment")
+      lifetime.invalidate()
+      expect(!lifetime.valid, "idempotent dismantle")
+      var fence = RegionPiPAudioResetFence()
+      let old = UUID(), new = UUID()
+      expect(!fence.accepts(old), "no owner")
+      fence.bind(old)
+      expect(fence.accepts(old), "current owner")
+      expect(!fence.accepts(new), "foreign token")
+      // Retirement keeps the same token until terminal acknowledgement.
+      expect(fence.accepts(old), "retiring owner still accepts reset")
+      fence.clear()
+      expect(!fence.accepts(old), "release clears old owner")
+      fence.bind(new)
+      expect(!fence.accepts(old), "late reset for old generation")
+      expect(fence.accepts(new), "replacement owner")
+    }
+    print("PASS \(checks) portable PiP lifecycle assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix7Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix8Smoke.swift | SHA256: 1f85c85abbceb5a5d928c0177aa8121f57e9f0e364ba6e030f89e9e0905da7bd | BYTES: 9072 =====
+import Foundation
+
+@main @MainActor struct Build110Stage16I4Fix8Smoke {
+  static var checks = 0
+  static func check(_ result: Bool, _ label: String) { precondition(result, label); checks += 1 }
+  static func reject(_ label: String, _ work: () throws -> Void) {
+    do { try work(); fatalError("unexpected success: \(label)") } catch { checks += 1 }
+  }
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.fix8." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let store = LocalJSONStorage(directory: root, defaults: defaults)
+    let key = ConfigurationSnapshot.key, backup = ConfigurationSnapshot.recoveryKey
+    let journal = ConfigurationCredentialIntent.storageKey
+    var original = ConfigurationSnapshot.starter
+    original.favorites[original.providers[0].id.uuidString] = ["custom-model"]
+    original.phrases[0].title = "custom phrase"
+    let bad = Data("invalid json".utf8)
+    func bytes(_ k: String) throws -> Data { try Data(contentsOf: store.url(k)) }
+    func put(_ data: Data, _ k: String) throws { try data.write(to: store.url(k)) }
+    func load() throws -> ConfigurationSnapshot { try ConfigurationSnapshot.load(from: store) }
+    func restore(_ expected: ConfigurationSnapshot) throws -> ConfigurationSnapshot { try ConfigurationRecovery.restore(expected, in: store) }
+    reject("fresh install has no checkpoint") { _ = try ConfigurationRecovery.candidate(in: store) }
+    check(try load() == .starter, "fresh migration still works")
+    _ = try original.persisted(in: store)
+    try ConfigurationRecovery.checkpoint(original, in: store)
+    check(try ConfigurationRecovery.candidate(in: store) == original, "checkpoint exact config and IDs")
+    let prior = try bytes(backup)
+    try ConfigurationRecovery.checkpoint(original, in: store)
+    check(try bytes(backup) == prior, "unchanged checkpoint untouched")
+    reject("healthy file not overwritten") { _ = try restore(original) }
+    check(store.recoveryArchives(key: key).isEmpty, "healthy no archive")
+    var next = original; next.providers[0].name = "custom name"
+    _ = try next.persisted(in: store)
+    reject("stale checkpoint request") { try ConfigurationRecovery.checkpoint(original, in: store) }
+    check(try bytes(backup) == prior, "previous checkpoint kept")
+    try ConfigurationRecovery.checkpoint(next, in: store)
+    check(try ConfigurationRecovery.candidate(in: store) == next, "latest committed checkpoint")
+    try put(bad, key)
+    reject("corrupt canonical does not silently recover") { _ = try load() }
+    reject("stale preview") { _ = try restore(original) }
+    check(try bytes(key) == bad, "stale preview preserved original")
+    defaults.set("preserve me", forKey: "unrelated-setting")
+    defaults.set(Data("old legacy".utf8), forKey: key)
+    check(try restore(next) == next, "explicit restore")
+    check(try load() == next, "favorites phrases and provider IDs restored")
+    let archive = store.recoveryArchives(key: key).first!
+    check(try Data(contentsOf: archive) == bad, "exact corrupt archive")
+    check(defaults.string(forKey: "unrelated-setting") == "preserve me", "unrelated prefs unchanged")
+    check(defaults.data(forKey: key) == Data("old legacy".utf8), "legacy data unchanged by restore")
+    var invalid = next; invalid.favorites[UUID().uuidString] = ["orphan"]
+    let semantic = try JSONEncoder().encode(invalid)
+    try put(semantic, key)
+    check(try restore(next) == next, "semantic corruption restored")
+    check(try store.recoveryArchives(key: key).contains { try Data(contentsOf: $0) == semantic }, "semantic original retained")
+    try store.removeFile(key: key)
+    reject("missing canonical is not fresh migration") { _ = try load() }
+    check(try !store.filePresent(key: key), "no silent replacement")
+    check(try restore(next) == next, "explicit missing canonical restore")
+    check(store.recoveryArchives(key: key).count == 2, "no invented missing archive")
+    try put(bad, key); try put(bad, journal)
+    reject("journal blocks preview") { _ = try ConfigurationRecovery.candidate(in: store) }
+    reject("journal blocks restore") { _ = try restore(next) }
+    reject("journal blocks checkpoint") { try ConfigurationRecovery.checkpoint(next, in: store) }
+    check(try bytes(journal) == bad && bytes(key) == bad, "journal and corrupt file unchanged")
+    try store.removeFile(key: journal)
+    try put(bad, backup)
+    reject("corrupt backup blocked") { _ = try restore(next) }
+    check(try bytes(key) == bad, "invalid backup cannot replace original")
+    try put(semantic, backup)
+    reject("semantically invalid backup blocked") { _ = try restore(next) }
+    check(try bytes(key) == bad, "semantic backup cannot replace original")
+    _ = try next.persisted(in: store)
+    try ConfigurationRecovery.checkpoint(next, in: store)
+    check(try ConfigurationRecovery.candidate(in: store) == next, "healthy canonical repairs corrupt backup")
+    try put(Data(repeating: 0, count: ConfigurationSnapshot.maximumBytes + 1), key)
+    reject("oversized canonical") { _ = try restore(next) }
+    check(try bytes(key).count == ConfigurationSnapshot.maximumBytes + 1, "oversized canonical preserved")
+    try store.removeFile(key: key); try fm.createDirectory(at: store.url(key), withIntermediateDirectories: false)
+    reject("directory is not corrupt JSON") { _ = try restore(next) }
+    check(try store.filePresent(key: key), "directory preserved")
+    try store.removeFile(key: key); try fm.createSymbolicLink(at: store.url(key), withDestinationURL: archive)
+    reject("symlink canonical not restored") { _ = try restore(next) }
+    check(try Data(contentsOf: archive) == bad, "symlink target preserved")
+    try store.removeFile(key: key); _ = try next.persisted(in: store)
+    try store.removeFile(key: backup); try fm.createDirectory(at: store.url(backup), withIntermediateDirectories: false)
+    reject("checkpoint write failure") { try ConfigurationRecovery.checkpoint(next, in: store) }
+    check(try load() == next, "committed canonical retained on checkpoint failure")
+    try store.removeFile(key: backup)
+    try put(bad, key)
+    reject("no backup, no reset") { _ = try restore(next) }
+    check(try bytes(key) == bad, "existing damaged file retained without backup")
+    let export = ConfigurationBackup(providers: next.providers, favorites: next.favorites, phrases: next.phrases,
+      preferences: .init(theme: "经典蓝", fontSize: 23, speechRate: 0.5, speechPitch: 1, autoTextDirection: true, flipRemote: true))
+    try put(bad, journal)
+    reject("external restore blocked by journal") { _ = try ConfigurationRecovery.restoreFromExport(export, in: store) }
+    check(try bytes(key) == bad && bytes(journal) == bad, "external failure preserves files")
+    try store.removeFile(key: journal)
+    var invalidExport = export; invalidExport.providers[0].name = ""
+    reject("invalid external backup") { _ = try ConfigurationRecovery.restoreFromExport(invalidExport, in: store) }
+    var secretExport = export; secretExport.providers[0].name = "sk-1234567890123456789012345"
+    reject("suspect secret in external backup") { _ = try ConfigurationRecovery.restoreFromExport(secretExport, in: store) }
+    check(try bytes(key) == bad, "bad backup cannot overwrite")
+    let rebuilt = try ConfigurationRecovery.restoreFromExport(export, in: store)
+    check(Set(rebuilt.providers.map(\.id)).isDisjoint(with: Set(next.providers.map(\.id))), "new provider identities")
+    check(rebuilt.favorites[rebuilt.providers[0].id.uuidString] == ["custom-model"], "favorites remapped")
+    check(rebuilt.phrases == next.phrases, "phrases retained")
+    check(try load() == rebuilt, "external canonical restored")
+    check(try store.recoveryArchives(key: key).contains { try Data(contentsOf: $0) == bad }, "external restore archives raw original")
+    reject("external backup cannot replace healthy file") { _ = try ConfigurationRecovery.restoreFromExport(export, in: store) }
+    check(try load() == rebuilt, "healthy canonical unchanged")
+    try store.removeFile(key: key)
+    let rebuiltMissing = try ConfigurationRecovery.restoreFromExport(export, in: store)
+    check(try load() == rebuiltMissing, "explicit external restore without canonical")
+    check(defaults.string(forKey: "unrelated-setting") == "preserve me", "preferences not altered by core")
+    try store.removeFile(key: backup)
+    try fm.createSymbolicLink(at: store.url(backup), withDestinationURL: store.url(key))
+    reject("symlink checkpoint is not a trusted copy") { _ = try ConfigurationRecovery.candidate(in: store) }
+    reject("checkpoint refresh refuses symlink") { try ConfigurationRecovery.checkpoint(rebuiltMissing, in: store) }
+    check(try load() == rebuiltMissing, "symlink target canonical unchanged")
+    print("Stage16I4Fix8: \(checks) assertions passed (real filesystem, no Keychain writes)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix8Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix9Smoke.swift | SHA256: 5b0d4271b5ae8704485627af1f300a1bb12a3bffe149dfdf40e899422c4c0eba | BYTES: 5816 =====
+import Foundation
+@main struct Build110Stage16I4Fix9Smoke {
+  @MainActor static func main() async throws {
+    var count = 0
+    func check(_ ok: Bool, _ why: String) { precondition(ok, why); count += 1 }
+    let admission = OCRWorkAdmission()
+    for _ in 0..<500 {
+      let a = admission.reserve()!
+      check(admission.reserve() == nil, "normal memory-heavy OCR is serial")
+      admission.abandon(a, nativeCancel: true)
+      let b = admission.reserve()!
+      check(admission.lane(for: a) != admission.lane(for: b), "recovery cannot queue behind stuck OCR")
+      admission.release(a)
+      check(admission.lane(for: a) != nil, "cancel call still owns lane")
+      admission.abandon(b, nativeCancel: true)
+      check(admission.reserve() == nil, "both retired: hard cap")
+      admission.nativeCancelFinished(a)
+      let c = admission.reserve()!
+      check(admission.lane(for: c) != admission.lane(for: b), "recovered lane reusable")
+      admission.nativeCancelFinished(a); admission.release(a)
+      check(admission.lane(for: c) != nil, "stale release isolated")
+      admission.nativeCancelFinished(b)
+      check(admission.lane(for: b) != nil, "native work still running")
+      admission.release(b); admission.release(c)
+    }
+    let queues = (0..<2).map { DispatchQueue(label: "test.ocr.\($0)") }
+    let first = admission.reserve()!, started = DispatchSemaphore(value: 0), unblock = DispatchSemaphore(value: 0), drained = DispatchSemaphore(value: 0)
+    queues[admission.lane(for: first)!].async { started.signal(); unblock.wait(); admission.release(first); drained.signal() }
+    check(started.wait(timeout: .now()+2) == .success, "primary lane running")
+    admission.abandon(first)
+    let second = admission.reserve()!, completed = DispatchSemaphore(value: 0)
+    queues[admission.lane(for: second)!].async { admission.release(second); completed.signal() }
+    check(completed.wait(timeout: .now()+2) == .success, "recovery lane completes while primary blocked")
+    check(admission.lane(for: first) != nil, "blocked worker retained")
+    unblock.signal(); check(drained.wait(timeout: .now()+2) == .success, "primary drained")
+    check(admission.lane(for: first) == nil, "primary released only after work")
+    let p = SpeechStallPolicy.self
+    check(p.action(now: 19.9, progress: 0, lastSignal: 19, signalDuration: 4, continuous: true, recoveryUsed: false) == .none, "no premature intervention")
+    check(p.action(now: 20, progress: 0, lastSignal: 20, signalDuration: 4, continuous: true, recoveryUsed: false) == .warn, "20s warn")
+    check(p.action(now: 35, progress: 0, lastSignal: 35, signalDuration: 4, continuous: true, recoveryUsed: false) == .rotate, "one bounded automatic recovery")
+    check(p.action(now: 35, progress: 0, lastSignal: 35, signalDuration: 4, continuous: true, recoveryUsed: true) == .stop, "second stall stops")
+    check(p.action(now: 35, progress: 0, lastSignal: 35, signalDuration: 4, continuous: false, recoveryUsed: false) == .stop, "manual recording does not auto-submit")
+    check(p.action(now: 50, progress: 0, lastSignal: 2, signalDuration: 4, continuous: true, recoveryUsed: false) == .warn, "quiet after old sound no auto cut")
+    check(p.action(now: 50, progress: 0, lastSignal: nil, signalDuration: 4, continuous: true, recoveryUsed: false) == .none, "unknown audio not proof")
+    check(p.action(now: 50, progress: 40, lastSignal: 49, signalDuration: 4, continuous: true, recoveryUsed: true) == .none, "new progress resets clock")
+    check(p.action(now: 40, progress: 0, lastSignal: 40, signalDuration: 0.02, continuous: true, recoveryUsed: false) == .warn, "brief sound after quiet cannot trigger recovery")
+    check(p.action(now: 40, progress: 0, lastSignal: 40, signalDuration: .nan, continuous: false, recoveryUsed: false) == .warn, "invalid signal duration cannot stop recording")
+    let gate = MediaWorkerGate(); let root = gate.acquire()!
+    var attempts = 0, auth = 0
+    let result: Int = try await MediaSpeechRetry.run(onDevice: true, authorize: { auth += 1 }) {
+      attempts += 1
+      let child = gate.acquireChild(of: root)!
+      defer { gate.release(child) }
+      if attempts == 1 { throw MediaSpeechAttemptTimeout() }
+      return 42
+    }
+    check(result == 42 && attempts == 2 && auth == 2, "local timeout retries once after native release")
+    check(gate.canAcquireChild(of: root), "no lease leak after retry")
+    attempts = 0
+    do {
+      let _: Int = try await MediaSpeechRetry.run(onDevice: false, authorize: {}) { attempts += 1; throw MediaSpeechAttemptTimeout() }
+      preconditionFailure("cloud replay")
+    } catch { check(attempts == 1 && error is MediaSpeechAttemptTimeout, "no automatic cloud replay") }
+    attempts = 0; auth = 0
+    do {
+      let _: Int = try await MediaSpeechRetry.run(onDevice: true, authorize: { auth += 1; if auth == 2 { throw CancellationError() } }) { attempts += 1; throw MediaSpeechAttemptTimeout() }
+      preconditionFailure("auth revoked")
+    } catch { check(attempts == 1 && error is CancellationError, "authorization rechecked") }
+    attempts = 0
+    do {
+      let _: Int = try await MediaSpeechRetry.run(onDevice: true, authorize: {}) { attempts += 1; throw MediaSpeechAttemptTimeout() }
+      preconditionFailure("unbounded retry")
+    } catch { check(attempts == 2 && error is MediaSpeechAttemptTimeout, "retry cap") }
+    attempts = 0
+    do {
+      let _: Int = try await MediaSpeechRetry.run(onDevice: true, authorize: {}) { attempts += 1; throw AppError(message: "native still draining") }
+      preconditionFailure("unsafe retry")
+    } catch { check(attempts == 1, "unconfirmed termination is not retryable") }
+    gate.release(root)
+    print("PASS Fix9 \(count) assertions (bounded isolation, real dispatch lanes, speech recovery policy, local retry)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix9Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage2Smoke.swift | SHA256: 6ca4ac3000c4ce855b151993e26dfe02fe8de7fc31dae208c6b255b887bf2d7f | BYTES: 2769 =====
+import Foundation
+@main struct Build110Stage2Smoke {
+  static func main() throws {
+    let a = MediaSubtitleCue(startMS: 100, endMS: 200, original: "Ciao", translated: "你好")
+    let b = MediaSubtitleCue(startMS: 200, endMS: 300, original: "Grazie", translated: "谢谢")
+    let c = MediaSubtitleCue(startMS: 500, endMS: 650, original: " Arrivederci ", translated: "再见")
+    let cues = [a,b,c]
+    try MediaSubtitle.validate(cues, durationMS: 1000, requireTranslation: true)
+    for ms in -1...1000 {
+      let expected = cues.first { $0.startMS <= ms && ms < $0.endMS }
+      precondition(MediaSubtitle.activeCue(in: cues, atMS: ms) == expected)
+    }
+    precondition(MediaSubtitle.activeCue(in: [], atMS: 100) == nil)
+    precondition(MediaSubtitle.playbackText(a, language: .original) == "Ciao")
+    precondition(MediaSubtitle.playbackText(a, language: .translation) == "你好")
+    precondition(MediaSubtitle.playbackText(c, language: .bilingual) == "Arrivederci\n再见")
+    let many = (0..<4000).map { MediaSubtitleCue(startMS: $0 * 100, endMS: $0 * 100 + 80, original: "a", translated: "b") }
+    try MediaSubtitle.validate(many, durationMS: 400_000, requireTranslation: true)
+    for i in 0..<4000 {
+      precondition(MediaSubtitle.activeCue(in: many, atMS: i*100)?.id == many[i].id)
+      precondition(MediaSubtitle.activeCue(in: many, atMS: i*100+80) == nil)
+    }
+    let full = ScreenCropRegion(width: 1, height: 1, horizontal: 1, vertical: 1)
+    precondition(full.pixelBounds(width: 1080, height: 1920) == CGRect(x: 0, y: 0, width: 1080, height: 1920))
+    let bottom = ScreenCropRegion(width: 0.5, height: 0.25, horizontal: 1, vertical: 1)
+    precondition(bottom.pixelBounds(width: 1080, height: 1920) == CGRect(x: 540, y: 1440, width: 540, height: 480))
+    precondition(bottom.pixelBounds(width: 0, height: 1920) == nil)
+    for w in [-1.0, 0.05, 0.2, 0.9, 1, 2, Double.nan, Double.infinity] {
+      for h in [-1.0, 0.05, 0.2, 0.9, 1, 2, Double.nan] {
+        for x in [-1.0, 0, 0.5, 1, 2, Double.nan] {
+          for y in [-1.0, 0, 0.5, 1, 2, Double.nan] {
+            let region = ScreenCropRegion(width: w, height: h, horizontal: x, vertical: y)
+            for (pw,ph) in [(1,1),(1080,1920),(1920,1080)] {
+              let bounds = region.pixelBounds(width: pw, height: ph)!
+              precondition(bounds.minX >= 0 && bounds.minY >= 0 && bounds.maxX <= Double(pw) && bounds.maxY <= Double(ph) && bounds.width >= 1 && bounds.height >= 1)
+            }
+          }
+        }
+      }
+    }
+    print("PASS: 6048 crop geometry combinations, landscape/portrait, clamping and non-finite inputs")
+    print("PASS: subtitle timeline lookup, half-open boundaries, gaps, seeking in either direction, 4000 cues, three language modes")
+  }
+}
+
+===== END FILE: Tests/Build110Stage2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage3Smoke.swift | SHA256: 1bfe2f1fd3f0bec90f33312fd41fbb95438caf662d588dbd693008aca2277bfb | BYTES: 2191 =====
+import Foundation
+
+@main struct Build110Stage3Smoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appendingPathComponent("测试 movie.mov")
+    let bytes = Data((0..<65536).map { UInt8($0 % 251) })
+    try bytes.write(to: source)
+    var lease: MediaImportLease? = try MediaImportLease.copy(from: source, root: root)
+    let copied = lease!.url
+    let folder = copied.deletingLastPathComponent()
+    precondition(copied != source && copied.lastPathComponent == source.lastPathComponent)
+    let actual = try Data(contentsOf: copied)
+    precondition(actual == bytes)
+    var retained = lease
+    lease = nil
+    withExtendedLifetime(retained) { precondition(fm.fileExists(atPath: copied.path)) }
+    retained = nil
+    precondition(!fm.fileExists(atPath: folder.path) && fm.fileExists(atPath: source.path))
+    let empty = root.appendingPathComponent("empty.mov")
+    try Data().write(to: empty)
+    let missing = root.appendingPathComponent("missing.mov")
+    let link = root.appendingPathComponent("link.mov")
+    try fm.createSymbolicLink(at: link, withDestinationURL: source)
+    for invalid in [empty, missing, link, root] {
+      do { _ = try MediaImportLease.copy(from: invalid, root: root); fatalError("accepted invalid source") }
+      catch { }
+    }
+    var leases = try (0..<32).map { _ in try MediaImportLease.copy(from: source, root: root) }
+    let paths = leases.map { $0.url }
+    precondition(Set(paths).count == 32)
+    leases.removeAll()
+    precondition(paths.allSatisfy { !fm.fileExists(atPath: $0.deletingLastPathComponent().path) })
+    let contents = try fm.contentsOfDirectory(atPath: root.path)
+    precondition(Set(contents) == Set([source.lastPathComponent, empty.lastPathComponent, link.lastPathComponent]))
+    precondition((try? Data(contentsOf: source)) == bytes)
+    print("PASS: private copy, byte equality, retained lifetime, cleanup, invalid input, 32 unique copies, original preservation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage4Smoke.swift | SHA256: a69fae7bebfd64b79bb53e19952c3327fb3269134d11ccc609165943f8da93a2 | BYTES: 3425 =====
+import Foundation
+@main struct Build110Stage4Smoke {
+  static func main() throws {
+    let source = MediaSubtitleCue(startMS: 1000, endMS: 4000, original: "Buongiorno singore 12", translated: "您好")
+    func candidate(_ text: String, _ confidence: Double?, start: Int = 1000, end: Int = 4000) -> MediaRecognitionCandidate {
+      .init(cue: .init(startMS: start, endMS: end, original: text, translated: ""), confidence: confidence)
+    }
+    func candidate(_ confidence: Double?, start: Int = 1000, end: Int = 4000) -> MediaRecognitionCandidate { candidate("Buongiorno signore 12", confidence, start: start, end: end) }
+    let first = MediaRecognitionCandidate(cue: source, confidence: 0.6)
+    precondition(!MediaRecognitionMode.speed.needsReview([first]))
+    precondition(MediaRecognitionMode.balanced.needsReview([first]))
+    precondition(!MediaRecognitionMode.balanced.needsReview([candidate(0.9)]))
+    precondition(MediaRecognitionMode.accuracy.needsReview([candidate(0.9)]))
+    precondition(MediaRecognitionReview.proposals(first: [first], second: [candidate(0.95)]) == [source.id: "Buongiorno signore 12"])
+    for value in [Double.nan, .infinity, -.infinity, -1, 0, 1.01] {
+      precondition(candidate(value).confidence == nil)
+      precondition(MediaRecognitionReview.proposals(first: [first], second: [candidate(value)]).isEmpty)
+    }
+    for second in [candidate("Buongiorno signore 13", 0.95), candidate("", 0.99), candidate("Completely unrelated sentence 12", 0.99), candidate(0.7), candidate(0.99, start: 1301), candidate(0.99, start: 2000, end: 4299), candidate(0.99, start: Int.min), candidate(0.99, end: Int.max)] {
+      precondition(MediaRecognitionReview.proposals(first: [first], second: [second]).isEmpty)
+    }
+    precondition(MediaRecognitionReview.proposals(first: [first], second: []).isEmpty)
+    // 4000 combinations of valid and invalid confidence scores and alignment.
+    let scores: [Double?] = [nil, -1, 0, 0.2, 0.6, 0.7, 0.75, 0.84, 0.85, 0.9, 0.95, 1, 1.1, .nan, .infinity, 0.01, 0.8, 0.88, 0.99, 0.5]
+    var count = 0
+    for a in scores { for b in scores { for offset in [-500, -301, -300, -100, 0, 100, 300, 301, 500, 3000] {
+      let x = MediaRecognitionCandidate(cue: source, confidence: a)
+      let y = candidate(b, start: 1000 + offset, end: 4000 + offset)
+      let expected = x.confidence.map { p in y.confidence.map { q in q >= 0.85 && q - p >= 0.10 && abs(offset) <= 300 } ?? false } ?? false
+      let proposals = MediaRecognitionReview.proposals(first: [x], second: [y])
+      precondition((proposals[source.id] != nil) == expected)
+      count += 1
+    } } }
+    precondition(count == 4000)
+    // Full 4000-cue limit, identity, alignment and ordering.
+    let a = (0..<4000).map { i in MediaRecognitionCandidate(cue: .init(startMS: i * 1000, endMS: i * 1000 + 900, original: "Buongiorno singore 12", translated: "您好"), confidence: 0.6) }
+    let b = a.map { x in candidate(0.95, start: x.cue.startMS, end: x.cue.endMS) }
+    let result = MediaRecognitionReview.proposals(first: a, second: b)
+    precondition(result.count == 4000 && a.allSatisfy { result[$0.cue.id] == "Buongiorno signore 12" })
+    precondition(MediaRecognitionReview.proposals(first: a, second: Array(b.reversed())).isEmpty)
+    print("PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs")
+  }
+}
+
+===== END FILE: Tests/Build110Stage4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage5Smoke.swift | SHA256: 9d5b1b754efd0256a5d9badb5a533c07de849b65477e83a8c6e951eecce5f151 | BYTES: 3438 =====
+import Foundation
+
+@main struct Build110Stage5Smoke {
+  static func main() throws {
+    func rejects(_ cues: [MediaSubtitleCue], duration: Int = 1000, language: MediaSubtitleLanguage = .bilingual) {
+      do { try MediaBurnPolicy.validate(cues, durationMS: duration, language: language); fatalError("accepted invalid burn request") }
+      catch { }
+    }
+    let valid = MediaSubtitleCue(startMS: 0, endMS: 1000, original: "Buongiorno", translated: "你好")
+    for language in MediaSubtitleLanguage.allCases { try MediaBurnPolicy.validate([valid], durationMS: 1000, language: language) }
+    rejects([]); rejects([valid], duration: 0); rejects([valid], duration: -1); rejects([valid], duration: 1_800_001)
+    rejects([valid], duration: Int.max); rejects([valid], duration: 999); rejects([valid, valid])
+    var short = valid; short.endMS = 33; rejects([short]); short.endMS = 34; try MediaBurnPolicy.validate([short], durationMS: 1000, language: .translation)
+    var incomplete = valid; incomplete.translated = "  "; rejects([incomplete]); rejects([incomplete], language: .translation)
+    try MediaBurnPolicy.validate([incomplete], durationMS: 1000, language: .original)
+    let many = (0..<601).map { MediaSubtitleCue(startMS: $0 * 1000, endMS: $0 * 1000 + 500, original: "Ciao", translated: "你好") }
+    try MediaBurnPolicy.validate(Array(many.prefix(600)), durationMS: 1_800_000, language: .bilingual)
+    rejects(many, duration: 1_800_000)
+    // Existing sidecar export still accepts all 601, and is not constrained by burn policy.
+    let srt = try MediaSubtitle.export(many, durationMS: 1_800_000, format: .srt, language: .bilingual)
+    precondition(srt.contains("601\n"))
+    let dimensions = [Double.nan, .infinity, -.infinity, -1, 0, 1, 2, 3, 10, 160, 320, 480, 720, 1080, 1081, 1920, 2160, 3840, 4096, 8192, 16384, 16385]
+    var cases = 0
+    for w in dimensions { for h in dimensions {
+      let result = MediaBurnPolicy.renderSize(width: w, height: h)
+      if let result {
+        precondition(w.isFinite && h.isFinite && w >= 2 && h >= 2 && w <= 16384 && h <= 16384)
+        precondition(result.width >= 2 && result.height >= 2 && result.width % 2 == 0 && result.height % 2 == 0)
+        precondition(max(result.width,result.height) <= 1920 && min(result.width,result.height) <= 1080)
+        precondition(Double(result.width) <= w && Double(result.height) <= h)
+      } else if w.isFinite && h.isFinite && (2...16384).contains(w) && (2...16384).contains(h) {
+        let scale = min(1, 1920 / max(w,h), 1080 / min(w,h))
+        precondition(min(w,h) * scale < 2)
+      }
+      cases += 1
+    } }
+    let landscape = MediaBurnPolicy.renderSize(width: 3840, height: 2160)!
+    let portrait = MediaBurnPolicy.renderSize(width: 2160, height: 3840)!
+    precondition(landscape.width == 1920 && landscape.height == 1080 && portrait.width == 1080 && portrait.height == 1920)
+    for ext in ["ogg", "OGG", "oga", "OPUS"] { precondition(MediaImportPolicy.hint(for: ext).contains("仅改扩展名无效")) }
+    for ext in ["MKV", "webm", "avi"] { precondition(MediaImportPolicy.hint(for: ext).contains("MP4")) }
+    for ext in ["mp4", "m4a", "wav", "", "pdf"] { precondition(MediaImportPolicy.hint(for: ext).contains("音轨")) }
+    print("PASS: Stage 5 portable policy, \(cases) size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints")
+  }
+}
+
+===== END FILE: Tests/Build110Stage5Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6BSmoke.swift | SHA256: 208a77633bceca69dc552b7608d266db80c3d62ffbeaf04292b6488c86eb87b8 | BYTES: 3185 =====
+import Foundation
+
+@main struct Build110Stage6BSmoke {
+  static func main() {
+    var gate = RegionSubtitleGate()
+    precondition(gate.nextRequest() == nil)
+    gate.observe("  Ciao\n   mondo "); precondition(gate.nextRequest() == nil)
+    gate.observe("Ciao mondo"); let a = gate.nextRequest()!
+    precondition(a.source == "Ciao mondo" && gate.nextRequest() == nil)
+    for _ in 0..<1000 { gate.observe("Ciao mondo"); precondition(gate.nextRequest() == nil) }
+    precondition(gate.finish(a, output: "你好，世界"))
+    precondition(gate.translation == "你好，世界" && gate.nextRequest() == nil)
+    gate.observe("Different"); precondition(gate.translation.isEmpty)
+    gate.observe("Different"); let b = gate.nextRequest()!
+    gate.observe("New subtitle"); gate.observe("New subtitle")
+    precondition(gate.nextRequest() == nil)
+    precondition(!gate.finish(b, output: "不同")); precondition(gate.translation.isEmpty)
+    let c = gate.nextRequest()!
+    precondition(!gate.finish(b, output: "late")); precondition(gate.outstanding == c)
+    gate.observe(""); precondition(gate.source.isEmpty && gate.translation.isEmpty)
+    precondition(!gate.finish(c, output: "新字幕"))
+    gate.observe("Ciao mondo"); gate.observe("Ciao mondo")
+    precondition(gate.translation == "你好，世界" && gate.nextRequest() == nil)
+    gate.observe("Different"); gate.observe("Different"); precondition(gate.translation == "不同")
+    gate.reset(keepCache: true); gate.observe("Different"); gate.observe("Different"); precondition(gate.translation == "不同")
+    gate.reset(); gate.observe("Different"); gate.observe("Different"); let d = gate.nextRequest()!
+    gate.reset(); gate.observe("Different"); gate.observe("Different"); let e = gate.nextRequest()!
+    precondition(!gate.finish(d, output: "stale")); precondition(gate.outstanding == e)
+    gate.fail(d); precondition(gate.outstanding == e)
+    gate.fail(e); precondition(gate.nextRequest() != nil)
+    gate.reset()
+    gate.observe("e\u{301}"); gate.observe("é"); let f = gate.nextRequest()!
+    precondition(f.source == "é"); precondition(!gate.finish(f, output: " \n "))
+    let g = gate.nextRequest()!; precondition(!gate.finish(g, output: String(repeating: "中", count: 1500)))
+    gate.reset(); gate.observe(String(repeating: "中", count: 1500)); gate.observe(String(repeating: "中", count: 1500)); precondition(gate.nextRequest() == nil)
+    for i in 0..<5000 {
+      let text = "subtitle \(i)"
+      gate.observe(text); gate.observe(text)
+      let request = gate.nextRequest()!
+      precondition(gate.finish(request, output: "译文 \(i)"))
+      precondition(gate.translation == "译文 \(i)" && gate.cacheCount <= RegionSubtitleGate.capacity)
+    }
+    precondition(gate.cacheCount == 128)
+    gate.observe("subtitle 4999"); gate.observe("subtitle 4999"); precondition(gate.nextRequest() == nil)
+    gate.observe("subtitle 0"); gate.observe("subtitle 0"); precondition(gate.nextRequest() != nil)
+    print("PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache")
+  }
+}
+
+===== END FILE: Tests/Build110Stage6BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6CSmoke.swift | SHA256: 93883d824ee13271c5692cca6b1d923eeef25909c21bcc6c0775940ad3362180 | BYTES: 2441 =====
+import Foundation
+@main struct Stage6CSmoke {
+ static func main() throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let c = RegionCaptureChannel(directory: dir)
+  let a = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.75, width: 0.8, height: 0.2, landscape: true, language: "it-IT")
+  precondition(a.valid && a.canStart(at: 220) && !a.canStart(at: 221) && !a.canStart(at: 99))
+  let r = a.visionROI(pixelWidth: 1920, pixelHeight: 1080)!
+  precondition(abs(r.minY - 0.05) < 0.00001 && r.width == 0.8 && a.visionROI(pixelWidth: 1080, pixelHeight: 1920) == nil)
+  let bad = RegionCaptureConfig(id: UUID(), armedAt: 100, x: .nan, y: 0, width: 1, height: 1, landscape: true, language: "it-IT")
+  precondition(!bad.valid)
+  try c.arm(a)
+  for n in 0..<1000 {
+   let value = RegionCaptureSnapshot(id: a.id, time: Double(100+n), state: .running, text: "字幕 \(n)")
+   try c.publish(value)
+   precondition(c.latest(for: a, now: Double(100+n)) == value)
+  }
+  precondition(c.latest(for: a, now: 1104) == nil)
+  let b = RegionCaptureConfig(id: UUID(), armedAt: 1200, x: 0, y: 0, width: 1, height: 1, landscape: false, language: "en-US")
+  try c.arm(b)
+  precondition(c.latest(for: b, now: 1200) == nil)
+  try c.publish(.init(id: a.id, time: 1200, state: .running, text: "old"))
+  precondition(c.latest(for: b, now: 1200) == nil)
+  try c.publish(.init(id: b.id, time: 1200, state: .paused, text: ""))
+  precondition(c.latest(for: b, now: 1200)?.state == .paused)
+  try c.publish(.init(id: b.id, time: 1201, state: .paused, text: "invalid"))
+  try c.publish(.init(id: b.id, time: 1201, state: .running, text: String(repeating: "x", count: 4097)))
+  precondition(c.latest(for: b, now: 1201)?.state == .paused)
+  try c.stop(); precondition(c.config() == nil && c.latest(for: b, now: 1201) == nil)
+  try c.publish(.init(id: b.id, time: 1201, state: .running, text: "late"))
+  precondition((try! FileManager.default.contentsOfDirectory(atPath: dir.path)).filter { $0 != RegionCaptureChannel.lockFilename }.isEmpty)
+  print("PASS: orientation and normalized ROI, invalid config, 120s arming window (not session duration), 1000 atomic latest-value replacements, stale generation and timestamp rejection, bounded text, pause and stop cleanup")
+ }
+}
+
+===== END FILE: Tests/Build110Stage6CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6DSmoke.swift | SHA256: 2405aa5d85eb0cc77e270752a670ce1a9fe3676e5d1c37c116426c48f6411a66 | BYTES: 2101 =====
+import Foundation
+@main struct Stage6DSmoke {
+  static func main() {
+    var consumer = RegionCaptureConsumer()
+    consumer.observe(text: " Ciao ", time: 1)
+    for _ in 0..<1000 { consumer.observe(text: "Ciao", time: 1); precondition(consumer.nextRequest() == nil) }
+    consumer.observe(text: "Ciao", time: 0.9); precondition(consumer.nextRequest() == nil)
+    consumer.observe(text: "Ciao", time: 2); let a = consumer.nextRequest()!
+    consumer.observe(text: "Nuovo", time: 3); consumer.observe(text: "Nuovo", time: 4)
+    precondition(!consumer.finish(a, output: "你好")); precondition(consumer.gate.translation.isEmpty)
+    let b = consumer.nextRequest()!
+    consumer.observe(text: nil, time: nil)
+    precondition(!consumer.finish(b, output: "新的")); precondition(consumer.gate.translation.isEmpty)
+    consumer.observe(text: "Nuovo", time: 4); precondition(consumer.nextRequest() == nil)
+    consumer.observe(text: "Nuovo", time: 5); precondition(consumer.gate.translation.isEmpty)
+    consumer.observe(text: "Nuovo", time: 6); precondition(consumer.gate.translation == "新的")
+    consumer.reset(); consumer.observe(text: "Nuovo", time: 7); consumer.observe(text: "Nuovo", time: 8)
+    let c = consumer.nextRequest()!; consumer.reset()
+    consumer.observe(text: "Nuovo", time: 9); consumer.observe(text: "Nuovo", time: 10)
+    let d = consumer.nextRequest()!
+    precondition(!consumer.finish(c, output: "old")); precondition(consumer.finish(d, output: "new"))
+    consumer.reset(); consumer.observe(text: "bad", time: .nan); precondition(consumer.nextRequest() == nil)
+    for n in 0..<5000 {
+      let text = "subtitle \(n)"
+      consumer.observe(text: text, time: Double(n*2+20)); consumer.observe(text: text, time: Double(n*2+21))
+      let request = consumer.nextRequest()!; precondition(consumer.finish(request, output: "译文 \(n)"))
+      precondition(consumer.gate.cacheCount <= 128)
+    }
+    print("PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache")
+  }
+}
+
+===== END FILE: Tests/Build110Stage6DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6ESmoke.swift | SHA256: 71b25cb3046f0754ce54596b5d9ea1da2d5d5d23140b17193b6ae60a39b043a0 | BYTES: 2844 =====
+import Foundation
+@main struct Stage6ESmoke {
+  static func main() throws {
+    for value in ["LBPIP6E", "lbpip6e", "LB PIP 6E", "L.B.P.I.P.6.E", "字幕\nLBPIP6E\n你好"] {
+      precondition(RegionOverlayGuard.containsMarker(value), value)
+    }
+    for value in ["Ciao, mondo", "中文字幕", "LBPIP6", "LBPIP7E", "", String(repeating: "A", count: 4097)] {
+      precondition(!RegionOverlayGuard.containsMarker(value), value)
+    }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT")
+    try channel.arm(config)
+    var consumer = RegionCaptureConsumer()
+    func feed(_ text: String, _ time: Double) throws -> RegionCaptureSnapshot {
+      try channel.publish(.init(id: config.id, time: time, state: .running, text: text))
+      return channel.latest(for: config, now: time)!
+    }
+    for i in 0..<1000 {
+      let sample = try feed("LB PIP 6E\n你好", Double(100+i))
+      precondition(sample.state == .overlayDetected && sample.text.isEmpty)
+      consumer.observe(text: nil, time: nil)
+      precondition(consumer.nextRequest() == nil)
+    }
+    let a = try feed("Ciao", 1100); let b = try feed("Ciao", 1101)
+    consumer.observe(text: a.text, time: a.time); consumer.observe(text: b.text, time: b.time)
+    let old = consumer.nextRequest()!
+    let overlay = try feed("LBPIP6E\n你好", 1102); precondition(overlay.state == .overlayDetected)
+    consumer.observe(text: nil, time: nil)
+    precondition(!consumer.finish(old, output: "你好") && consumer.gate.translation.isEmpty)
+    let legacy = RegionCaptureSnapshot(id: config.id, time: 1103, state: .running, text: "lbpip6e\nlegacy")
+    try JSONEncoder().encode(legacy).write(to: channel.sessionDirectory(for: config.id).appendingPathComponent("latest.json"), options: .atomic)
+    precondition(channel.latest(for: config, now: 1103)?.state == .overlayDetected)
+    let normal = try feed("Buongiorno", 1104)
+    precondition(normal.state == .running && normal.text == "Buongiorno")
+    try channel.stop()
+    precondition(channel.config() == nil && channel.latest(for: config, now: 1104) == nil)
+    try channel.publish(.init(id: config.id, time: 1105, state: .running, text: "LBPIP6E"))
+    precondition((try! FileManager.default.contentsOfDirectory(atPath: dir.path)).filter { $0 != RegionCaptureChannel.lockFilename }.isEmpty)
+    print("PASS: marker variants, 1000 blocked overlay snapshots, normal OCR, late response rejection, raw mailbox marker defense, stop and late-write rejection")
+  }
+}
+
+===== END FILE: Tests/Build110Stage6ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6FSmoke.swift | SHA256: 850ebbaf5b04dfcf44929d9e4ca3f79378a8dd1bd7d816a3aafd17ecaa180f9d | BYTES: 1764 =====
+import Foundation
+@main struct Stage6FSmoke {
+  static func main() {
+    let id = UUID()
+    func make(_ current: String = " Ciao ", _ translation: String = "你好", _ age: Double = 0, _ now: Double = 10) -> RegionPiPCaption? {
+      RegionPiPCaption.make(sessionID: id, expectedSource: "Ciao", currentSource: current, translation: translation, frameAge: age, uptime: now)
+    }
+    let value = make()!
+    precondition(value.sessionID == id && value.visible(at: 10, foreground: true, captureStopped: true) == "你好")
+    precondition(value.visible(at: 29.999, foreground: true, captureStopped: true) == "你好")
+    for t in [9.0, 30, 31, .nan, .infinity] { precondition(value.visible(at: t, foreground: true, captureStopped: true) == nil) }
+    precondition(value.visible(at: 11, foreground: false, captureStopped: true) == nil)
+    precondition(value.visible(at: 11, foreground: true, captureStopped: false) == nil)
+    precondition(make("Nuovo") == nil && make("Ciao", "   ") == nil)
+    for age in [-1.0, 4.001, .nan, .infinity] { precondition(make("Ciao", "你好", age) == nil) }
+    precondition(make("Ciao", "你好", 4) != nil)
+    precondition(make("Ciao", "你好", 0, .nan) == nil)
+    precondition(make("Ciao", String(repeating: "中", count: 1500)) == nil)
+    let long = make("Ciao", String(repeating: "中", count: 400))!
+    precondition(long.text.count == 120 && long.text.hasSuffix("…"))
+    for i in 0..<1000 {
+      let next = make("Ciao", "译文 \(i)")!
+      precondition(next.id != value.id && next.visible(at: 30, foreground: true, captureStopped: true) == nil)
+    }
+    print("PASS: Stage 6F real caption handoff, source match, timestamp boundaries, foreground and capture gates, length bounds, 1000 independent handoffs")
+  }
+}
+
+===== END FILE: Tests/Build110Stage6FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage6Smoke.swift | SHA256: de584bdb3ff8ad83a13021eee186ede190f0ca472e638b4c3d5bed05d34cd603 | BYTES: 1612 =====
+import Foundation
+
+@main struct Build110Stage6Smoke {
+  static func main() throws {
+    let one = Provider(name: "First", base: "https://example.com/v1", model: "model1", mode: .chat)
+    let two = Provider(name: "Second", base: "https://example.net/v1", model: "model2", mode: .chat)
+    let list = [one, two]
+    func require(_ condition: Bool, _ message: String) { if !condition { fatalError(message) } }
+    let apple = try FeatureTranslationEngine.resolve(FeatureTranslationEngine.appleID, providers: [], current: one)
+    require(apple == .apple && apple.modelName == "Apple 离线翻译", "Apple must work without any provider")
+    let explicit = try FeatureTranslationEngine.resolve(two.id.uuidString, providers: list, current: one)
+    require(explicit == .cloud(two), "explicit selection must not follow global")
+    let global = try FeatureTranslationEngine.resolve("", providers: list, current: one)
+    require(global == .cloud(one), "legacy global selection")
+    for selection in [two.id.uuidString, UUID().uuidString, "corrupt", "apple", ""] {
+      let providers = selection.isEmpty ? [] : [one]
+      do { _ = try FeatureTranslationEngine.resolve(selection, providers: providers, current: one); fatalError("unavailable provider silently replaced") }
+      catch is AppError { }
+    }
+    let changed = try FeatureTranslationEngine.resolve(two.id.uuidString, providers: list, current: two)
+    require(changed == explicit, "explicit choice stable")
+    print("PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed")
+  }
+}
+
+===== END FILE: Tests/Build110Stage6Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage7ASmoke.swift | SHA256: d42fafabddbb442a0909004e3341cfc32be25894683a13d4f22b1a4305dac290 | BYTES: 2381 =====
+import Foundation
+@main struct Stage7ASmoke {
+  static func main() throws {
+    for invalid in [0.0, -1, .nan, .infinity, Double(Int.max)] { precondition(LiveVideoWindow.duration(invalid) == nil) }
+    precondition(LiveVideoWindow.duration(0.0001) == 1)
+    let total = LiveVideoWindow.duration(12 * 3600.123)!
+    precondition(total > MediaSubtitle.maximumDurationMS)
+    precondition(LiveVideoWindow.clock(36_000_123) == "10:00:00.123")
+    precondition(LiveVideoWindow.next(at: -1, total: total) == nil)
+    precondition(LiveVideoWindow.next(at: total, total: total) == nil)
+    precondition(LiveVideoWindow.next(at: Int.max - 1, total: Int.max)?.endMS == Int.max)
+    var cursor = 0, count = 0
+    while let window = LiveVideoWindow.next(at: cursor, total: total) {
+      precondition(window.startMS == cursor && window.endMS > cursor && window.endMS <= total)
+      precondition(window.endMS - cursor <= LiveVideoWindow.spanMS)
+      let cue = MediaSubtitleCue(startMS: cursor, endMS: window.endMS, original: "Ciao", translated: "你好")
+      try window.validate([cue]); precondition(window.caption(at: cursor, cues: [cue]) == cue)
+      precondition(window.caption(at: window.endMS, cues: [cue]) == nil)
+      precondition(window.caption(at: cursor - 1, cues: [cue]) == nil)
+      cursor = window.endMS; count += 1
+    }
+    precondition(cursor == total && count > 3600)
+    let w = LiveVideoWindow.next(at: 7_200_001, total: total)!
+    let a = MediaSubtitleCue(startMS: w.startMS, endMS: w.startMS + 100, original: "Ciao", translated: "你好")
+    let b = MediaSubtitleCue(startMS: a.endMS, endMS: a.endMS + 100, original: "Grazie", translated: "谢谢")
+    try w.validate([a,b]); try w.validate([]) // explicit uncaptioned window
+    precondition(w.caption(at: a.endMS, cues: [a,b]) == b)
+    precondition(w.caption(at: b.endMS, cues: [a,b]) == nil)
+    func rejects(_ cues: [MediaSubtitleCue]) {
+      do { try w.validate(cues); fatalError("invalid cues accepted") } catch {}
+    }
+    rejects([b,a]); rejects([a,a]); var bad = a; bad.translated = "  "; rejects([bad]); bad = a; bad.endMS = w.endMS + 1; rejects([bad]); bad = a; bad.original = String(repeating: "x", count: 128_001); rejects([bad])
+    print("PASS: Stage 7A \(count) contiguous playback windows over 12h, long clock, seek and terminal bounds, caption boundaries, overlap/empty/size rejection")
+  }
+}
+
+===== END FILE: Tests/Build110Stage7ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage7BSmoke.swift | SHA256: a99611b4bcc2abb9629a7f5445f441a0c179eda68a9f43e002b764b04dc5d0fe | BYTES: 3840 =====
+import Foundation
+@main struct Stage7BSmoke {
+  static func main() throws {
+    let total = 43_201_001
+    var cursor = 0, windows = 0
+    while let window = LiveVideoWindow.next(at: cursor, total: total) {
+      let range = window.recognitionRange(total: total)
+      precondition(range.lowerBound >= 0 && range.upperBound <= total && range.count <= 15_000)
+      precondition(range.lowerBound <= window.startMS && range.upperBound >= window.endMS)
+      if window.endMS < total, let next = LiveVideoWindow.next(at: window.endMS, total: total) {
+        let nextRange = next.recognitionRange(total: total)
+        // Simulate a recognizer returning the same timestamp for the same word in both excerpts.
+        for offset in [-1.0, -0.5, -0.125, 0.0, 0.5, 1.0] {
+          let start = Double(window.endMS) / 1000 + offset
+          if start + 0.25 >= Double(total)/1000 { continue }
+          let a = try window.ownedWord(start: start - Double(range.lowerBound)/1000, duration: 0.25, extraction: range)
+          let b = try next.ownedWord(start: start - Double(nextRange.lowerBound)/1000, duration: 0.25, extraction: nextRange)
+          precondition((a != nil) != (b != nil))
+          for t in [a,b].compactMap({$0}) { precondition(t.start >= 0 && t.duration > 0) }
+        }
+      }
+      cursor = window.endMS; windows += 1
+    }
+    let w = LiveVideoWindow.next(at: 12_000, total: 36_000)!
+    let r = w.recognitionRange(total: 36_000)
+    let cross = try w.ownedWord(start: 1.4, duration: 0.5, extraction: r)
+    precondition(cross != nil && cross!.start == 0)
+    for invalid in [Double.nan, .infinity, -1, 200] {
+      do { _ = try w.ownedWord(start: invalid, duration: 0.2, extraction: r); fatalError("bad time accepted") } catch {}
+    }
+    for peak: Float in [0,0.0000005,0.000001] { precondition(LiveVideoWindow.isDigitalSilence(peak: peak, decodedFrames: 480_000, sampleRate: 48_000, expectedSeconds: 10)) }
+    for peak: Float in [0.000002,0.01,.nan,.infinity,-1] { precondition(!LiveVideoWindow.isDigitalSilence(peak: peak, decodedFrames: 480_000, sampleRate: 48_000, expectedSeconds: 10)) }
+    precondition(!LiveVideoWindow.isDigitalSilence(peak: 0, decodedFrames: 0, sampleRate: 48_000, expectedSeconds: 10))
+    precondition(!LiveVideoWindow.isDigitalSilence(peak: 0, decodedFrames: 240_000, sampleRate: 48_000, expectedSeconds: 10))
+    var cache = LiveVideoTranslationCache()
+    let a = LiveVideoTranslationCache.Key(text:"ciao", previousSource:"", previousTranslation:"")
+    let b = LiveVideoTranslationCache.Key(text:"ciao", previousSource:"other", previousTranslation:"其他")
+    cache.put(a,"你好"); cache.put(b,"再见"); precondition(cache.get(a) == "你好" && cache.get(b) == "再见")
+    cache.put(a," "); precondition(cache.get(a) == "你好")
+    for i in 0..<5000 {
+      let key = LiveVideoTranslationCache.Key(text:String(i), previousSource:String(repeating:"a", count:i%2048), previousTranslation:"")
+      cache.put(key,"翻译\(i)")
+      precondition(cache.count <= 128 && cache.bytes <= 128_000 && cache.get(key) == "翻译\(i)")
+    }
+    precondition(cache.get(a) == nil)
+    cache.put(a,String(repeating:"x",count:128_001)); precondition(cache.get(a) == nil)
+    let p = MediaSubtitleCue(startMS: 1000, endMS: 2000, original:"a", translated:"b")
+    var n = MediaSubtitleCue(startMS: 5000, endMS: 6000, original:"c", translated:"")
+    precondition(LiveVideoTranslationCache.context(previous:p,next:n) == p)
+    n.startMS = 5001; precondition(LiveVideoTranslationCache.context(previous:p,next:n) == nil)
+    n.startMS = 1500; precondition(LiveVideoTranslationCache.context(previous:p,next:n) == nil)
+    print("PASS: Stage 7B \(windows) padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage7BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage7CSmoke.swift | SHA256: e525462c408e9135461774592f9ce612aa517706cb7079e3621e356313f5855d | BYTES: 1136 =====
+import Foundation
+@main struct Stage7CSmoke {
+  static func main() {
+    for a in -1...4 {
+      for v in -1...4 {
+        precondition(LiveMediaKind.audio.accepts(audioTracks: a, videoTracks: v) == (a == 1 && v == 0))
+        precondition(LiveMediaKind.video.accepts(audioTracks: a, videoTracks: v) == (a == 1 && v > 0))
+      }
+    }
+    let suffixes = ["From", "To", "Engine", "LocalSpeech"]
+    let video = suffixes.map { LiveMediaKind.video.settingKey($0) }
+    let audio = suffixes.map { LiveMediaKind.audio.settingKey($0) }
+    precondition(video == ["liveVideoAudioFromV110", "liveVideoAudioToV110", "liveVideoAudioEngineV110", "liveVideoAudioLocalSpeechV110"])
+    precondition(Set(video + audio).count == 8)
+    let total = LiveVideoWindow.duration(24 * 3600 + 0.125)!
+    var pos = 0, count = 0
+    while let window = LiveVideoWindow.next(at: pos, total: total) {
+      precondition(window.startMS == pos && window.endMS > pos)
+      pos = window.endMS; count += 1
+    }
+    precondition(pos == total && count == 7201)
+    print("Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS")
+  }
+}
+
+===== END FILE: Tests/Build110Stage7CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage7DSmoke.swift | SHA256: dd32292e2840dd039cfdbce4cfd1dec39e253754831f714175956efccb2a1352 | BYTES: 2649 =====
+import Foundation
+@main struct Stage7DSmoke {
+  static func main() {
+    var transcript = LiveAudioTranscript()
+    let cue = MediaSubtitleCue(startMS: 100, endMS: 200, original: "ciao", translated: "你好")
+    func append(_ cue: MediaSubtitleCue, _ clock: Int, engine: String = "Apple") {
+      transcript.append(cue, playedThrough: clock, source: "it-IT", target: "zh-CN", engine: engine)
+    }
+    append(cue, 199); precondition(transcript.isEmpty)
+    append(cue, 200); precondition(transcript.records.count == 1)
+    var replay = cue; replay.id = UUID(); append(replay, 200)
+    precondition(transcript.records.count == 1)
+    append(replay, 200, engine: "Other"); precondition(transcript.records.count == 2)
+    replay.translated = "您好"; append(replay, 200); precondition(transcript.records.count == 3)
+    replay.endMS = 99; append(replay, 200); precondition(transcript.records.count == 3)
+    let later = MediaSubtitleCue(startMS: 86_400_000, endMS: 86_401_000, original: "domani", translated: "明天")
+    append(later, later.endMS); precondition(transcript.text(language: .bilingual).contains("24:00:00.000"))
+    let earlier = MediaSubtitleCue(startMS: 0, endMS: 50, original: "prima", translated: "之前")
+    append(earlier, 50); precondition(transcript.records.last?.startMS == 0)
+    precondition(transcript.text(language: .original).contains("ciao") && !transcript.text(language: .original).contains("你好"))
+    precondition(transcript.text(language: .translation).contains("你好") && !transcript.text(language: .translation).contains("ciao"))
+    for i in 0..<20_000 {
+      let c = MediaSubtitleCue(startMS: i * 1000, endMS: i * 1000 + 500, original: "word \(i)", translated: "文字 \(i)")
+      append(c, c.endMS)
+    }
+    precondition(transcript.full && transcript.records.count <= LiveAudioTranscript.maxRecords && transcript.bytes <= LiveAudioTranscript.maxBytes)
+    precondition(transcript.records.first?.original == "ciao")
+    precondition(transcript.text(language: .bilingual).contains("后续内容未收录"))
+    precondition(transcript.text(language: .original).utf8.count + transcript.text(language: .translation).utf8.count <= 256_000)
+    transcript = LiveAudioTranscript(); precondition(transcript.isEmpty && !transcript.full && transcript.bytes == 0)
+    let huge = MediaSubtitleCue(startMS: 0, endMS: 100, original: String(repeating: "a", count: 200_000), translated: "b")
+    append(huge, 100); precondition(transcript.full && transcript.isEmpty)
+    print("Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS")
+  }
+}
+
+===== END FILE: Tests/Build110Stage7DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8ASmoke.swift | SHA256: 41c80b3072a060ab02b07fef21fe173f56ef7cfdcb812a6f9bad8553fa7df44d | BYTES: 4241 =====
+import Foundation
+@main struct Stage8ASmoke {
+ static func main() throws {
+  var tracker = RegionFrameStability()
+  precondition(tracker.observe(text: " Ciao  mondo ", time: 100, pts: 1) == nil)
+  precondition(tracker.observe(text: "Ciao\nmondo", time: 100.5, pts: 1.5) == 100)
+  precondition(tracker.observe(text: "Ciao mondo", time: 101, pts: 1.5) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 101.5, pts: 2) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 104, pts: 4.5) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 104.5, pts: 5) == 104)
+  precondition(tracker.observe(text: "LB PIP 6E", time: 105, pts: 5.5) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 105.5, pts: 6) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 106, pts: .nan) == nil)
+  precondition(tracker.observe(text: "Ciao mondo", time: 107, pts: 7) == nil)
+  tracker.reset()
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let channel = RegionCaptureChannel(directory: folder)
+  let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT")
+  precondition(channel.configurationIsAbsent)
+  try channel.arm(config)
+  precondition(!channel.configurationIsAbsent)
+  let sample = RegionCaptureSnapshot(id: config.id, time: 102, state: .running, text: "Ciao mondo", previousMatchingTime: 101)
+  try channel.publish(sample)
+  precondition(channel.latest(for: config, now: 106) == sample)
+  precondition(channel.latest(for: config, now: 106.001) == nil)
+  var consumer = RegionCaptureConsumer()
+  consumer.observe(text: sample.text, time: sample.time, previousMatchingTime: sample.previousMatchingTime)
+  let req = consumer.nextRequest()!
+  consumer.observe(text: nil, time: nil)
+  precondition(!consumer.finish(req, output: "你好"))
+  for _ in 0..<1000 { consumer.observe(text: sample.text, time: sample.time, previousMatchingTime: sample.previousMatchingTime); precondition(consumer.nextRequest() == nil) }
+  for previous in [99, 100, 103, 105, Double.nan] {
+   let invalid = RegionCaptureSnapshot(id: config.id, time: 105, state: .running, text: "Invalid", previousMatchingTime: previous)
+   precondition(invalid.hasStableEvidence(armedAt: config.armedAt) == (previous == 103))
+  }
+  try channel.publish(.init(id: config.id, time: 105, state: .running, text: "Invalid", previousMatchingTime: 99))
+  precondition(channel.latest(for: config, now: 105) == sample)
+  try channel.publish(.init(id: config.id, time: 106, state: .paused, text: "", previousMatchingTime: 105))
+  precondition(channel.latest(for: config, now: 106) == sample)
+  let legacy = RegionCaptureSnapshot(id: config.id, time: 107, state: .running, text: "Nuovo")
+  try channel.publish(legacy)
+  let decoded = channel.latest(for: config, now: 107)!
+  precondition(decoded.previousMatchingTime == nil)
+  consumer.reset(); consumer.observe(text: decoded.text, time: decoded.time)
+  precondition(consumer.nextRequest() == nil)
+  consumer.observe(text: "Nuovo", time: 108)
+  precondition(consumer.nextRequest() != nil)
+  consumer.reset(); consumer.observe(text: "Gap", time: 109); consumer.observe(text: "Gap", time: 112)
+  precondition(consumer.nextRequest() == nil)
+  consumer.observe(text: "Gap", time: 113); precondition(consumer.nextRequest() != nil)
+  tracker.reset()
+  for n in 0..<172800 {
+   let time = 200 + Double(n) / 2
+   let match = tracker.observe(text: "cue \(n/2)", time: time, pts: time)
+   precondition(match == (n % 2 == 0 ? nil : time - 0.5))
+  }
+  try channel.stop(); precondition(channel.configurationIsAbsent)
+  try Data("corrupt".utf8).write(to: folder.appendingPathComponent("region-config.json"))
+  precondition(channel.config() == nil && !channel.configurationIsAbsent)
+  try channel.stop(); precondition(channel.configurationIsAbsent)
+  print("PASS: distinct PTS, normalized stable evidence, reset, invalid/gapped frames, mailbox freshness, legacy fallback, stale callback, duplicate polling, 172800 frames / 24h simulated")
+ }
+}
+
+===== END FILE: Tests/Build110Stage8ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8BSmoke.swift | SHA256: 0afcc52bdd11fa2cd12e1daf369b15e87fee5fe41b805a7396963ae5fdaa6fd2 | BYTES: 3912 =====
+import Foundation
+@main struct Stage8BSmoke {
+ static func main() throws {
+  let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: folder) }
+  let channel = RegionCaptureChannel(directory: folder)
+  let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "auto", diagnosticsOnly: true)
+  let normal = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "auto")
+  precondition(config.isDiagnostic && !normal.isDiagnostic)
+  precondition(config.visionROI(pixelWidth: 1920, pixelHeight: 1080) == nil)
+  precondition(normal.visionROI(pixelWidth: 1920, pixelHeight: 1080) != nil)
+  precondition(!RegionPiPProbe.allows(expected: config, actual: nil))
+  precondition(!RegionPiPProbe.allows(expected: config, actual: normal))
+  precondition(!RegionPiPProbe.allows(expected: normal, actual: normal))
+  try channel.arm(config)
+  precondition(RegionPiPProbe.allows(expected: config, actual: channel.config()))
+  func label(_ now: Double) -> String? { RegionPiPProbe.label(expected: config, actual: channel.config(), snapshot: channel.latest(for: config, now: now), now: now) }
+  precondition(label(100) == "等待广播帧 / 暂无新鲜帧")
+  let start = RegionCaptureSnapshot(id: config.id, time: 101, state: .running, text: "")
+  try channel.publish(start)
+  precondition(label(101) == "广播已启动，等待视频帧")
+  let frame = RegionCaptureSnapshot(id: config.id, time: 102, state: .running, text: "", diagnosticFrame: true)
+  try channel.publish(frame)
+  precondition(label(102) == "已收到广播视频帧")
+  for illegal in [RegionCaptureSnapshot(id: config.id, time: 103, state: .running, text: "private text"), RegionCaptureSnapshot(id: config.id, time: 103, state: .paused, text: "", diagnosticFrame: true), RegionCaptureSnapshot(id: config.id, time: 103, state: .running, text: "", previousMatchingTime: 102)] {
+   try channel.publish(illegal); precondition(channel.latest(for: config, now: 103) == frame)
+  }
+  precondition(label(106.001) == "等待广播帧 / 暂无新鲜帧")
+  try channel.publish(.init(id: config.id, time: 108, state: .paused, text: ""))
+  precondition(label(108) == "系统广播已暂停")
+  try channel.publish(.init(id: config.id, time: 109, state: .stopped, text: ""))
+  precondition(label(109) == "系统广播已结束")
+  for i in 0..<10000 {
+   let now = 110 + Double(i) * 0.5
+   let sample = RegionCaptureSnapshot(id: config.id, time: now, state: .running, text: "", diagnosticFrame: true)
+   precondition(RegionPiPProbe.label(expected: config, actual: config, snapshot: sample, now: now) == "已收到广播视频帧")
+   precondition(RegionPiPProbe.label(expected: config, actual: config, snapshot: sample, now: now + 5) == "等待广播帧 / 暂无新鲜帧")
+  }
+  // Replacing a diagnostic configuration must invalidate the old PiP and cleanup must not remove the replacement.
+  try channel.arm(normal)
+  precondition(label(110) == nil)
+  try channel.stop(ifMatching: config); precondition(channel.config() == normal)
+  let wrongMode = RegionCaptureSnapshot(id: normal.id, time: 111, state: .running, text: "", diagnosticFrame: true)
+  try channel.publish(wrongMode); precondition(channel.latest(for: normal, now: 111) == nil)
+  let actual = RegionCaptureSnapshot(id: normal.id, time: 112, state: .running, text: "Ciao")
+  try channel.publish(actual); precondition(channel.latest(for: normal, now: 112) == actual)
+  try channel.stop(ifMatching: normal); precondition(channel.configurationIsAbsent)
+  print("PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup")
+ }
+}
+
+===== END FILE: Tests/Build110Stage8BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8CSmoke.swift | SHA256: 3858c1b81abe7d37baadb7028f57e128492a12cb881fc4aa2d4f1d38850fe659 | BYTES: 3268 =====
+import Foundation
+@main struct Stage8CSmoke {
+  static func main() throws {
+    let run = UUID(), generation = UUID(), other = UUID()
+    var relay = RegionCaptionRelay()
+    func update(_ source: String = "Ciao", _ current: String = " Ciao ", _ output: String = "你好", frame: Double = 100, now: Double = 100, uptime: Double = 10, foreground: Bool = true, session: UUID = run, gen: UUID = generation) {
+      relay.update(sessionID: session, generation: gen, expectedSource: source, currentSource: current, translation: output, frameTime: frame, now: now, uptime: uptime, foreground: foreground)
+    }
+    func visible(now: Double = 100, uptime: Double = 10, session: UUID = run, gen: UUID = generation, foreground: Bool = true) -> RegionCaptionRelay.Caption? {
+      relay.visible(sessionID: session, generation: gen, now: now, uptime: uptime, foreground: foreground)
+    }
+    update(); precondition(visible()?.text == "你好")
+    precondition(visible(session: other) == nil && visible(gen: other) == nil && visible(foreground: false) == nil)
+    precondition(visible(now: 104, uptime: 14) != nil && visible(now: 104.001) == nil && visible(uptime: 14.001) == nil)
+    for _ in 0..<1000 { update(now: 103, uptime: 13) }
+    precondition(visible(now: 103, uptime: 14.001) == nil)
+    precondition(relay.rejectsFeedback(" 你好 ", uptime: 10) && !relay.rejectsFeedback("你好世界", uptime: 10))
+    update("你好", "你好", "Ciao"); precondition(relay.caption == nil)
+    relay.reset(); precondition(!relay.rejectsFeedback("你好", uptime: 10))
+    for invalid in [Double.nan, .infinity, -1, 105] { update(frame: invalid); precondition(relay.caption == nil) }
+    update(now: 99); precondition(relay.caption == nil)
+    update(uptime: .nan); precondition(relay.caption == nil)
+    update("Ciao", "Nuovo"); precondition(relay.caption == nil)
+    update("Ciao", "Ciao", "   "); precondition(relay.caption == nil)
+    update("Ciao", "Ciao", String(repeating: "中", count: 1500)); precondition(relay.caption == nil)
+    update(foreground: false); precondition(relay.caption == nil)
+    update(); update(frame: 99, now: 100, uptime: 11); precondition(relay.caption == nil)
+    relay.reset()
+    for i in 0..<172800 {
+      let t = Double(i)/2
+      update("source \(i)", "source \(i)", "字幕 \(i)", frame: 100+t, now: 100+t, uptime: 10+t)
+      precondition(visible(now: 100+t, uptime: 10+t)?.text == "字幕 \(i)")
+    }
+    relay.clear(); precondition(relay.caption == nil && relay.rejectsFeedback("字幕 172799", uptime: 10 + 172799.0 / 2))
+    relay.reset(); update(session: other, gen: other)
+    precondition(visible() == nil && visible(session: other, gen: other) != nil)
+    var consumer = RegionCaptureConsumer()
+    consumer.observe(text: "Ciao", time: 1); consumer.observe(text: "Ciao", time: 2)
+    let abandoned = consumer.nextRequest()!
+    consumer.fail(abandoned)
+    let retry = consumer.nextRequest()!
+    precondition(retry != abandoned && !consumer.finish(abandoned, output: "旧译文"))
+    precondition(consumer.finish(retry, output: "你好"))
+    print("PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8DSmoke.swift | SHA256: 17a5579f0b9c4d75eeb538c8b6b5467b4b55eb336f20ff38cf82eba4088733fd | BYTES: 1576 =====
+import Foundation
+@main struct Stage8DSmoke {
+  static func main() {
+    let run = UUID(), gen = UUID()
+    var relay = RegionCaptionRelay()
+    func offer(_ frame: Double, _ wall: Double, _ mono: Double, output: String = "你好") {
+      relay.update(sessionID: run, generation: gen, expectedSource: "Ciao", currentSource: "Ciao", translation: output, frameTime: frame, now: wall, uptime: mono, foreground: true)
+    }
+    func visible(_ wall: Double, _ mono: Double) -> Bool {
+      relay.visible(sessionID: run, generation: gen, now: wall, uptime: mono, foreground: true) != nil
+    }
+    offer(100, 103, 10)
+    precondition(visible(103, 10) && visible(104, 11))
+    // Wall clock rollback cannot give a late frame four additional seconds.
+    precondition(!visible(100, 11.001))
+    offer(100, 100, 12); precondition(relay.caption == nil)
+    offer(100, 100, 13); precondition(relay.caption == nil)
+    offer(101, 101, 14); precondition(visible(101, 14))
+    relay.clear()
+    offer(101, 101, 15); precondition(relay.caption == nil)
+    offer(101, 101, 16, output: "您好"); precondition(relay.caption == nil)
+    offer(100, 101, 17); precondition(relay.caption == nil)
+    offer(102, 102, 18); precondition(visible(102, 18))
+    offer(102, 102, 19, output: "您好"); precondition(relay.caption == nil)
+    offer(102, 102, 20); precondition(relay.caption == nil)
+    relay.reset(); offer(100, 100, 21); precondition(visible(100, 21))
+    print("PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8ESmoke.swift | SHA256: abf1621fa277c145f16cd85f35366572b16190f42abe777a5803ef7deb055dda | BYTES: 2537 =====
+import Foundation
+
+@main struct Build110Stage8ESmoke {
+  static func main() {
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "auto", diagnosticsOnly: true)
+    func frame(_ time: Double, _ state: RegionCaptureSnapshot.State = .running, video: Bool = true) -> RegionCaptureSnapshot {
+      .init(id: config.id, time: time, state: state, text: "", diagnosticFrame: video ? true : nil)
+    }
+    var probe = RegionPiPProbeLifecycle()
+    func tick(_ time: Double, _ snapshot: RegionCaptureSnapshot? = nil, uptime: Double? = nil) -> String? {
+      probe.label(expected: config, actual: config, snapshot: snapshot, now: time, uptime: uptime ?? time)
+    }
+    precondition(tick(100) != nil)
+    precondition(tick(219, frame(219, video: false)) != nil)
+    precondition(tick(221, frame(221)) == nil && probe.ended)
+    precondition(tick(222, frame(222)) == nil)
+    probe = .init()
+    precondition(tick(100, frame(100)) != nil)
+    for i in 1...4 { precondition(tick(100 + Double(i), frame(100)) != nil) }
+    precondition(tick(111, frame(111, .paused, video: false)) != nil)
+    precondition(tick(113, frame(113)) == nil)
+    probe = .init()
+    precondition(tick(103, frame(100)) != nil)
+    precondition(tick(112) != nil)
+    precondition(tick(112.01) == nil)
+    probe = .init()
+    precondition(tick(100) != nil)
+    for i in 0..<172800 {
+      let t = 100 + Double(i) * 0.5
+      precondition(tick(t, frame(t)) == "已收到广播视频帧")
+    }
+    let end = 86500.0
+    precondition(tick(end, frame(end, .stopped, video: false)) == nil)
+    probe = .init()
+    precondition(tick(100, frame(100)) != nil)
+    precondition(tick(101, frame(101)) != nil)
+    precondition(tick(102, frame(100)) == nil)
+    probe = .init()
+    precondition(tick(101, frame(101)) != nil)
+    precondition(tick(100, frame(100)) == nil)
+    probe = .init()
+    precondition(tick(100, frame(100), uptime: 50) != nil)
+    precondition(tick(101, frame(101), uptime: 49) == nil)
+    probe = .init()
+    precondition(tick(100, frame(100)) != nil)
+    precondition(probe.label(expected: config, actual: nil, snapshot: nil, now: 101, uptime: 101) == nil)
+    probe = .init()
+    precondition(tick(100, frame(100)) != nil)
+    precondition(tick(100, frame(100, .paused, video: false)) == nil)
+    print("PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8FSmoke.swift | SHA256: c92bf60a9d47186e330c7b183ff8928449e3f8efc1967d464261377eb902f3a0 | BYTES: 3155 =====
+import Foundation
+@main struct Stage8FSmoke {
+  static func main() {
+    let run = UUID(), gen = UUID()
+    var relay = RegionCaptionRelay()
+    var consumer = RegionPiPCaptionConsumer(sessionID: run, generation: gen)
+    func offer(_ frame: Double, _ now: Double, _ up: Double, _ text: String = "你好") {
+      relay.update(sessionID: run, generation: gen, expectedSource: "Ciao", currentSource: "Ciao",
+                   translation: text, frameTime: frame, now: now, uptime: up, foreground: true)
+    }
+    func poll(_ wall: Double, _ up: Double, foreground: Bool = true, authorized: Bool = true,
+              session: UUID? = nil, generation: UUID? = nil) -> String? {
+      consumer.poll(relay: relay, sessionID: session ?? run, generation: generation ?? gen,
+                    now: wall, uptime: up, foreground: foreground, reviewAuthorized: authorized)
+    }
+    offer(100, 103, 10)
+    precondition(poll(103, 10) == "你好")
+    precondition(poll(103.5, 10.5) == "你好")
+    precondition(poll(104, 11) == nil) // strict expiry, no lease refresh
+    precondition(poll(104, 11) == nil)
+    offer(105, 105, 12, "早上好"); precondition(poll(105, 12) == "早上好")
+    consumer.clear(); precondition(poll(105, 12) == nil)
+    offer(106, 106, 13); precondition(poll(106, 13) == "你好")
+    let replay = relay
+    relay.clear(); precondition(poll(106, 13) == nil)
+    relay = replay; precondition(poll(106, 13) == nil)
+    offer(107, 107, 14, String(repeating: "好", count: 300))
+    let clipped = poll(107, 14)!
+    precondition(clipped.count == 120 && clipped.hasSuffix("…"))
+    offer(108, 108, 15, String(repeating: "好", count: 1000)); precondition(poll(108, 15) == nil)
+    relay.reset(); offer(108, 108, 15, "替换文字"); precondition(poll(108, 15) == nil)
+    offer(109, 109, 16); precondition(poll(109, 16) == "你好")
+    precondition(poll(109, 16, authorized: false) == nil && consumer.ended)
+    precondition(poll(109, 16) == nil)
+    for variant in 0..<6 {
+      consumer = RegionPiPCaptionConsumer(sessionID: run, generation: gen)
+      precondition(poll(109, 16) == "你好")
+      switch variant {
+      case 0: precondition(poll(109, 16, foreground: false) == nil)
+      case 1: precondition(poll(109, 16, session: UUID()) == nil)
+      case 2: precondition(poll(109, 16, generation: UUID()) == nil)
+      case 3: precondition(poll(108, 16) == nil)
+      case 4: precondition(poll(109, 15) == nil)
+      default: precondition(poll(.nan, 16) == nil)
+      }
+      precondition(consumer.ended && poll(109, 16) == nil)
+    }
+    // Long continuous sessions use only a latest display and constant metadata.
+    consumer = RegionPiPCaptionConsumer(sessionID: run, generation: gen)
+    relay.reset()
+    for index in 0..<86_400 {
+      let wall = 1000 + Double(index), up = 100 + Double(index)
+      offer(wall, wall, up, index.isMultiple(of: 2) ? "甲" : "乙")
+      precondition(poll(wall, up) == (index.isMultiple(of: 2) ? "甲" : "乙"))
+    }
+    print("PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8GSmoke.swift | SHA256: 0c13e13b5dc1751c9f920d968525b8ced31f48977d97691c9ae4c91b53a7b541 | BYTES: 3776 =====
+import Foundation
+@main struct Stage8GSmoke {
+  static func main() {
+    let run = UUID(), gen = UUID(), other = UUID()
+    var relay = RegionCaptionRelay(), renderer = RegionForegroundCaptionRenderer()
+    func offer(_ t: Double, _ up: Double, _ text: String = "你好") {
+      relay.update(sessionID: run, generation: gen, expectedSource: "Ciao", currentSource: "Ciao",
+                   translation: text, frameTime: t, now: t, uptime: up, foreground: true)
+    }
+    func update(_ owner: UUID, _ t: Double, _ up: Double, foreground: Bool = true,
+                authorized: Bool = true, session: UUID? = nil, generation: UUID? = nil) {
+      renderer.update(owner: owner, relay: relay, sessionID: session ?? run, generation: generation ?? gen,
+                      now: t, uptime: up, foreground: foreground, authorized: authorized)
+    }
+    precondition(renderer.begin(sessionID: run, generation: gen, foreground: false, authorized: true) == nil)
+    precondition(renderer.begin(sessionID: run, generation: gen, foreground: true, authorized: false) == nil)
+    let first = renderer.begin(sessionID: run, generation: gen, foreground: true, authorized: true)!
+    offer(100, 10); update(first, 100, 10); precondition(renderer.text == "你好")
+    update(first, 104, 14); precondition(renderer.text == nil)
+    update(first, 104, 14); precondition(renderer.text == nil)
+    offer(105, 15); update(first, 105, 15); precondition(renderer.text == "你好")
+    let second = renderer.begin(sessionID: run, generation: gen, foreground: true, authorized: true)!
+    precondition(first != second && renderer.text == nil)
+    update(first, 105, 15); precondition(renderer.text == nil)
+    update(second, 105, 15); precondition(renderer.text == "你好")
+    renderer.suppressDisplay(owner: first); precondition(renderer.owner == second && renderer.text == "你好")
+    renderer.suppressDisplay(owner: second); precondition(renderer.owner == second && renderer.text == nil)
+    update(second, 105, 15); precondition(renderer.owner == second && renderer.text == "你好")
+    renderer.close(owner: first); precondition(renderer.owner == second && renderer.text == "你好")
+    update(first, 106, 16, foreground: false); precondition(renderer.owner == second && renderer.text == "你好")
+    relay.clear(); update(second, 106, 16); precondition(renderer.text == nil)
+    offer(107, 17); update(second, 107, 17); precondition(renderer.text == "你好")
+    update(second, 107, 17, session: other); precondition(renderer.owner == nil && renderer.text == nil)
+    update(second, 107, 17); precondition(renderer.text == nil)
+    for variant in 0..<4 {
+      let owner = renderer.begin(sessionID: run, generation: gen, foreground: true, authorized: true)!
+      update(owner, 107, 17); precondition(renderer.text == "你好")
+      switch variant {
+      case 0: update(owner, 107, 17, foreground: false)
+      case 1: update(owner, 107, 17, authorized: false)
+      case 2: update(owner, 107, 17, generation: other)
+      default: renderer.close(owner: owner)
+      }
+      precondition(renderer.owner == nil && renderer.text == nil)
+      update(owner, 107, 17); precondition(renderer.text == nil)
+    }
+    let last = renderer.begin(sessionID: run, generation: gen, foreground: true, authorized: true)!
+    relay.reset()
+    for i in 0..<86_400 {
+      let t = 1000 + Double(i), u = 100 + Double(i)
+      offer(t, u, i.isMultiple(of: 2) ? "甲" : "乙"); update(last, t, u)
+      precondition(renderer.text == (i.isMultiple(of: 2) ? "甲" : "乙"))
+    }
+    renderer.invalidate(); precondition(renderer.text == nil && renderer.owner == nil)
+    print("PASS: Stage 8G foreground renderer ownership, stale callbacks, clear, expiry, authorization and 24h simulated updates")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8GSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8HSmoke.swift | SHA256: 286a6dfcf2ac68f66d8c5cd4ea2b85664cc4877d0d95b620da2179600f406436 | BYTES: 2850 =====
+import Foundation
+@main struct Stage8HSmoke {
+  static func main() {
+    var relay = RegionCaptionRelay()
+    let run = UUID(), gen = UUID()
+    var t: Double = 100
+    func offer(_ source: String, _ output: String, session: UUID = run, generation: UUID = gen) {
+      t += 1
+      relay.update(sessionID: session, generation: generation, expectedSource: source,
+        currentSource: source, translation: output, frameTime: t, now: t, uptime: t, foreground: true)
+    }
+    let long = String(repeating: "中", count: 150)
+    let clipped = RegionPiPCaption.displayText(long)
+    offer("Ciao", long)
+    precondition(relay.rejectsFeedback(long, uptime: t) && relay.rejectsFeedback(clipped, uptime: t))
+    precondition(relay.rejectsFeedback(String(clipped.dropLast()), uptime: t))
+    precondition(relay.rejectsFeedback(String(clipped.dropLast()) + "...", uptime: t))
+    precondition(!relay.rejectsFeedback("中中", uptime: t) && !relay.rejectsFeedback(clipped + " extra", uptime: t))
+    offer("Buongiorno", "早上好")
+    precondition(relay.rejectsFeedback(clipped, uptime: t) && relay.rejectsFeedback("早上好", uptime: t))
+    relay.clear()
+    precondition(relay.rejectsFeedback(clipped, uptime: t))
+    offer(clipped, "bad feedback")
+    precondition(relay.caption == nil && !relay.rejectsFeedback("bad feedback", uptime: t))
+    for i in 0..<RegionCaptionRelay.feedbackCapacity { offer("source \(i)", "译文 \(i)") }
+    precondition(relay.feedbackCount == RegionCaptionRelay.feedbackCapacity && !relay.rejectsFeedback(clipped, uptime: t))
+    offer("unique", "译文 0")
+    precondition(relay.feedbackCount == RegionCaptionRelay.feedbackCapacity)
+    offer("another", "new")
+    precondition(relay.rejectsFeedback("译文 0", uptime: t) && !relay.rejectsFeedback("译文 1", uptime: t))
+    let replacement = UUID()
+    offer("new", "fresh", generation: replacement)
+    precondition(relay.caption?.text == "new" && relay.rejectsFeedback("new", uptime: t))
+    relay.reset()
+    offer("new", "fresh", generation: replacement)
+    precondition(relay.caption?.text == "fresh" && !relay.rejectsFeedback("new", uptime: t) && relay.feedbackCount == 1)
+    offer("late callback", "stale", generation: gen)
+    precondition(relay.caption?.text == "fresh" && !relay.rejectsFeedback("stale", uptime: t))
+    offer("fresh", "another run", session: UUID())
+    precondition(relay.caption?.text == "fresh" && relay.feedbackCount == 1)
+    relay.reset(); precondition(relay.feedbackCount == 0)
+    for i in 0..<86400 {
+      offer("input \(i)", "output \(i)")
+      precondition(relay.feedbackCount <= RegionCaptionRelay.feedbackCapacity && relay.rejectsFeedback("output \(i)", uptime: t))
+    }
+    print("PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8HSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8ISmoke.swift | SHA256: 784ac22905361056ccf41027afe8b3609d757c4c482f3b89738f7405f1db376e | BYTES: 2486 =====
+import Foundation
+@main struct Stage8ISmoke {
+  static func main() {
+    func fresh() -> RegionNativeCaptionAuthorization {
+      let caption = RegionPiPCaption.make(sessionID: UUID(), expectedSource: "Ciao", currentSource: "Ciao", translation: "你好", frameAge: 0, uptime: 100)!
+      return RegionNativeCaptionAuthorization(caption: caption)
+    }
+    var a = fresh()
+    precondition(a.validate(at: 101, foreground: true, captureStopped: false))
+    precondition(a.text(at: 102, foreground: true, captureStopped: false) == nil)
+    precondition(!a.authorize(at: 103, foreground: true, captureStopped: false) && !a.revoked)
+    precondition(a.authorize(at: 104, foreground: true, captureStopped: true))
+    precondition(a.text(at: 105, foreground: true, captureStopped: true) == "你好")
+    precondition(!a.authorize(at: 110, foreground: true, captureStopped: true))
+    precondition(a.text(at: 119.999, foreground: true, captureStopped: true) == "你好")
+    precondition(a.text(at: 120, foreground: true, captureStopped: true) == nil && a.revoked)
+    precondition(!a.authorize(at: 110, foreground: true, captureStopped: true))
+    for (foreground, stopped) in [(false,true),(true,false),(false,false)] {
+      var b = fresh()
+      precondition(b.authorize(at: 101, foreground: true, captureStopped: true))
+      precondition(b.text(at: 102, foreground: foreground, captureStopped: stopped) == nil && b.revoked)
+      precondition(b.text(at: 103, foreground: true, captureStopped: true) == nil)
+    }
+    for time in [99.0, 100.5, 120, .nan, .infinity] {
+      var b = fresh()
+      precondition(b.authorize(at: 101, foreground: true, captureStopped: true))
+      precondition(!b.validate(at: time, foreground: true, captureStopped: true) && b.revoked)
+    }
+    var pending = fresh()
+    precondition(!pending.validate(at: 101, foreground: false, captureStopped: false))
+    precondition(!pending.authorize(at: 102, foreground: true, captureStopped: true))
+    for _ in 0..<10000 {
+      var b = fresh()
+      precondition(b.authorize(at: 101, foreground: true, captureStopped: true))
+      b.revoke(); b.revoke()
+      precondition(b.revoked && b.text(at: 102, foreground: true, captureStopped: true) == nil)
+      precondition(!b.authorize(at: 103, foreground: true, captureStopped: true))
+    }
+    print("PASS: Stage 8I explicit one-shot native authorization, pending capture stop, fixed deadline, foreground/capture/clock revocation, 10000 repeated close cycles")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8ISmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8JSmoke.swift | SHA256: a3765a78490b2a749f3acb5bc4157fd4fba7406decf49e407da08ac75d7392f7 | BYTES: 2845 =====
+import Foundation
+@main struct Stage8JSmoke {
+  static func main() throws {
+    let c = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    let other = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    func frame(_ t: Double, _ state: RegionCaptureSnapshot.State = .running, _ text: String = "") -> RegionCaptureSnapshot { .init(id: c.id, time: t, state: state, text: text) }
+    func poll(_ l: inout RegionCaptureLifecycle, _ t: Double, _ f: RegionCaptureSnapshot?, actual: RegionCaptureConfig? = c, uptime: Double? = nil) -> RegionCaptureLifecycle.Outcome {
+      l.observe(expected: c, actual: actual, snapshot: f, now: t, uptime: uptime ?? t)
+    }
+    var l = RegionCaptureLifecycle()
+    precondition(poll(&l, 100, nil) == .waiting)
+    precondition(poll(&l, 220, nil) == .waiting)
+    precondition(poll(&l, 221, frame(221)) == .ended)
+    precondition(poll(&l, 222, frame(222)) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live)
+    precondition(poll(&l, 104, frame(100)) == .live)
+    precondition(poll(&l, 105, frame(100)) == .stale)
+    precondition(poll(&l, 113, frame(113)) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live)
+    precondition(poll(&l, 101, frame(101,.paused)) == .paused)
+    precondition(poll(&l, 102, frame(102)) == .live)
+    precondition(poll(&l, 103, frame(103,.stopped)) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live)
+    precondition(poll(&l, 101, frame(101), actual: other) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live)
+    precondition(poll(&l, 101, frame(100,.running,"changed")) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live)
+    precondition(poll(&l, 101, frame(101), uptime: 99) == .ended)
+    l = .init(); precondition(poll(&l, 100, frame(100)) == .live); l.suspend()
+    precondition(poll(&l, 10_000, frame(9999)) == .live)
+    l.suspend(); precondition(poll(&l, 20_000, frame(9999)) == .ended)
+    l = .init()
+    for i in 0...86400 { let t = 100 + Double(i); precondition(poll(&l, t, frame(t)) == .live) }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true); defer { try? FileManager.default.removeItem(at: dir) }
+    let ch = RegionCaptureChannel(directory: dir)
+    try ch.arm(c); try ch.arm(other); try ch.stop(ifMatching: c); precondition(ch.config() == other)
+    try ch.stop(ifMatching: other); precondition(ch.configurationIsAbsent)
+    print("PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8JSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8KSmoke.swift | SHA256: a50dc499562875427e31531f9132497fcd55b87a631e06c3dab03dfbf6e7d554 | BYTES: 3689 =====
+import Foundation
+
+@main struct Stage8KSmoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    let otherFile = dir.appendingPathComponent("unrelated.txt")
+    try Data("keep".utf8).write(to: otherFile)
+    func config(_ t: Double, diagnostic: Bool = false) -> RegionCaptureConfig {
+      .init(id: UUID(), armedAt: t, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it", diagnosticsOnly: diagnostic ? true : nil)
+    }
+    let a = config(100)
+    try channel.arm(a)
+    precondition(!channel.claim(a, now: 99))
+    precondition(!channel.claim(a, now: 221))
+    precondition(channel.claim(a, now: 100))
+    precondition(!channel.claim(a, now: 101)) // simulated extension restart
+    do { try channel.arm(a); preconditionFailure("same generation rearmed") } catch {}
+    let oldURL = channel.sessionDirectory(for: a.id).appendingPathComponent("latest.json")
+    try channel.publish(.init(id: a.id, time: 101, state: .running, text: "old"))
+    let b = config(102)
+    try channel.arm(b)
+    precondition(!fm.fileExists(atPath: oldURL.deletingLastPathComponent().path))
+    precondition(!channel.claim(a, now: 102))
+    precondition(channel.claim(b, now: 102))
+    let current = RegionCaptureSnapshot(id: b.id, time: 103, state: .running, text: "new")
+    try channel.publish(current)
+    // Simulate old writer reaching atomic rename after host revokes A.
+    do { try JSONEncoder().encode(current).write(to: oldURL, options: .atomic); preconditionFailure("old writer resurrected directory") } catch {}
+    try channel.publish(.init(id: a.id, time: 103, state: .running, text: "late"))
+    try JSONEncoder().encode(RegionCaptureSnapshot(id: b.id, time: 103, state: .running, text: "legacy must be ignored")).write(to: dir.appendingPathComponent("region-latest.json"), options: .atomic)
+    precondition(channel.latest(for: b, now: 103) == current)
+    try channel.stop(ifMatching: a)
+    precondition(channel.config() == b)
+    try channel.stop(ifMatching: b)
+    precondition(channel.configurationIsAbsent && !channel.claim(b, now: 104))
+    precondition(try! fm.contentsOfDirectory(atPath: dir.path).filter { $0 != RegionCaptureChannel.lockFilename } == ["unrelated.txt"])
+    // Concurrent claim attempts must have exactly one winner.
+    for i in 0..<100 {
+      let c = config(Double(200+i), diagnostic: i.isMultiple(of: 2))
+      try channel.arm(c)
+      let lock = NSLock(); var wins = 0
+      DispatchQueue.concurrentPerform(iterations: 16) { _ in
+        if channel.claim(c, now: c.armedAt) { lock.lock(); wins += 1; lock.unlock() }
+      }
+      precondition(wins == 1)
+      try channel.stop(ifMatching: c)
+      precondition(try! fm.contentsOfDirectory(atPath: dir.path).filter { $0 != RegionCaptureChannel.lockFilename } == ["unrelated.txt"])
+    }
+    // Corrupt orphan configuration is removable; obsolete mailbox ignored.
+    try Data("broken".utf8).write(to: dir.appendingPathComponent("region-config.json"))
+    let orphan = channel.sessionDirectory(for: UUID())
+    try fm.createDirectory(at: orphan, withIntermediateDirectories: false)
+    try channel.stop()
+    precondition(channel.configurationIsAbsent && !fm.fileExists(atPath: orphan.path))
+    precondition(fm.fileExists(atPath: otherFile.path))
+    print("PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8KSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8LSmoke.swift | SHA256: 1d8a5d97cdb58fe73c65908620f28592d7581d38284a56213e24c41d2d51be64 | BYTES: 2496 =====
+import Foundation
+
+@main struct Stage8LSmoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    let legacy = dir.appendingPathComponent("region-config.json")
+    let current = dir.appendingPathComponent("region-config-v2.json")
+    let legacyMailbox = dir.appendingPathComponent("region-latest.json")
+    let a = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    let b = RegionCaptureConfig(id: UUID(), armedAt: 101, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    try JSONEncoder().encode(a).write(to: legacy)
+    try Data("old".utf8).write(to: legacyMailbox)
+    precondition(channel.config() == nil && !channel.configurationIsAbsent)
+    precondition(!channel.claim(a, now: 100))
+    try channel.arm(b)
+    precondition(!fm.fileExists(atPath: legacy.path) && !fm.fileExists(atPath: legacyMailbox.path))
+    precondition(fm.fileExists(atPath: current.path) && channel.config() == b)
+    precondition(channel.claim(b, now: 101))
+    let snapshot = RegionCaptureSnapshot(id: b.id, time: 102, state: .running, text: "ciao")
+    try channel.publish(snapshot)
+    precondition(channel.latest(for: b, now: 102) == snapshot)
+    // Mixed-generation conflict must deny access, including PiP eligibility.
+    try JSONEncoder().encode(a).write(to: legacy)
+    precondition(channel.config() == nil && channel.latest(for: b, now: 102) == nil)
+    precondition(!channel.configurationIsAbsent)
+    try channel.stop(ifMatching: b) // no ownership proof: must not delete either config
+    precondition(fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path))
+    try channel.stop() // explicit orphan cleanup
+    precondition(channel.configurationIsAbsent)
+    precondition(try! fm.contentsOfDirectory(atPath: dir.path).filter { $0 != RegionCaptureChannel.lockFilename }.isEmpty)
+    try Data("corrupt".utf8).write(to: current)
+    precondition(channel.config() == nil && !channel.configurationIsAbsent)
+    try channel.stop()
+    precondition(channel.configurationIsAbsent)
+    print("PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8LSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8MSmoke.swift | SHA256: eba14c710d27daef5c2c0f9cbe9f916203e22f41ef5d8c9169434015af2614f7 | BYTES: 1896 =====
+import Foundation
+@main struct Stage8MSmoke {
+  static func main() throws {
+    let ticket = UUID(), old = UUID()
+    precondition(RegionTranslationAuthorization.ticketMatches(expected: ticket, presented: ticket))
+    precondition(!RegionTranslationAuthorization.ticketMatches(expected: ticket, presented: old))
+    precondition(!RegionTranslationAuthorization.ticketMatches(expected: nil, presented: ticket))
+    let p = Provider(name: "fixture", base: "https://example.com/v1", model: "model-a", mode: .chat)
+    let selected = FeatureTranslationEngine.cloud(p)
+    var edited = p; edited.model = "model-b"
+    let alternatives: [FeatureTranslationEngine?] = [nil, .apple, .cloud(edited), selected]
+    for current in alternatives {
+      for live in [false, true] {
+        for foreground in [false, true] {
+          precondition(RegionTranslationAuthorization.matches(expected: selected, current: current, live: live, foreground: foreground) == (current == selected && live && foreground))
+        }
+      }
+    }
+    precondition(RegionTranslationAuthorization.matches(expected: .apple, current: .apple, live: true, foreground: true))
+    let c = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    for state: RegionCaptureSnapshot.State in [.running, .paused, .wrongOrientation, .unavailable, .overlayDetected, .stopped] {
+      var l = RegionCaptureLifecycle()
+      let outcome = l.observe(expected: c, actual: c, snapshot: .init(id: c.id, time: 100, state: state, text: ""), now: 100, uptime: 100)
+      precondition(RegionTranslationAuthorization.matches(expected: selected, current: selected, live: outcome == .live, foreground: true) == (state == .running))
+    }
+    print("PASS Stage 8M: single-use ticket identity, full engine identity, missing provider, foreground and live approval, all six capture states")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8MSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8NSmoke.swift | SHA256: f127c23ea007dd6a18cb17c439ae19701868aa54a8206831ecf1b69a61a1951a | BYTES: 1441 =====
+import Foundation
+@main struct Stage8NSmoke {
+  static func main() {
+    typealias P = RegionPiPStartPolicy
+    for mask in 0..<64 {
+      let b = (0..<6).map { mask & (1 << $0) != 0 }
+      precondition(P.canRequest(prepared: b[0], starting: b[1], active: b[2], foreground: b[3], captureAllowed: b[4], possible: b[5], uptime: 100) == (b[0] && !b[1] && !b[2] && b[3] && b[4] && b[5]))
+    }
+    for mask in 0..<16 {
+      let b = (0..<4).map { mask & (1 << $0) != 0 }
+      precondition(P.canComplete(prepared: b[0], starting: b[1], foreground: b[2], captureAllowed: b[3], uptime: 101, deadline: 108) == b.allSatisfy { $0 })
+    }
+    func callback(_ time: Double, deadline: Double? = 108) -> Bool {
+      P.canComplete(prepared: true, starting: true, foreground: true, captureAllowed: true, uptime: time, deadline: deadline)
+    }
+    precondition(!callback(99.99) && callback(100) && callback(107.999) && !callback(108) && !callback(109))
+    precondition(!callback(.nan) && !callback(.infinity) && !callback(-1) && !callback(101, deadline: nil) && !callback(101, deadline: .infinity))
+    for real in [false, true] {
+      for active in [false, true] {
+        precondition(P.closeInBackground(realCaption: real, systemConfirmedActive: active) == (real || !active))
+      }
+    }
+    print("PASS Stage 8N: 64 start predicate combinations, 16 callback combinations, deadline boundaries, invalid clocks and four background policies")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8NSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8OSmoke.swift | SHA256: 5f4c2acb22234e4bf2c90cc7fd6bf676881de0c2d280058c6648c79727abb9b5 | BYTES: 1769 =====
+import Foundation
+@main struct Stage8OSmoke {
+  static func main() {
+    var pause = RegionBroadcastPauseState()
+    precondition(!pause.paused && !pause.transition(to: false))
+    for _ in 0..<1000 {
+      precondition(pause.transition(to: true) && pause.paused)
+      precondition(!pause.transition(to: true) && pause.paused)
+      precondition(pause.transition(to: false) && !pause.paused)
+      precondition(!pause.transition(to: false) && !pause.paused)
+    }
+    var stalled = LiveVideoProgressWatchdog(position: 100, uptime: 0)
+    for i in 1..<30 { precondition(stalled.observe(position: i % 2 == 0 ? 99 : 100, uptime: Double(i))) }
+    precondition(!stalled.observe(position: 100, uptime: 30))
+    var moving = LiveVideoProgressWatchdog(position: 0, uptime: 0)
+    for i in 1...86_400 { precondition(moving.observe(position: i * 1000, uptime: Double(i))) }
+    precondition(moving.observe(position: 86_400_000, uptime: 86_429.999))
+    precondition(!moving.observe(position: 86_400_000, uptime: 86_430))
+    var advance = LiveVideoProgressWatchdog(position: 100, uptime: 100)
+    precondition(advance.observe(position: 101, uptime: 129))
+    precondition(advance.observe(position: 100, uptime: 158.99))
+    precondition(!advance.observe(position: 101, uptime: 159))
+    for bad in [Double.nan, .infinity, -1, 99] {
+      var invalid = LiveVideoProgressWatchdog(position: 0, uptime: 100)
+      precondition(!invalid.observe(position: 1, uptime: bad))
+    }
+    var invalid = LiveVideoProgressWatchdog(position: 0, uptime: .nan)
+    precondition(!invalid.observe(position: 1, uptime: 100))
+    print("PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8OSmoke.swift =====

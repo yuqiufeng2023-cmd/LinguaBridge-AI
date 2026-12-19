@@ -1,0 +1,282 @@
+
+===== BEGIN FILE: .github/workflows/build-ios.yml | SHA256: 7a20111444832cd5581c3b296c7f8a8344fe9b98a0e57b68de9e277a6e7b024b | BYTES: 5198 =====
+name: Build unsigned iOS package
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  # Validate inventory before starting any expensive Swift regression shard.
+  regression-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Validate release gates and derive regression matrix
+        id: plan
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Scripts/check-build-dependencies.py
+          matrix=$(python3 Scripts/regression-plan-matrix.py Tests/stage16h-regression-plan.json)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  # Portable regressions run separately from the macOS compilation queue.
+  # A single failed shard blocks the build and retains its own diagnostics.
+  regression:
+    needs: regression-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.regression-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Run unified portable regression shard
+        run: |
+          swift --version
+          python3 Tests/run-stage13f-regression.py --plan Tests/stage16h-regression-plan.json --offset ${{ matrix.offset }} --limit ${{ matrix.limit }} --jobs 2 --compile-timeout 240 --run-timeout 240 --script-timeout 360 --out "$RUNNER_TEMP/lingua-regression"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        if: always()
+        with:
+          name: LinguaBridge-regression-${{ matrix.offset }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-regression
+          if-no-files-found: warn
+  build:
+    needs: regression
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Run portable XCTest queue tests
+        run: swift test
+      - name: Verify release package policy and extension wiring
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-ios-sdk-preflight.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+      - name: Run native iOS XCTest on an available simulator
+        run: bash Scripts/test-ios.sh "$RUNNER_TEMP/lingua-native-tests"
+      - name: Compile experimental ScreenCaptureKit separately (no IPA)
+        run: bash Tests/check-stage16e7-native-sdk.sh "$RUNNER_TEMP/lingua-sck-check"
+      - name: Build simulator and iPhone independently
+        run: bash Scripts/build-ios.sh "$RUNNER_TEMP/lingua-build"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-unsigned-IPA-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-build/LinguaBridge_unsigned.ipa
+          if-no-files-found: error
+      - name: Save Xcode diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-Xcode-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lingua-native-tests/*.log
+            ${{ runner.temp }}/lingua-native-tests/*.txt
+            ${{ runner.temp }}/lingua-native-tests/*.json
+            ${{ runner.temp }}/lingua-native-tests/native-tests.xcresult
+            ${{ runner.temp }}/lingua-sck-check/*.log
+            ${{ runner.temp }}/lingua-sck-check/*.txt
+            ${{ runner.temp }}/lingua-sck-check/*.xcresult
+            ${{ runner.temp }}/lingua-build/build-mode.txt
+            ${{ runner.temp }}/lingua-build/xcode-version.txt
+            ${{ runner.temp }}/lingua-build/sdk-preflight.log
+            ${{ runner.temp }}/lingua-build/dependency-preflight.log
+            ${{ runner.temp }}/lingua-build/package-resolution.log
+            ${{ runner.temp }}/lingua-build/ipa-isolation.log
+            ${{ runner.temp }}/lingua-build/simulator-architecture.txt
+            ${{ runner.temp }}/lingua-build/build-status.txt
+            ${{ runner.temp }}/lingua-build/lingua-simulator.log
+            ${{ runner.temp }}/lingua-build/lingua-device.log
+            ${{ runner.temp }}/lingua-build/simulator-bundle-check.log
+            ${{ runner.temp }}/lingua-build/device-bundle-check.log
+            ${{ runner.temp }}/lingua-build/simulator.xcresult
+            ${{ runner.temp }}/lingua-build/device.xcresult
+          if-no-files-found: ignore
+
+===== END FILE: .github/workflows/build-ios.yml =====
+
+===== BEGIN FILE: LinguaBridge.xcodeproj/project.pbxproj | SHA256: a87891d4d1caf0c0efb85a88820264cfcd2abf83eec10a7d2c51e38ee685633e | BYTES: 22469 =====
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {};
+	objectVersion = 56;
+	objects = {
+        000000000000000000000230 = { isa = PBXGroup; children = (000000000000000000000231,); path = NativeTests; sourceTree = "<group>"; };
+        000000000000000000000231 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductionModuleTests.swift; sourceTree = "<group>"; };
+        000000000000000000000232 = { isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LinguaBridgeNativeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+        000000000000000000000233 = { isa = PBXBuildFile; fileRef = 000000000000000000000231; };
+        000000000000000000000234 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000233,); runOnlyForDeploymentPostprocessing = 0; };
+        000000000000000000000235 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        000000000000000000000236 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        000000000000000000000237 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000023A; buildPhases = (000000000000000000000234, 000000000000000000000235, 000000000000000000000236,); buildRules = (); dependencies = (000000000000000000000239,); name = LinguaBridgeNativeTests; productName = LinguaBridgeNativeTests; productReference = 000000000000000000000232; productType = "com.apple.product-type.bundle.unit-test"; };
+        000000000000000000000238 = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000008; proxyType = 1; remoteGlobalIDString = 000000000000000000000007; remoteInfo = LinguaBridge; };
+        000000000000000000000239 = { isa = PBXTargetDependency; target = 000000000000000000000007; targetProxy = 000000000000000000000238; };
+        00000000000000000000023A = { isa = XCConfigurationList; buildConfigurations = (00000000000000000000023B, 00000000000000000000023C,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+        00000000000000000000023B = { isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LinguaBridge.app/LinguaBridge"; GENERATE_INFOPLIST_FILE = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter.NativeTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; SKIP_INSTALL = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks",); }; name = Debug; };
+        00000000000000000000023C = { isa = XCBuildConfiguration; buildSettings = { BUNDLE_LOADER = "$(TEST_HOST)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/LinguaBridge.app/LinguaBridge"; GENERATE_INFOPLIST_FILE = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter.NativeTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; SKIP_INSTALL = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@loader_path/Frameworks",); }; name = Release; };
+
+        00000000000000000000021C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionNativeCaptureProbe.swift; sourceTree = "<group>"; };
+        00000000000000000000021D = { isa = PBXBuildFile; fileRef = 00000000000000000000021C; };
+        000000000000000000000218 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveVideoAudio.swift; sourceTree = "<group>"; };
+        000000000000000000000219 = { isa = PBXBuildFile; fileRef = 000000000000000000000218; };
+        000000000000000000000216 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionPiPPreview.swift; sourceTree = "<group>"; };
+        000000000000000000000217 = { isa = PBXBuildFile; fileRef = 000000000000000000000216; };
+        000000000000000000000200 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionCaptureChannel.swift; sourceTree = "<group>"; };
+        000000000000000000000203 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionCaptureView.swift; sourceTree = "<group>"; };
+        000000000000000000000206 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHandler.swift; sourceTree = "<group>"; };
+        000000000000000000000214 = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+        000000000000000000000215 = { isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = RegionCapture.entitlements; sourceTree = "<group>"; };
+        000000000000000000000201 = { isa = PBXBuildFile; fileRef = 000000000000000000000200; };
+        000000000000000000000202 = { isa = PBXBuildFile; fileRef = 000000000000000000000200; };
+        000000000000000000000204 = { isa = PBXBuildFile; fileRef = 000000000000000000000203; };
+        000000000000000000000207 = { isa = PBXBuildFile; fileRef = 000000000000000000000206; };
+        00000000000000000000021A = { isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+        00000000000000000000021B = { isa = PBXBuildFile; fileRef = 00000000000000000000021A; };
+        000000000000000000000205 = { isa = PBXGroup; children = (000000000000000000000206, 000000000000000000000214, 000000000000000000000215, 00000000000000000000021A,); path = BroadcastOCR; sourceTree = "<group>"; };
+        000000000000000000000208 = { isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = BroadcastOCR.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+        000000000000000000000209 = { isa = PBXBuildFile; fileRef = 000000000000000000000208; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
+        00000000000000000000020A = { isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (000000000000000000000209,); name = "Embed App Extensions"; runOnlyForDeploymentPostprocessing = 0; };
+        00000000000000000000020B = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000202, 000000000000000000000207,); runOnlyForDeploymentPostprocessing = 0; };
+        00000000000000000000020C = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+        00000000000000000000020D = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000021B,); runOnlyForDeploymentPostprocessing = 0; };
+        00000000000000000000020E = { isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000211; buildPhases = (00000000000000000000020B, 00000000000000000000020C, 00000000000000000000020D,); buildRules = (); dependencies = (); name = BroadcastOCR; productName = BroadcastOCR; productReference = 000000000000000000000208; productType = "com.apple.product-type.app-extension"; };
+        00000000000000000000020F = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000008; proxyType = 1; remoteGlobalIDString = 00000000000000000000020E; remoteInfo = BroadcastOCR; };
+        000000000000000000000210 = { isa = PBXTargetDependency; target = 00000000000000000000020E; targetProxy = 00000000000000000000020F; };
+        000000000000000000000211 = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000212, 000000000000000000000213,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+        000000000000000000000212 = { isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = BroadcastOCR/Info.plist; CODE_SIGN_ENTITLEMENTS = BroadcastOCR/RegionCapture.entitlements; REGION_CAPTURE_GROUP = group.com.linguabridge.ai.interpreter; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter.BroadcastOCR; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; SKIP_INSTALL = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",); }; name = Debug; };
+        000000000000000000000213 = { isa = XCBuildConfiguration; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = NO; INFOPLIST_FILE = BroadcastOCR/Info.plist; CODE_SIGN_ENTITLEMENTS = BroadcastOCR/RegionCapture.entitlements; REGION_CAPTURE_GROUP = group.com.linguabridge.ai.interpreter; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter.BroadcastOCR; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; SKIP_INSTALL = YES; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks", "@executable_path/../../Frameworks",); }; name = Release; };
+        000000000000000000000119 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionLiveVideo.swift; sourceTree = "<group>"; };
+        00000000000000000000011A = { isa = PBXBuildFile; fileRef = 000000000000000000000119; };
+        000000000000000000000117 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaTranslationView.swift; sourceTree = "<group>"; };
+        000000000000000000000118 = { isa = PBXBuildFile; fileRef = 000000000000000000000117; };
+        000000000000000000000115 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaSubtitle.swift; sourceTree = "<group>"; };
+        000000000000000000000116 = { isa = PBXBuildFile; fileRef = 000000000000000000000115; };
+        000000000000000000000110 = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/usespeakeasy/VoiceActivityDetector.git"; requirement = { kind = revision; revision = af2a72a72542a18d88668e74063c08bfffad53cf; }; };
+        000000000000000000000111 = { isa = XCSwiftPackageProductDependency; package = 000000000000000000000110; productName = VoiceActivityDetector; };
+        000000000000000000000112 = { isa = PBXBuildFile; productRef = 000000000000000000000111; };
+        000000000000000000000113 = { isa = PBXFileReference; lastKnownFileType = text; path = ThirdPartyNotices.txt; sourceTree = "<group>"; };
+        000000000000000000000114 = { isa = PBXBuildFile; fileRef = 000000000000000000000113; };
+        00000000000000000000010B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfflineTranslation.swift; sourceTree = "<group>"; };
+        00000000000000000000010C = { isa = PBXBuildFile; fileRef = 00000000000000000000010B; };
+        00000000000000000000010D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveCameraScanner.swift; sourceTree = "<group>"; };
+        00000000000000000000010E = { isa = PBXBuildFile; fileRef = 00000000000000000000010D; };
+        000000000000000000000109 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryTools.swift; sourceTree = "<group>"; };
+        00000000000000000000010A = { isa = PBXBuildFile; fileRef = 000000000000000000000109; };
+        000000000000000000000107 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SegmentQueue.swift; sourceTree = "<group>"; };
+        000000000000000000000108 = { isa = PBXBuildFile; fileRef = 000000000000000000000107; };
+        000000000000000000000105 = { isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+        000000000000000000000106 = { isa = PBXBuildFile; fileRef = 000000000000000000000105; };
+        000000000000000000000101 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Backup.swift; sourceTree = "<group>"; };
+        000000000000000000000102 = { isa = PBXBuildFile; fileRef = 000000000000000000000101; };
+        000000000000000000000103 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupView.swift; sourceTree = "<group>"; };
+        000000000000000000000104 = { isa = PBXBuildFile; fileRef = 000000000000000000000103; };
+
+        0000000000000000000000FA = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PositionedTranslation.swift; sourceTree = "<group>"; };
+        0000000000000000000000FB = { isa = PBXBuildFile; fileRef = 0000000000000000000000FA; };
+        0000000000000000000000FC = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhraseTools.swift; sourceTree = "<group>"; };
+        0000000000000000000000FD = { isa = PBXBuildFile; fileRef = 0000000000000000000000FC; };
+        0000000000000000000000FE = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PolishViews.swift; sourceTree = "<group>"; };
+        0000000000000000000000FF = { isa = PBXBuildFile; fileRef = 0000000000000000000000FE; };
+        0000000000000000000000F7 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotTools.swift; sourceTree = "<group>"; };
+        0000000000000000000000F8 = { isa = PBXBuildFile; fileRef = 0000000000000000000000F7; };
+        0000000000000000000000F3 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveProtocol.swift; sourceTree = "<group>"; };
+        0000000000000000000000F4 = { isa = PBXBuildFile; fileRef = 0000000000000000000000F3; };
+        0000000000000000000000F5 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Live.swift; sourceTree = "<group>"; };
+        0000000000000000000000F6 = { isa = PBXBuildFile; fileRef = 0000000000000000000000F5; };
+
+        0000000000000000000000F1 = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Extras.swift; sourceTree = "<group>"; };
+        0000000000000000000000F2 = { isa = PBXBuildFile; fileRef = 0000000000000000000000F1; };
+		00000000000000000000000A = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = API.swift; sourceTree = "<group>"; };
+		000000000000000000000014 = { isa = PBXBuildFile; fileRef = 00000000000000000000000A; };
+		00000000000000000000000B = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Speech.swift; sourceTree = "<group>"; };
+		000000000000000000000015 = { isa = PBXBuildFile; fileRef = 00000000000000000000000B; };
+		00000000000000000000000C = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinguaBridgeApp.swift; sourceTree = "<group>"; };
+		000000000000000000000016 = { isa = PBXBuildFile; fileRef = 00000000000000000000000C; };
+		00000000000000000000000D = { isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Settings.swift; sourceTree = "<group>"; };
+		000000000000000000000017 = { isa = PBXBuildFile; fileRef = 00000000000000000000000D; };
+		00000000000000000000000E = { isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		00000000000000000000000F = { isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LinguaBridge.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000001 = { isa = PBXGroup; children = (000000000000000000000002, 000000000000000000000205, 000000000000000000000230, 000000000000000000000003,); sourceTree = "<group>"; };
+		000000000000000000000002 = { isa = PBXGroup; children = (00000000000000000000021C, 000000000000000000000218, 000000000000000000000216, 000000000000000000000200, 000000000000000000000203, 000000000000000000000119, 000000000000000000000117, 000000000000000000000115, 000000000000000000000113, 00000000000000000000010B, 00000000000000000000010D, 00000000000000000000000A, 00000000000000000000000B, 00000000000000000000000C, 00000000000000000000000D, 0000000000000000000000F1, 0000000000000000000000F3, 0000000000000000000000F5, 0000000000000000000000F7, 0000000000000000000000FA, 0000000000000000000000FC, 0000000000000000000000FE, 000000000000000000000101, 000000000000000000000103, 000000000000000000000105, 000000000000000000000107, 000000000000000000000109, 00000000000000000000000E, 000000000000000000000010,); path = LinguaBridge; sourceTree = "<group>"; };
+		000000000000000000000003 = { isa = PBXGroup; children = (00000000000000000000000F, 000000000000000000000208, 000000000000000000000232,); name = Products; sourceTree = "<group>"; };
+		000000000000000000000010 = { isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		000000000000000000000018 = { isa = PBXBuildFile; fileRef = 000000000000000000000010; };
+		000000000000000000000004 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000021D, 000000000000000000000219, 000000000000000000000217, 000000000000000000000201, 000000000000000000000204, 00000000000000000000011A, 000000000000000000000118, 000000000000000000000116, 00000000000000000000010C, 00000000000000000000010E, 000000000000000000000014, 000000000000000000000015, 000000000000000000000016, 000000000000000000000017, 0000000000000000000000F2, 0000000000000000000000F4, 0000000000000000000000F6, 0000000000000000000000F8, 0000000000000000000000FB, 0000000000000000000000FD, 0000000000000000000000FF, 000000000000000000000102, 000000000000000000000104, 000000000000000000000108, 00000000000000000000010A,); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000005 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000112,); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000006 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000114, 000000000000000000000018, 000000000000000000000106,); runOnlyForDeploymentPostprocessing = 0; };
+		000000000000000000000007 = { isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000001F; buildPhases = (000000000000000000000004, 000000000000000000000005, 000000000000000000000006, 00000000000000000000020A,); buildRules = (); dependencies = (000000000000000000000210,); packageProductDependencies = (000000000000000000000111,); name = LinguaBridge; productName = LinguaBridge; productReference = 00000000000000000000000F; productType = "com.apple.product-type.application"; };
+		000000000000000000000008 = { isa = PBXProject; attributes = { LastSwiftUpdateCheck = 1600; LastUpgradeCheck = 1600; TargetAttributes = { 000000000000000000000007 = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; 00000000000000000000020E = { CreatedOnToolsVersion = 16.0; SystemCapabilities = { com.apple.ApplicationGroups.iOS = { enabled = 1; }; }; }; }; }; buildConfigurationList = 00000000000000000000001E; compatibilityVersion = "Xcode 14.0"; developmentRegion = "zh-Hans"; hasScannedForEncodings = 0; knownRegions = (en, Base, "zh-Hans",); mainGroup = 000000000000000000000001; productRefGroup = 000000000000000000000003; projectDirPath = ""; projectRoot = ""; packageReferences = (000000000000000000000110,); targets = (000000000000000000000007, 00000000000000000000020E, 000000000000000000000237,); };
+		00000000000000000000001E = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000020, 000000000000000000000021,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		00000000000000000000001F = { isa = XCConfigurationList; buildConfigurations = (000000000000000000000022, 000000000000000000000023,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		000000000000000000000020 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 18.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		000000000000000000000021 = { isa = XCBuildConfiguration; buildSettings = { SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 18.0; CLANG_ENABLE_MODULES = YES; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; SWIFT_OPTIMIZATION_LEVEL = "-O"; }; name = Release; };
+		000000000000000000000022 = { isa = XCBuildConfiguration; buildSettings = { ENABLE_TESTABILITY = YES; ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = NO; LINGUABRIDGE_HOST_INFOPLIST = LinguaBridge/Info.plist; INFOPLIST_FILE = "$(LINGUABRIDGE_HOST_INFOPLIST)"; CODE_SIGN_ENTITLEMENTS = LinguaBridge/RegionCapture.entitlements; REGION_CAPTURE_GROUP = group.com.linguabridge.ai.interpreter; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LINGUABRIDGE_REQUIRE_VAD $(LINGUABRIDGE_EXPERIMENTAL_SWIFT_CONDITIONS)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",); }; name = Debug; };
+		000000000000000000000023 = { isa = XCBuildConfiguration; buildSettings = { ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon; CODE_SIGN_STYLE = Automatic; DEVELOPMENT_TEAM = ""; GENERATE_INFOPLIST_FILE = NO; LINGUABRIDGE_HOST_INFOPLIST = LinguaBridge/Info.plist; INFOPLIST_FILE = "$(LINGUABRIDGE_HOST_INFOPLIST)"; CODE_SIGN_ENTITLEMENTS = LinguaBridge/RegionCapture.entitlements; REGION_CAPTURE_GROUP = group.com.linguabridge.ai.interpreter; IPHONEOS_DEPLOYMENT_TARGET = 18.0; PRODUCT_BUNDLE_IDENTIFIER = com.linguabridge.ai.interpreter; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) LINGUABRIDGE_REQUIRE_VAD $(LINGUABRIDGE_EXPERIMENTAL_SWIFT_CONDITIONS)"; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 5.0; SWIFT_STRICT_CONCURRENCY = complete; TARGETED_DEVICE_FAMILY = "1,2"; LD_RUNPATH_SEARCH_PATHS = ("$(inherited)", "@executable_path/Frameworks",); }; name = Release; };
+	};
+	rootObject = 000000000000000000000008;
+}
+
+===== END FILE: LinguaBridge.xcodeproj/project.pbxproj =====
+
+===== BEGIN FILE: LinguaBridge.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved | SHA256: 2f7f40d5b104d83543ae2813783d088f1c8784fddf78b9e80f5c8ce5459f8edb | BYTES: 295 =====
+{
+  "pins": [
+    {
+      "identity": "voiceactivitydetector",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/usespeakeasy/VoiceActivityDetector.git",
+      "state": {
+        "revision": "af2a72a72542a18d88668e74063c08bfffad53cf"
+      }
+    }
+  ],
+  "version": 2
+}
+
+===== END FILE: LinguaBridge.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved =====
+
+===== BEGIN FILE: LinguaBridge.xcodeproj/xcshareddata/xcschemes/LinguaBridge.xcscheme | SHA256: 15fe7fb89098f23e29cc0f40b1db4aeb744c8c46381b29263f007d494d45ca1c | BYTES: 2409 =====
+<?xml version="1.0" encoding="UTF-8"?>
+<Scheme LastUpgradeVersion="1600" version="1.7">
+  <BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES">
+    <BuildActionEntries><BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">
+      <BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000000007" BuildableName="LinguaBridge.app" BlueprintName="LinguaBridge" ReferencedContainer="container:LinguaBridge.xcodeproj"/>
+    </BuildActionEntry></BuildActionEntries>
+  </BuildAction>
+  <TestAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" shouldUseLaunchSchemeArgsEnv="YES"><Testables><TestableReference skipped="NO"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000000237" BuildableName="LinguaBridgeNativeTests.xctest" BlueprintName="LinguaBridgeNativeTests" ReferencedContainer="container:LinguaBridge.xcodeproj"/></TestableReference></Testables></TestAction>
+  <LaunchAction buildConfiguration="Debug" selectedDebuggerIdentifier="Xcode.DebuggerFoundation.Debugger.LLDB" selectedLauncherIdentifier="Xcode.DebuggerFoundation.Launcher.LLDB" launchStyle="0" useCustomWorkingDirectory="NO" ignoresPersistentStateOnLaunch="NO" debugDocumentVersioning="YES" debugServiceExtension="internal" allowLocationSimulation="YES">
+    <BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000000007" BuildableName="LinguaBridge.app" BlueprintName="LinguaBridge" ReferencedContainer="container:LinguaBridge.xcodeproj"/></BuildableProductRunnable>
+  </LaunchAction>
+  <ProfileAction buildConfiguration="Release" shouldUseLaunchSchemeArgsEnv="YES" useCustomWorkingDirectory="NO" debugDocumentVersioning="YES"><BuildableProductRunnable runnableDebuggingMode="0"><BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="000000000000000000000007" BuildableName="LinguaBridge.app" BlueprintName="LinguaBridge" ReferencedContainer="container:LinguaBridge.xcodeproj"/></BuildableProductRunnable></ProfileAction>
+  <AnalyzeAction buildConfiguration="Debug"/>
+  <ArchiveAction buildConfiguration="Release" revealArchiveInOrganizer="YES"/>
+</Scheme>
+
+===== END FILE: LinguaBridge.xcodeproj/xcshareddata/xcschemes/LinguaBridge.xcscheme =====
+
+===== BEGIN FILE: Package.swift | SHA256: b194da5a76525283d0a00d9232d71e92ee60997392cd0b1f4ca83496f386b598 | BYTES: 1043 =====
+// swift-tools-version: 5.9
+import PackageDescription
+let package = Package(name: "LinguaBridgeCoreChecks", targets: [
+  .target(name: "SegmentQueueCore", path: "LinguaBridge", exclude: [
+    "API.swift", "MediaSubtitle.swift", "MediaTranslationView.swift", "LiveVideoAudio.swift", "Backup.swift", "BackupView.swift", "Extras.swift", "LinguaBridgeApp.swift",
+    "Live.swift", "LiveProtocol.swift", "PhraseTools.swift", "PolishViews.swift",
+    "PositionedTranslation.swift", "RegionLiveVideo.swift", "RegionCaptureChannel.swift", "RegionCaptureView.swift", "RegionNativeCaptureProbe.swift", "RegionPiPPreview.swift", "RegionCapture.entitlements", "ScreenshotTools.swift", "Settings.swift", "Speech.swift",
+    "HistoryTools.swift", "OfflineTranslation.swift", "LiveCameraScanner.swift", "Info.plist", "Info-SCK-Experimental.plist", "PrivacyInfo.xcprivacy", "ThirdPartyNotices.txt", "Assets.xcassets"
+  ], sources: ["SegmentQueue.swift"]),
+  .testTarget(name: "SegmentQueueTests", dependencies: ["SegmentQueueCore"], path: "PortableTests")
+])
+
+===== END FILE: Package.swift =====

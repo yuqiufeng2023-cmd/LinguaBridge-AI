@@ -1,0 +1,3318 @@
+
+===== BEGIN FILE: Tests/Stage11UReplayMocks.swift | SHA256: c424055af0bebc625651eaf7b59ca5396278a5097de21c4c6687c2f1a55416de | BYTES: 17019 =====
+import Foundation
+
+#if MOCK_CRYPTO
+// Linux test adapter only. Use system OpenSSL for real SHA-256, with the
+// small synthetic fixture bytes collected here for its one-shot interface.
+// The production extension uses CryptoKit directly, without this copy.
+import ReplayOpenSSL
+public struct SHA256 {
+  private var bytes = Data()
+  public init() {}
+  public mutating func update(bufferPointer: UnsafeRawBufferPointer) {
+    bytes.append(contentsOf: bufferPointer)
+  }
+  public func finalize() -> [UInt8] { Self.hash(data: bytes) }
+  public static func hash(data: Data) -> [UInt8] {
+    var digest = [UInt8](repeating: 0, count: 32)
+    data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+      precondition(ReplayOpenSSL.SHA256(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, &digest) != nil)
+    }
+    return digest
+  }
+}
+#else
+import CryptoKit
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+// The only clock and App Group substitutions are scoped to SampleHandler.
+enum ReplayClock { static var now: Double = 100 }
+extension SampleHandler {
+  struct Date { var timeIntervalSince1970: Double { ReplayClock.now } }
+  struct ProcessInfo {
+    static let processInfo = Self()
+    var systemUptime: Double { ReplayClock.now }
+  }
+  struct FileManager {
+    static let `default` = Self()
+    func containerURL(forSecurityApplicationGroupIdentifier: String) -> URL? {
+      URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    }
+  }
+}
+class RPBroadcastSampleHandler {
+  var failed = false
+  var failureMessage: String?
+  func broadcastStarted(withSetupInfo: [String: NSObject]?) {}
+  func broadcastPaused() {}
+  func broadcastResumed() {}
+  func broadcastFinished() {}
+  func processSampleBuffer(_ sample: CMSampleBuffer, with: RPSampleBufferType) {}
+  func finishBroadcastWithError(_ error: NSError) { failed = true; failureMessage = error.localizedDescription }
+}
+enum RPSampleBufferType { case video, audioApp }
+struct CMSampleBuffer { let pts: Double; let buffer: CVPixelBuffer }
+func CMSampleBufferGetPresentationTimeStamp(_ s: CMSampleBuffer) -> Double { s.pts }
+func CMTimeGetSeconds(_ time: Double) -> Double { time }
+func CMSampleBufferGetImageBuffer(_ s: CMSampleBuffer) -> CVPixelBuffer? { s.buffer }
+typealias CFString = String
+let RPVideoSampleOrientationKey = "orientation"
+func CMGetAttachment(_ s: CMSampleBuffer, key: CFString, attachmentModeOut: Int?) -> Any? { NSNumber(value: 1) }
+enum CGImagePropertyOrientation: UInt32 { case up = 1 }
+#if os(Linux)
+func autoreleasepool(_ body: () -> Void) { body() }
+struct CGAffineTransform {
+  init(translationX: CGFloat, y: CGFloat) {}
+  init(scaleX: CGFloat, y: CGFloat) {}
+}
+#endif
+// Match only the CoreImage/Vision surface used by the real handler.
+// Keep context identity observable rather than stripping the production code.
+final class CIContext {
+  static var creations = 0
+  static var clears = 0
+  enum Option: Hashable { case cacheIntermediates }
+  init(options: [Option: Bool]) {
+    precondition(options[.cacheIntermediates] == false)
+    Self.creations += 1
+  }
+  func clearCaches() { Self.clears += 1 }
+}
+struct CIImage {
+  let cvPixelBuffer: CVPixelBuffer
+  var extent: CGRect { CGRect(x: 0, y: 0, width: cvPixelBuffer.width, height: cvPixelBuffer.height) }
+  func oriented(_ value: CGImagePropertyOrientation) -> Self { self }
+  func cropped(to rect: CGRect) -> Self { self }
+  func transformed(by transform: CGAffineTransform) -> Self { self }
+}
+
+// One padded packed BGRA buffer or two padded NV12 planes. Detect a leaked
+// read lock, attempted write lock or lock held while Vision runs.
+typealias OSType = UInt32
+let kCVPixelFormatType_32BGRA: OSType = 0x42475241
+let kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange: OSType = 0x34323076
+let kCVPixelFormatType_420YpCbCr8BiPlanarFullRange: OSType = 0x34323066
+let kCVReturnSuccess: Int32 = 0
+enum CVPixelBufferLockFlags { case readOnly }
+final class CVPixelBuffer {
+  let format: OSType
+  let bytes: UnsafeMutableRawPointer
+  var width = 64, height = 32
+  var locked = false, failLock = false, missingBase = false
+  var locks = 0
+  var stride: Int { format == kCVPixelFormatType_32BGRA ? 272 : 80 }
+  init(_ format: OSType) {
+    self.format = format
+    bytes = .allocate(byteCount: 272 * 48, alignment: 16)
+    bytes.initializeMemory(as: UInt8.self, repeating: 0, count: 272 * 48)
+  }
+  func set(_ offset: Int, _ value: UInt8) { bytes.storeBytes(of: value, toByteOffset: offset, as: UInt8.self) }
+  deinit { bytes.deallocate() }
+}
+func CVPixelBufferGetDataSize(_ p: CVPixelBuffer) -> Int { 272 * 48 }
+func CVPixelBufferGetWidth(_ p: CVPixelBuffer) -> Int { p.width }
+func CVPixelBufferGetHeight(_ p: CVPixelBuffer) -> Int { p.height }
+func CVPixelBufferGetPixelFormatType(_ p: CVPixelBuffer) -> OSType { p.format }
+func CVPixelBufferIsPlanar(_ p: CVPixelBuffer) -> Bool { p.format != kCVPixelFormatType_32BGRA }
+func CVPixelBufferGetPlaneCount(_ p: CVPixelBuffer) -> Int { CVPixelBufferIsPlanar(p) ? 2 : 0 }
+func CVPixelBufferGetBytesPerRow(_ p: CVPixelBuffer) -> Int { p.stride }
+func CVPixelBufferGetBaseAddress(_ p: CVPixelBuffer) -> UnsafeMutableRawPointer? {
+  precondition(p.locked && !CVPixelBufferIsPlanar(p))
+  return p.missingBase ? nil : p.bytes
+}
+func CVPixelBufferGetWidthOfPlane(_ p: CVPixelBuffer, _ i: Int) -> Int { 64 >> i }
+func CVPixelBufferGetHeightOfPlane(_ p: CVPixelBuffer, _ i: Int) -> Int { 32 >> i }
+func CVPixelBufferGetBytesPerRowOfPlane(_ p: CVPixelBuffer, _ i: Int) -> Int { p.stride }
+func CVPixelBufferGetBaseAddressOfPlane(_ p: CVPixelBuffer, _ i: Int) -> UnsafeMutableRawPointer? {
+  precondition(p.locked && CVPixelBufferIsPlanar(p) && (0...1).contains(i))
+  return p.missingBase && i == 1 ? nil : p.bytes.advanced(by: 32 * p.stride * i)
+}
+func CVPixelBufferLockBaseAddress(_ p: CVPixelBuffer, _ flags: CVPixelBufferLockFlags) -> Int32 {
+  precondition(!p.locked)
+  if p.failLock { return -1 }
+  p.locked = true; p.locks += 1
+  return kCVReturnSuccess
+}
+@discardableResult func CVPixelBufferUnlockBaseAddress(_ p: CVPixelBuffer, _ flags: CVPixelBufferLockFlags) -> Int32 {
+  precondition(p.locked)
+  p.locked = false
+  return kCVReturnSuccess
+}
+
+struct Candidate { let string: String }
+struct Observation {
+  let text: String
+  func topCandidates(_ count: Int) -> [Candidate] { [Candidate(string: text)] }
+}
+class VNRecognizeTextRequest {
+  var recognitionLevel = RegionOCRLanguagePlan.Level.fast
+  var usesLanguageCorrection = false, automaticallyDetectsLanguage = false
+  var recognitionLanguages = [String]()
+  var results: [Observation]?
+  func supportedRecognitionLanguages() throws -> [String] {
+    recognitionLevel == .fast ? ["it-IT", "zh-CN"] : ["it-IT", "zh-CN", "fr-FR"]
+  }
+}
+struct VNImageRequestHandler {
+  static var calls = 0
+  static var text: String? = "Buongiorno"
+  let ciImage: CIImage
+  let orientation: CGImagePropertyOrientation
+  enum Option: Hashable { case ciContext }
+  let options: [Option: Any]
+  func perform(_ requests: [VNRecognizeTextRequest]) throws {
+    precondition(!ciImage.cvPixelBuffer.locked && requests.count == 1)
+    if let context = options[.ciContext] { precondition(context is CIContext) }
+    Self.calls += 1
+    guard let text = Self.text else { throw CocoaError(.fileReadUnknown) }
+    requests[0].results = [Observation(text: text)]
+  }
+}
+
+@main struct ReplaySmoke {
+  static func main() throws {
+    let known = SHA256.hash(data: Data("abc".utf8)).map { String(format: "%02x", $0) }.joined()
+    precondition(known == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let channel = RegionCaptureChannel(directory: directory)
+    for mode in ["ordinary", "dynamic", "cloud", "unknownFormat", "oversize", "disabled", "accurate", "frame", "status", "fixture"] {
+      let dynamic = mode == "dynamic" || mode == "cloud"
+      let diagnostic = dynamic || ["frame", "status", "fixture"].contains(mode)
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true,
+        language: mode == "fixture" ? "it" : (mode == "accurate" ? "fr-FR" : "it-IT"))
+      config.diagnosticsOnly = diagnostic ? true : nil
+      config.ocrDiagnostic = diagnostic && mode != "frame" ? true : nil
+      config.fixtureDiagnostic = mode == "fixture" ? true : nil
+      config.appleDynamicDiagnostic = dynamic ? true : nil
+      config.appleDynamicTarget = dynamic ? "zh-CN" : nil
+      config.cloudDynamicDiagnostic = mode == "cloud" ? true : nil
+      config.contentDeduplication = !diagnostic || dynamic ? (mode == "disabled" ? nil : true) : nil
+      try channel.arm(config)
+      let handler = SampleHandler()
+      handler.broadcastStarted(withSetupInfo: nil)
+      precondition(!handler.failed)
+      let format = mode == "cloud" ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange :
+        (dynamic ? kCVPixelFormatType_420YpCbCr8BiPlanarFullRange : kCVPixelFormatType_32BGRA)
+      let buffer = CVPixelBuffer(mode == "unknownFormat" ? 0 : format)
+      // Only metadata is oversized. These cases must not even lock the plane.
+      if mode == "oversize" { buffer.width = 4096; buffer.height = 2160 }
+      VNImageRequestHandler.text = "Buongiorno"
+      VNImageRequestHandler.calls = 0
+      let initialContexts = CIContext.creations
+      let initialClears = CIContext.clears
+
+      @discardableResult func frame(_ count: Int, after delay: Double = 0.5,
+                                    duplicate: Bool = false, line: UInt = #line) -> RegionCaptureSnapshot {
+        ReplayClock.now += delay
+        let pts = ReplayClock.now - (duplicate ? delay : 0)
+        handler.processSampleBuffer(.init(pts: pts, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked && VNImageRequestHandler.calls == count,
+          "\(mode) expected \(count) Vision calls, got \(VNImageRequestHandler.calls)", line: line)
+        return channel.latest(for: config, now: ReplayClock.now)!
+      }
+      if !dynamic && mode != "ordinary" {
+        for i in 1...4 {
+          let value = frame(mode == "frame" ? 0 : i, after: mode == "accurate" ? 1 : 0.5)
+          precondition(value.time == ReplayClock.now && buffer.locks == 0)
+          if diagnostic { precondition(value.text.isEmpty && value.diagnosticFrame == true) }
+        }
+        ReplayClock.now += 0.125
+        handler.broadcastFinished()
+        precondition(CIContext.creations - initialContexts == (mode == "frame" ? 0 : 1))
+        precondition(CIContext.clears - initialClears == CIContext.creations - initialContexts)
+        continue
+      }
+
+      let first = frame(1)
+      precondition(buffer.locks == 0 && first.previousMatchingTime == nil && (!dynamic || first.text.isEmpty))
+      let stable = frame(2)
+      precondition(buffer.locks == 1)
+      precondition(stable.text == "Buongiorno" && stable.previousMatchingTime == first.time)
+      precondition(frame(2, duplicate: true) == stable && buffer.locks == 1)
+      // Change pixels outside the crop and row padding only. The new PTS
+      // does not refresh the mailbox, and the next frame forces Vision.
+      buffer.set(0, 1)
+      buffer.set(12 * buffer.stride + buffer.stride - 1, 1)
+      precondition(frame(2, after: 0.0625) == stable)
+      let fresh = frame(3)
+      precondition(fresh.previousMatchingTime == stable.time && fresh.cueID == stable.cueID)
+      // A single changed BGRA or interleaved Cr byte must break the match.
+      let pixel = dynamic ? (32 + 6) * buffer.stride + 25 : 12 * buffer.stride + 24 * 4
+      buffer.set(pixel, 1)
+      VNImageRequestHandler.text = "Grazie mille"
+      precondition(frame(4).previousMatchingTime == nil)
+      let changed = frame(5)
+      precondition(changed.text == "Grazie mille" && changed.cueID != stable.cueID)
+      buffer.failLock = true
+      precondition(frame(6).time == ReplayClock.now)
+      buffer.failLock = false
+      // Failure after a successful lock must still release the buffer.
+      buffer.missingBase = true
+      precondition(frame(7).time == ReplayClock.now)
+      buffer.missingBase = false
+      frame(8)
+      buffer.set(pixel, 2)
+      VNImageRequestHandler.text = nil
+      precondition(frame(9).state == .unavailable)
+      VNImageRequestHandler.text = "Grazie mille"
+      precondition(frame(10).previousMatchingTime == nil)
+      let beforePause = frame(11)
+      ReplayClock.now += 0.0625
+      handler.broadcastPaused()
+      ReplayClock.now += 0.0625
+      handler.broadcastResumed()
+      let resumed = frame(12)
+      precondition(resumed.previousMatchingTime == nil && resumed.segmentID != beforePause.segmentID)
+      frame(13)
+      let digest = RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "Grazie mille")!
+      try channel.publishFeedback(.init(sessionID: config.id, rendererID: UUID(),
+        created: ReplayClock.now, digest: digest), for: config)
+      let calls = VNImageRequestHandler.calls
+      ReplayClock.now += 0.5
+      handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+      precondition(channel.latest(for: config, now: ReplayClock.now)?.state == .overlayDetected)
+      precondition(!handler.failed && !buffer.locked && VNImageRequestHandler.calls == calls)
+      VNImageRequestHandler.text = ""
+      precondition(frame(14).text.isEmpty)
+      VNImageRequestHandler.text = "Buona sera"
+      precondition(frame(15).previousMatchingTime == nil)
+      let restored = frame(16)
+      precondition(restored.previousMatchingTime != nil)
+      // Enter a long gap, then invalidate PTS and check that the next
+      // identical image requires two real observations again.
+      precondition(frame(17, after: 1.0).time == ReplayClock.now)
+      ReplayClock.now += 0.5
+      handler.processSampleBuffer(.init(pts: .nan, buffer: buffer), with: .video)
+      precondition(channel.latest(for: config, now: ReplayClock.now)?.state == .unavailable)
+      precondition(frame(18).previousMatchingTime == nil)
+      frame(19)
+      try channel.stop()
+      ReplayClock.now += 0.5
+      handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+      precondition(handler.failed && !buffer.locked)
+      precondition(CIContext.creations - initialContexts == 1 && CIContext.clears - initialClears == 1)
+    }
+    try channel.stop()
+    // Actual handler + mailbox under contention; framework calls are mocked.
+    // No video callback is supplied after pause. The second bounded attempt
+    // must publish when the lock becomes available.
+    let config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+      x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it-IT")
+    try channel.arm(config)
+    let path = directory.appendingPathComponent(RegionCaptureChannel.lockFilename).path
+    func hold() -> Int32 {
+      let fd = path.withCString { open($0, O_RDWR | O_CLOEXEC) }
+      precondition(fd >= 0 && flock(fd, LOCK_EX) == 0)
+      return fd
+    }
+    let claimLock = hold()
+    let blockedStart = SampleHandler()
+    blockedStart.broadcastStarted(withSetupInfo: nil)
+    precondition(blockedStart.failed && blockedStart.failureMessage?.contains("暂时被占用") == true)
+    _ = close(claimLock)
+    precondition(channel.latest(for: config, now: ReplayClock.now) == nil)
+    let pausedHandler = SampleHandler()
+    pausedHandler.broadcastStarted(withSetupInfo: nil)
+    precondition(!pausedHandler.failed)
+    let pauseLock = hold()
+    let released = DispatchSemaphore(value: 0)
+    DispatchQueue.global().asyncAfter(deadline: .now()+0.7) {
+      _ = close(pauseLock); released.signal()
+    }
+    ReplayClock.now += 0.1
+    pausedHandler.broadcastPaused()
+    precondition(released.wait(timeout: .now()+2) == .success)
+    precondition(!pausedHandler.failed && channel.latest(for: config, now: ReplayClock.now)?.state == .paused)
+    ReplayClock.now += 0.1
+    pausedHandler.broadcastResumed()
+    precondition(channel.latest(for: config, now: ReplayClock.now)?.state == .running)
+    let terminalLock = hold()
+    let terminalReleased = DispatchSemaphore(value: 0)
+    DispatchQueue.global().asyncAfter(deadline: .now()+0.35) {
+      _ = close(terminalLock); terminalReleased.signal()
+    }
+    ReplayClock.now += 0.1
+    pausedHandler.broadcastFinished()
+    precondition(terminalReleased.wait(timeout: .now()+2) == .success)
+    precondition(!pausedHandler.failed && channel.latest(for: config, now: ReplayClock.now)?.state == .stopped)
+    // An already-ended handler cannot write running evidence again.
+    ReplayClock.now += 0.1
+    pausedHandler.broadcastResumed()
+    precondition(channel.latest(for: config, now: ReplayClock.now)?.state == .stopped)
+    try channel.stop()
+    print("PASS 11U mock ReplayKit: real handler and mailbox, 10 cases, BGRA/NV12, unknown/oversize fallback, duplicate PTS, one skip, pixel change, lock/Vision failure, pause, feedback and revocation")
+  }
+}
+#endif
+
+===== END FILE: Tests/Stage11UReplayMocks.swift =====
+
+===== BEGIN FILE: Tests/Stage11VMix.swift | SHA256: b3b35b88ba3f65605e568506322c8bd31d79b7356cac420e783d9cb89e06ce2d | BYTES: 2475 =====
+import Foundation
+
+// Cross-version policy experiment. Build separately with each actual gate.
+// One read means a frame needed a digest. No image, OCR or device timings.
+@main struct MotionMix {
+  static func main() {
+    typealias Gate = RegionContentGate
+    let extent = CGRect(x: 0, y: 0, width: 10, height: 6)
+    let window = RegionPixelWindow(width: 10, height: 6, orientation: 1, extent: extent, crop: extent)!
+    let digest = String(repeating: "a", count: 64)
+    let signatures: [Gate.Signature] = (0..<60).map { value in
+      .init(window: window, format: 1, digest: Data(repeating: UInt8(value), count: 32))
+    }
+    var samples = 0, reads = 0, recognitions = 0, cases = 0
+    for motion in 10...60 {
+      for still in [8, 12, 16, 24, 32, 40, 60] {
+        let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+        var gate = Gate(), lastText: Bool?, previousSkip = false
+        var lastOCR: TimeInterval?
+        cases += 1
+        for tick in 0..<(6 * (motion + still)) {
+          let phase = tick % (motion + still)
+          let time = Double(tick) / 2
+          let sample = Gate.Sample(run: run, time: time, uptime: time, pts: time)
+          let text = phase >= 8
+          var touched = false
+          func read() -> Gate.Signature {
+            touched = true
+            return signatures[min(phase, motion - 1)]
+          }
+          // 11U takes an eager optional value. 11V may defer evaluation.
+          let comparing = gate.hasAnchor
+          let skip = gate.consume(sample, signature: comparing ? read() : nil) != nil
+          if skip {
+            precondition(!previousSkip && phase >= motion && text == lastText && !gate.hasAnchor)
+          } else {
+            recognitions += 1
+            if lastText == text {
+              gate.record(sample, signature: read(), matchingTime: lastOCR, feedbackDigest: digest)
+            }
+            lastText = text
+            lastOCR = time
+          }
+          previousSkip = skip
+          samples += 1
+          if touched { reads += 1 }
+        }
+      }
+    }
+    let stage = CommandLine.arguments[1]
+    precondition(cases == 357)
+    if stage == "11U" {
+      precondition(reads == 133365 && recognitions == 104346)
+    } else {
+      precondition(stage == "11V" && reads == 90504 && recognitions == 106026)
+    }
+    print("PASS \(stage) mixed policy sweep: \(cases) cases, \(samples) admitted, \(reads) digest-bearing samples, \(recognitions) OCR decisions")
+  }
+}
+
+===== END FILE: Tests/Stage11VMix.swift =====
+
+===== BEGIN FILE: Tests/Stage11VReplay.swift | SHA256: 2ea991a97754310cd9578a30dc8e2340a202b9f250c6541d6860e37cd5b09655 | BYTES: 11284 =====
+import Foundation
+
+enum ProbeStats {
+  static var reads = 0
+  static var results = 1
+}
+
+// Executed twice when a separate 11U checkout is supplied. Both runs use
+// exactly the same synthetic frame clock, plane layout and Vision answers.
+@main struct MotionReplay {
+  static func main() throws {
+    let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+    let stage = CommandLine.arguments[2]
+    let baseline = stage == "11U"
+    let channel = RegionCaptureChannel(directory: directory)
+    let fixture = UUID(uuidString: "12345678-ABCD-4000-8000-0123456789AB")!
+    let digest = RegionFeedbackLease.nativeDigest(sessionID: fixture, text: " 你 好 \n Caffe\u{300} ")
+    precondition(digest == "4e088804b12df6ac6e40a8605dfe7d66dc31a126160f0dc1e702580f75e12455")
+    try candidateLimit(channel: channel, baseline: baseline)
+
+    for dynamic in [false, true] {
+      let mode = dynamic ? "dynamic NV12" : "ordinary BGRA"
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it-IT")
+      if dynamic {
+        config.diagnosticsOnly = true; config.ocrDiagnostic = true
+        config.appleDynamicDiagnostic = true; config.appleDynamicTarget = "zh-CN"
+      }
+      config.contentDeduplication = true
+      try channel.arm(config)
+      let handler = SampleHandler()
+      handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(dynamic ? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange : kCVPixelFormatType_32BGRA)
+      let pixel = dynamic ? (32 + 6) * buffer.stride + 25 : 12 * buffer.stride + 24 * 4
+      VNImageRequestHandler.text = "Buongiorno"
+      VNImageRequestHandler.calls = 0
+
+      @discardableResult func frame(_ value: Int? = nil, delay: Double = 0.5,
+                                    expectOCR: Bool = true, line: UInt = #line) -> RegionCaptureSnapshot {
+        if let value { buffer.set(pixel, UInt8(truncatingIfNeeded: value)) }
+        let calls = VNImageRequestHandler.calls
+        ReplayClock.now += delay
+        handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked, line: line)
+        precondition(VNImageRequestHandler.calls == calls + (expectOCR ? 1 : 0),
+          "\(stage) \(mode) unexpected OCR count at \(ReplayClock.now)", line: line)
+        let result = channel.latest(for: config, now: ReplayClock.now)!
+        if expectOCR { precondition(result.time == ReplayClock.now, line: line) }
+        return result
+      }
+
+      // 128 s of continuous motion. Count actual read locks, not a second
+      // implementation of the gate. The change is in one Cr or B byte only.
+      var previous = frame(1)
+      var lockTicks = [Int]()
+      for tick in 2...256 {
+        let locks = buffer.locks
+        let current = frame(tick)
+        if buffer.locks > locks { lockTicks.append(tick) }
+        precondition(current.text == "Buongiorno" && current.previousMatchingTime == previous.time)
+        if tick > 2 { precondition(current.cueID == previous.cueID) }
+        previous = current
+      }
+      let motionLocks = buffer.locks, motionCalls = VNImageRequestHandler.calls
+      precondition(motionCalls == 256 && lockTicks.count == motionLocks)
+      if baseline {
+        precondition(motionLocks == 255)
+      } else {
+        let repeatedProbes = stride(from: 15, through: 255, by: 5).flatMap { [$0, $0 + 1] }
+        precondition(lockTicks == [2, 3, 4, 6, 7, 10, 11] + repeatedProbes, "Unexpected read locks: \(lockTicks)")
+      }
+
+      // The final motion tick starts the longest suppression window. Recovery
+      // must use a real observation and never turn a skip into a heartbeat.
+      let stoppedMoving = ReplayClock.now
+      if !baseline {
+        for _ in 1...4 { previous = frame() }
+      }
+      precondition(frame(expectOCR: false) == previous)
+      let recovery = ReplayClock.now - stoppedMoving
+      let fresh = frame()
+      precondition(fresh.previousMatchingTime == previous.time && fresh.cueID == previous.cueID)
+      precondition(frame(expectOCR: false) == fresh)
+
+      // Enter a 1.5-second suppression window. New text must still be
+      // confirmed, and a pause must reset suppression before it would expire.
+      for i in 1...5 { frame(i) }
+      let beforeChange = frame(6)
+      let locksAtChange = buffer.locks
+      VNImageRequestHandler.text = "Grazie mille"
+      let first = frame(7)
+      precondition(first.previousMatchingTime == nil && (!dynamic || first.text.isEmpty))
+      if !baseline { precondition(buffer.locks == locksAtChange) }
+      let changed = frame(8)
+      if !baseline { precondition(buffer.locks == locksAtChange) }
+      precondition(changed.text == "Grazie mille" && changed.previousMatchingTime == first.time)
+      precondition(changed.cueID != beforeChange.cueID)
+      ReplayClock.now += 0.0625
+      handler.broadcastPaused()
+      ReplayClock.now += 0.0625
+      handler.broadcastResumed()
+      let resumed = frame()
+      precondition(resumed.previousMatchingTime == nil && resumed.segmentID != changed.segmentID)
+      let confirmed = frame()
+      precondition(frame(expectOCR: false) == confirmed)
+
+      // An interruption must not extend stability or authorization.
+      frame(6); frame(7); frame(8)
+      let gap = frame(delay: 10)
+      precondition(gap.previousMatchingTime == nil && gap.cueID != confirmed.cueID)
+      let afterGap = frame()
+      precondition(afterGap.previousMatchingTime == gap.time)
+
+      // A stale feedback lease cannot block a safe skip. A fresh lease must
+      // reject the same text even when the previous image hasn't changed.
+      let digest = RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "Grazie mille")!
+      let owner = UUID()
+      func publishLease(age: Double) throws {
+        try channel.publishFeedback(.init(sessionID: config.id, rendererID: owner,
+          created: ReplayClock.now - age, digest: digest), for: config)
+      }
+      try publishLease(age: RegionFeedbackLease.lifetime)
+      precondition(frame(expectOCR: false) == afterGap)
+      frame()
+      try publishLease(age: 0)
+      precondition(frame(expectOCR: false).state == .overlayDetected)
+      try channel.revokeFeedback(for: config, rendererID: owner)
+      // Echo rejection must still run inside suppression, this time via OCR.
+      frame(20); frame(21); frame(22); frame(23)
+      let locksAtLease = buffer.locks
+      try publishLease(age: 0)
+      precondition(frame(24).state == .overlayDetected)
+      if !baseline { precondition(buffer.locks == locksAtLease) }
+      ReplayClock.now += 0.125
+      handler.broadcastFinished()
+      precondition(!handler.failed && !buffer.locked)
+      print("PASS \(stage) mock \(mode): 256 motion frames, \(motionCalls) Vision calls, \(motionLocks) pixel locks, first static skip after \(recovery) s; change, pause, gap and feedback")
+    }
+    try mixed(channel: channel, stage: stage)
+    try channel.stop()
+  }
+
+  // Distinguish fewer pixel locks from fewer Vision calls. A motion hold
+  // can cost additional real recognitions when motion turns into a still.
+  static func mixed(channel: RegionCaptureChannel, stage: String) throws {
+    let config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+      x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it",
+      diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true,
+      contentDeduplication: true)
+    try channel.arm(config)
+    let handler = SampleHandler()
+    handler.broadcastStarted(withSetupInfo: nil)
+    let buffer = CVPixelBuffer(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+    VNImageRequestHandler.calls = 0
+    var last: RegionCaptureSnapshot?
+    var skipped = false
+    for tick in 0..<360 {
+      // Six cycles of ten seconds moving and twenty seconds static.
+      // Alternate one word during motion. Dynamic mode must only publish
+      // the new text on its second actual observation in each cycle.
+      let phase = tick % 60
+      if phase < 20 { buffer.set(12 * buffer.stride + 24, UInt8(phase)) }
+      if phase == 0 { VNImageRequestHandler.text = "Buona sera" }
+      if phase == 8 { VNImageRequestHandler.text = "Buona notte" }
+      ReplayClock.now += 0.5
+      let before = VNImageRequestHandler.calls
+      handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+      precondition(!handler.failed && !buffer.locked)
+      let value = channel.latest(for: config, now: ReplayClock.now)!
+      if before == VNImageRequestHandler.calls {
+        precondition(phase >= 20 && !skipped && value == last)
+        skipped = true
+      } else {
+        precondition(value.time == ReplayClock.now && VNImageRequestHandler.calls == before + 1)
+        if phase == 0 || phase == 8 {
+          precondition(value.text.isEmpty && value.previousMatchingTime == nil)
+        } else {
+          precondition(value.text == VNImageRequestHandler.text && value.previousMatchingTime == last?.time)
+        }
+        skipped = false
+      }
+      last = value
+    }
+    ReplayClock.now += 0.125
+    handler.broadcastFinished()
+    precondition(!handler.failed)
+    precondition(VNImageRequestHandler.calls == 240)
+    print("PASS \(stage) mixed 360 NV12 frames, 12 cues confirmed at second observation: \(buffer.locks) locks, \(VNImageRequestHandler.calls) Vision calls")
+  }
+
+  static func candidateLimit(channel: RegionCaptureChannel, baseline: Bool) throws {
+    for mode in ["dynamic", "fixture", "ordinary"] {
+      let diagnostic = mode != "ordinary"
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it")
+      config.diagnosticsOnly = diagnostic ? true : nil
+      config.ocrDiagnostic = diagnostic ? true : nil
+      config.fixtureDiagnostic = mode == "fixture" ? true : nil
+      config.appleDynamicDiagnostic = mode == "dynamic" ? true : nil
+      try channel.arm(config)
+      let handler = SampleHandler()
+      handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+      VNImageRequestHandler.text = "Buongiorno"
+      for count in [0, 1, 40, 41, 1000] {
+        ProbeStats.results = count
+        ProbeStats.reads = 0
+        ReplayClock.now += 0.5
+        handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+        let expected = diagnostic && !baseline && count > 40 ? 0 : min(40, count)
+        precondition(ProbeStats.reads == expected && !handler.failed)
+        let result = channel.latest(for: config, now: ReplayClock.now)!
+        if diagnostic && count > 40 {
+          precondition(result.text.isEmpty && result.fixtureCue == nil && result.diagnosticOCRCompleted == true)
+        }
+        if !diagnostic { precondition(result.text.split(separator: "\n").count == expected) }
+      }
+      ReplayClock.now += 0.125
+      handler.broadcastFinished()
+      precondition(!handler.failed)
+    }
+    ProbeStats.results = 1
+    print("PASS feedback SHA-256 Unicode vector; candidate access counts and mailbox for 0/1/40/41/1000 observations, ordinary/dynamic/fixture")
+  }
+}
+
+===== END FILE: Tests/Stage11VReplay.swift =====
+
+===== BEGIN FILE: Tests/Stage11WReplay.swift | SHA256: 29830571e7a545bb4a8e07da6b5c754c55b0684dd296f7ed60ebaba6b54cb483 | BYTES: 2896 =====
+import Foundation
+
+enum ProbeStats { static var reads = 0; static var results = 1 }
+@main struct BoundedReplay {
+  static func main() throws {
+    let channel = RegionCaptureChannel(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    for mode in ["ordinary", "dynamic", "fixture", "status"] {
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: mode == "fixture" ? "it" : "it-IT")
+      if mode != "ordinary" {
+        config.diagnosticsOnly = true; config.ocrDiagnostic = true
+        if mode == "dynamic" { config.appleDynamicDiagnostic = true; config.appleDynamicTarget = "zh-CN" }
+        if mode == "fixture" { config.fixtureDiagnostic = true }
+      }
+      try channel.arm(config)
+      let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+      func frame(_ text: String, _ count: Int) -> RegionCaptureSnapshot {
+        VNImageRequestHandler.text = text; ProbeStats.results = count; ProbeStats.reads = 0
+        ReplayClock.now += 0.5
+        handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked)
+        return channel.latest(for: config, now: ReplayClock.now)!
+      }
+      _ = frame("Buongiorno", 1)
+      let stable = frame("Buongiorno", 1)
+      if mode == "ordinary" || mode == "dynamic" { precondition(stable.text == "Buongiorno" && stable.previousMatchingTime != nil) }
+      let overflow = frame(String(repeating: "中", count: 100_000), 40)
+      precondition(ProbeStats.reads == (mode == "status" ? 0 : 1))
+      precondition(overflow.text.isEmpty && overflow.previousMatchingTime == nil && overflow.cueID == nil && overflow.fixtureCue == nil)
+      precondition(overflow.state == (mode == "ordinary" ? .unavailable : .running))
+      let first = frame("Buongiorno", 1)
+      precondition(first.previousMatchingTime == nil)
+      let second = frame("Buongiorno", 1)
+      if mode == "ordinary" || mode == "dynamic" { precondition(second.text == "Buongiorno" && second.previousMatchingTime == first.time && second.cueID != stable.cueID) }
+      if mode == "fixture" { precondition(second.fixtureCue != nil) }
+      let exact = frame(String(repeating: "a", count: 4096), 1)
+      if mode == "ordinary" { precondition(exact.text.utf8.count == 4096 && exact.state == .running) }
+      let over = frame(String(repeating: "a", count: 2048), 2)
+      precondition(over.text.isEmpty && ProbeStats.reads == (mode == "status" ? 0 : 2))
+      ReplayClock.now += 0.125; handler.broadcastFinished(); precondition(!handler.failed)
+    }
+    print("PASS 11W actual handler / mock Vision: four modes, oversized Unicode, exact/over budget, old cue revocation, two-frame recovery")
+  }
+}
+
+===== END FILE: Tests/Stage11WReplay.swift =====
+
+===== BEGIN FILE: Tests/Stage11XReplay.swift | SHA256: fe1f1706757d8ed65c5b24a9562a1c500f3a3871d77f6ed98d4f08795d3759eb | BYTES: 4570 =====
+import Foundation
+@main struct ConfirmationReplay {
+  static func main() throws {
+    let channel = RegionCaptureChannel(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    for mode in ["ordinary", "dynamic", "cloud", "accurate", "dynamicAccurate", "fixture", "status", "frame"] {
+      let dynamic = ["dynamic", "cloud", "dynamicAccurate"].contains(mode)
+      let accurate = ["accurate", "dynamicAccurate"].contains(mode)
+      let diagnostic = dynamic || ["fixture", "status", "frame"].contains(mode)
+      let normal = accurate ? 1.0 : 0.5
+      let fast = accurate ? 0.75 : 0.375
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true,
+        language: mode == "fixture" ? "it" : (accurate ? "fr-FR" : "it-IT"))
+      if diagnostic {
+        config.diagnosticsOnly = true; config.ocrDiagnostic = mode != "frame" ? true : nil
+        if dynamic { config.appleDynamicDiagnostic = true; config.appleDynamicTarget = "zh-CN" }
+        if mode == "cloud" { config.cloudDynamicDiagnostic = true }
+        if mode == "fixture" { config.fixtureDiagnostic = true }
+      }
+      config.contentDeduplication = !diagnostic || dynamic ? true : nil
+      try channel.arm(config)
+      let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+      VNImageRequestHandler.calls = 0
+      func frame(_ text: String?, _ delta: Double, pts: Double? = nil, line: UInt = #line) -> RegionCaptureSnapshot {
+        VNImageRequestHandler.text = text; ReplayClock.now += delta
+        handler.processSampleBuffer(.init(pts: pts ?? ReplayClock.now, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked, line: line)
+        return channel.latest(for: config, now: ReplayClock.now)!
+      }
+      let first = frame("Buongiorno", normal)
+      let firstCalls = VNImageRequestHandler.calls
+      let firstTick = ReplayClock.now
+      precondition(first.previousMatchingTime == nil)
+      if diagnostic && !dynamic {
+        precondition(frame("Buongiorno", fast) == first && VNImageRequestHandler.calls == firstCalls)
+        let second = frame("Buongiorno", normal - fast)
+        precondition(second.time == ReplayClock.now && second.text.isEmpty)
+        precondition(VNImageRequestHandler.calls == firstCalls + (mode == "frame" ? 0 : 1))
+        if mode == "fixture" { precondition(second.fixtureCue == .greeting) }
+      } else {
+        precondition(frame("Buongiorno", fast - 0.125) == first)
+        precondition(frame("Buongiorno", 0.125, pts: firstTick) == first && VNImageRequestHandler.calls == firstCalls)
+        let stable = frame("Buongiorno", 0)
+        precondition(stable.text == "Buongiorno" && stable.previousMatchingTime == first.time && VNImageRequestHandler.calls == firstCalls + 1)
+        precondition(frame("Buongiorno", fast) == stable)
+        buffer.set(12 * buffer.stride + 24 * 4, 1)
+        let changed = frame("No", normal - fast)
+        precondition(changed.previousMatchingTime == nil && changed.cueID != stable.cueID)
+        precondition(dynamic ? changed.text.isEmpty : changed.text == "No")
+        let second = frame("No", fast)
+        precondition(second.previousMatchingTime == changed.time && second.text == "No" && second.cueID != stable.cueID)
+        buffer.set(12 * buffer.stride + 24 * 4, 2)
+        let blank = frame("", normal)
+        precondition(blank.text.isEmpty && blank.cueID == nil)
+        precondition(frame("Sì", fast) == blank)
+        let candidate = frame("Sì", normal - fast)
+        precondition(candidate.previousMatchingTime == nil)
+        let error = frame(nil, fast)
+        precondition(error.state == .unavailable && error.cueID == nil)
+        precondition(frame("Sì", fast) == error)
+        let recovered = frame("Sì", normal - fast)
+        precondition(recovered.previousMatchingTime == nil)
+        ReplayClock.now += 0.0625; handler.broadcastPaused(); ReplayClock.now += 0.0625; handler.broadcastResumed()
+        let afterResume = frame("Sì", 0.125)
+        precondition(afterResume.previousMatchingTime == nil && afterResume.segmentID != recovered.segmentID)
+        let confirmed = frame("Sì", fast)
+        precondition(confirmed.text == "Sì" && confirmed.previousMatchingTime == afterResume.time)
+      }
+      ReplayClock.now += 0.125; handler.broadcastFinished(); precondition(!handler.failed)
+      print("PASS 11X actual handler mock replay: \(mode)")
+    }
+  }
+}
+
+===== END FILE: Tests/Stage11XReplay.swift =====
+
+===== BEGIN FILE: Tests/Stage11YReplay.swift | SHA256: 7a0c4f94ca3cc85672f42f69f55ce446ffdaab6865cb3edf5e4ba4255e258383 | BYTES: 3721 =====
+import Foundation
+@main struct TypographyReplay {
+  static func main() throws {
+    let channel = RegionCaptureChannel(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    for mode in ["ordinary", "dynamic", "cloud", "accurate"] {
+      let dynamic = ["dynamic", "cloud", "dynamicAccurate"].contains(mode)
+      let accurate = ["accurate", "dynamicAccurate"].contains(mode)
+      let diagnostic = dynamic || ["fixture", "status", "frame"].contains(mode)
+      let normal = accurate ? 1.0 : 0.5
+      let fast = accurate ? 0.75 : 0.375
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true,
+        language: mode == "fixture" ? "it" : (accurate ? "fr-FR" : "it-IT"))
+      if diagnostic {
+        config.diagnosticsOnly = true; config.ocrDiagnostic = mode != "frame" ? true : nil
+        if dynamic { config.appleDynamicDiagnostic = true; config.appleDynamicTarget = "zh-CN" }
+        if mode == "cloud" { config.cloudDynamicDiagnostic = true }
+        if mode == "fixture" { config.fixtureDiagnostic = true }
+      }
+      config.contentDeduplication = false
+      try channel.arm(config)
+      let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+      VNImageRequestHandler.calls = 0
+      func frame(_ text: String?, _ delta: Double, pts: Double? = nil, line: UInt = #line) -> RegionCaptureSnapshot {
+        VNImageRequestHandler.text = text; ReplayClock.now += delta
+        handler.processSampleBuffer(.init(pts: pts ?? ReplayClock.now, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked, line: line)
+        return channel.latest(for: config, now: ReplayClock.now)!
+      }
+      let first = frame("L’acqua", normal)
+      precondition(first.previousMatchingTime == nil && (dynamic ? first.text.isEmpty : first.text == "L'acqua"))
+      let confirmed = frame("L'acqua", fast)
+      precondition(confirmed.text == "L'acqua" && confirmed.previousMatchingTime == first.time && confirmed.cueID != nil)
+      for i in 0..<8 {
+        let same = frame(i % 2 == 0 ? "L’acqua" : "L'acqua", normal)
+        precondition(same.cueID == confirmed.cueID && same.text == confirmed.text && same.previousMatchingTime != nil)
+      }
+      let question = frame("L’acqua?", normal)
+      precondition(question.previousMatchingTime == nil && question.cueID != confirmed.cueID)
+      precondition(dynamic ? question.text.isEmpty : question.text == "L'acqua?")
+      let stableQuestion = frame("L'acqua?", fast)
+      precondition(stableQuestion.previousMatchingTime == question.time && stableQuestion.text == "L'acqua?")
+      let renderer = UUID()
+      let digest = RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "L’acqua?")!
+      try channel.publishFeedback(.init(sessionID: config.id, rendererID: renderer, created: ReplayClock.now, digest: digest), for: config)
+      let feedback = frame("L'acqua?", normal)
+      precondition(feedback.state == .overlayDetected && feedback.cueID == nil && feedback.text.isEmpty)
+      try channel.revokeFeedback(for: config, rendererID: renderer)
+      let recover = frame("L’acqua?", normal)
+      precondition(recover.previousMatchingTime == nil)
+      let restored = frame("L'acqua?", fast)
+      precondition(restored.previousMatchingTime == recover.time && restored.cueID != stableQuestion.cueID)
+      ReplayClock.now += 0.125; handler.broadcastFinished(); precondition(!handler.failed)
+      print("PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: \(mode)")
+    }
+  }
+}
+
+===== END FILE: Tests/Stage11YReplay.swift =====
+
+===== BEGIN FILE: Tests/Stage11ZReplay.swift | SHA256: 3d23cb173bcb81f35d5323cf37b019f20d82b68df0cc67880822e561d527d8c3 | BYTES: 3131 =====
+import Foundation
+@main struct LayoutReplay {
+  static func main() throws {
+    let channel = RegionCaptureChannel(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    for mode in ["ordinary", "dynamic", "cloud", "accurate"] {
+      let dynamic = ["dynamic", "cloud", "dynamicAccurate"].contains(mode)
+      let accurate = ["accurate", "dynamicAccurate"].contains(mode)
+      let diagnostic = dynamic || ["fixture", "status", "frame"].contains(mode)
+      let normal = accurate ? 1.0 : 0.5
+      let fast = accurate ? 0.75 : 0.375
+      var config = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now,
+        x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true,
+        language: mode == "fixture" ? "it" : (accurate ? "fr-FR" : "it-IT"))
+      if diagnostic {
+        config.diagnosticsOnly = true; config.ocrDiagnostic = mode != "frame" ? true : nil
+        if dynamic { config.appleDynamicDiagnostic = true; config.appleDynamicTarget = "zh-CN" }
+        if mode == "cloud" { config.cloudDynamicDiagnostic = true }
+        if mode == "fixture" { config.fixtureDiagnostic = true }
+      }
+      config.contentDeduplication = false
+      try channel.arm(config)
+      let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil)
+      let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+      VNImageRequestHandler.calls = 0
+      func frame(_ text: String?, _ delta: Double, pts: Double? = nil, line: UInt = #line) -> RegionCaptureSnapshot {
+        VNImageRequestHandler.text = text; ReplayClock.now += delta
+        handler.processSampleBuffer(.init(pts: pts ?? ReplayClock.now, buffer: buffer), with: .video)
+        precondition(!handler.failed && !buffer.locked, line: line)
+        return channel.latest(for: config, now: ReplayClock.now)!
+      }
+      let first = frame("L'acqua è pronta", normal)
+      let confirmed = frame("L'acqua\nè pronta", fast)
+      precondition(confirmed.previousMatchingTime == first.time && confirmed.cueID != nil)
+      precondition(RegionFrameStability.normalized(confirmed.text) == "L'acqua è pronta")
+      let stable = frame("L'acqua è\tpronta", normal)
+      precondition(stable.cueID == confirmed.cueID && stable.previousMatchingTime != nil)
+      let expansion = "a " + String(repeating: "\u{1D15E}", count: dynamic ? 100 : 900)
+      let overflow = frame(expansion, normal)
+      precondition(overflow.text.isEmpty && overflow.cueID == nil && overflow.previousMatchingTime == nil)
+      let recovered = frame("L'acqua è pronta", normal)
+      precondition(recovered.previousMatchingTime == nil)
+      let restored = frame("L'acqua\nè pronta", fast)
+      precondition(restored.previousMatchingTime == recovered.time && restored.cueID != confirmed.cueID)
+      let change = frame("L'acqua non è pronta", normal)
+      precondition(change.previousMatchingTime == nil && change.cueID != restored.cueID)
+      ReplayClock.now += 0.125; handler.broadcastFinished(); precondition(!handler.failed)
+      print("PASS 11Z handler/mock Vision: line reflow, expansion rejection, recovery, semantic change: \(mode)")
+    }
+  }
+}
+
+===== END FILE: Tests/Stage11ZReplay.swift =====
+
+===== BEGIN FILE: Tests/Stage15ASDKProbe.swift | SHA256: f3fbdd61c57a04c15b44cce3f46d8243a645471926bd2692501debc3f5a9fdcf | BYTES: 1578 =====
+// Compile-only SDK contract; never linked into the app and never executed.
+import SwiftUI
+import Translation
+import AVFoundation
+import Speech
+import VisionKit
+import ReplayKit
+import AppIntents
+import AVKit
+
+@MainActor struct Stage15ATranslationProbe: View {
+  var body: some View {
+    Text("SDK probe").translationTask(TranslationSession.Configuration(source: Locale.Language(identifier: "it"), target: Locale.Language(identifier: "zh-Hans"))) { session in
+      _ = try? await session.prepareTranslation()
+      _ = try? await session.translate("ciao").targetText
+    }
+  }
+}
+@MainActor func stage15ABaseline(_ exporter: AVAssetExportSession, url: URL) async throws {
+  _ = await LanguageAvailability().status(from: Locale.Language(identifier: "it"), to: Locale.Language(identifier: "zh-Hans"))
+  _ = await AVAudioApplication.requestRecordPermission()
+  _ = SFSpeechRecognizer(locale: Locale(identifier: "it-IT"))?.isAvailable
+  _ = DataScannerViewController.isSupported
+  _ = AVPictureInPictureController.isPictureInPictureSupported()
+  _ = RPSystemBroadcastPickerView(frame: .zero)
+  try await exporter.export(to: url, as: .m4a)
+  #if compiler(>=6.2)
+  if #available(iOS 26.0, *) {
+    let session = TranslationSession(installedSource: Locale.Language(identifier: "it"), target: Locale.Language(identifier: "zh-Hans"))
+    _ = try await session.translate("ciao").targetText
+    _ = AVAudioSession.CategoryOptions.allowBluetoothHFP
+  } else {
+    _ = AVAudioSession.CategoryOptions.allowBluetooth
+  }
+  #else
+  _ = AVAudioSession.CategoryOptions.allowBluetooth
+  #endif
+}
+
+===== END FILE: Tests/Stage15ASDKProbe.swift =====
+
+===== BEGIN FILE: Tests/Stage16E1Replay.swift | SHA256: 105cfb069d0a17876702fa15c719e71ba6464bf2ed656099effb0d853f27d6ec | BYTES: 2719 =====
+import Foundation
+@main struct Stage16E1Replay {
+  static func main() throws {
+    let channel = RegionCaptureChannel(directory: URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true))
+    let buffer = CVPixelBuffer(kCVPixelFormatType_32BGRA)
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, line: UInt = #line) { precondition(condition(), line: line); count += 1 }
+    for paused in [false, true] {
+      ReplayClock.now += 1
+      let c = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now, x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it-IT")
+      try channel.arm(c)
+      let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil); check(!handler.failed)
+      ReplayClock.now += 1
+      VNImageRequestHandler.text = "Ciao"
+      handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+      check(!handler.failed); check(channel.latest(for: c, now: ReplayClock.now)?.text == "Ciao")
+      if paused { ReplayClock.now += 1; handler.broadcastPaused(); check(!handler.failed) }
+      let before = VNImageRequestHandler.calls
+      ReplayClock.now += 121
+      if paused { handler.broadcastResumed() }
+      else { handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video) }
+      check(handler.failed); check(VNImageRequestHandler.calls == before)
+      let final = channel.latest(for: c, now: ReplayClock.now)
+      check(final?.state == .stopped && final?.text == "")
+      ReplayClock.now += 1
+      handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+      check(VNImageRequestHandler.calls == before)
+      try channel.stop()
+    }
+    ReplayClock.now += 1
+    let c = RegionCaptureConfig(id: UUID(), armedAt: ReplayClock.now, x: 0.25, y: 0.25, width: 0.5, height: 0.5, landscape: true, language: "it-IT")
+    try channel.arm(c)
+    let handler = SampleHandler(); handler.broadcastStarted(withSetupInfo: nil); check(!handler.failed)
+    let before = VNImageRequestHandler.calls
+    buffer.width = 8192; buffer.height = 8192
+    ReplayClock.now += 1
+    handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+    check(VNImageRequestHandler.calls == before)
+    check(channel.latest(for: c, now: ReplayClock.now)?.state == .unavailable)
+    buffer.width = 64; buffer.height = 32
+    ReplayClock.now += 1
+    handler.processSampleBuffer(.init(pts: ReplayClock.now, buffer: buffer), with: .video)
+    check(VNImageRequestHandler.calls == before + 1)
+    handler.broadcastFinished(); try channel.stop()
+    print("PASS Stage16E1 handler/mock Vision: \(count) assertions (late frame and long pause)")
+  }
+}
+
+===== END FILE: Tests/Stage16E1Replay.swift =====
+
+===== BEGIN FILE: Tests/Stage16E4HostReplay.swift | SHA256: c7a03932a3036f98c6d4dfcd0044ae8922c9a1041cba85e5b87850fff510f1e6 | BYTES: 4531 =====
+import Foundation
+// Extract the production authorization predicates, substituting only UI storage
+// and the native Keychain read. The real API/configuration types remain in use.
+private struct ReplayStore {
+  var providers: [Provider]; var current: Provider; var configurationWritable = true
+}
+private struct ReplayHost {
+  var store: ReplayStore
+  var regionEngineID: String; var independentEngineID = FeatureTranslationEngine.appleID; var followsRegion = true
+  var sourceID = "it-IT"; var targetID = "zh-CN"
+  var dynamicFollowsRegion = true; var dynamicCloudProviderID = ""
+  var dynamicSource = RegionDynamicApplePair.Source.italian; var dynamicTarget = RegionDynamicApplePair.Target.simplified
+  var selectedEngine: FeatureTranslationEngine?; var selectedTargetID: String?; var selectedCloud: RegionCloudConfiguration?
+  var armed: RegionCaptureConfig?; var key: String? = "fixture-not-real-key"
+  private func currentKey(_ provider: Provider) -> String? { key }
+  // PREDICATES
+  func active() -> Bool { activeEngineAuthorized }
+  func dynamic(_ config: RegionCaptureConfig, _ cloud: RegionDynamicCloudAuthorization?) -> Bool { dynamicAuthorizationCurrent(config, cloud: cloud) }
+}
+@main struct Stage16E4HostReplay {
+  static func main() throws {
+    let p = Provider(name: "fixture", base: "https://example.invalid/v1", model: "model", mode: .chat)
+    let q = Provider(name: "fixture2", base: "https://example.invalid/v1", model: "model2", mode: .chat)
+    var h = ReplayHost(store: .init(providers: [p,q], current: p), regionEngineID: p.id.uuidString)
+    let key = h.key!, id = UUID()
+    let cloud = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: p, key: key)
+    let config = RegionCaptureConfig(id: id, armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true, appleDynamicTarget: "zh-CN", cloudDynamicDiagnostic: true)
+    var apple = config; apple.cloudDynamicDiagnostic = nil
+    h.armed = config; h.selectedEngine = .cloud(p); h.selectedTargetID = "zh-CN"; h.selectedCloud = try .init(provider: p, key: key)
+    var count = 0
+    func check(_ ok: Bool) { precondition(ok, "host assertion \(count+1)"); count += 1 }
+    let original = h
+    check(h.active()); check(h.dynamic(config,cloud)); check(!h.dynamic(apple,nil)); check(!h.dynamic(config,nil))
+    h.targetID = "zh-TW"; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.sourceID = "en-US"; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.regionEngineID = q.id.uuidString; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.key = nil; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.key = ""; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.key = "new-key"; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.store.configurationWritable = false; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.store.providers.removeFirst(); check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.store.providers[0].model = "updated"; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.regionEngineID = FeatureTranslationEngine.currentID; check(h.active()); check(h.dynamic(config,cloud))
+    h.store.current = q; check(!h.active()); check(!h.dynamic(config,cloud)); h = original
+    h.regionEngineID = FeatureTranslationEngine.appleID; check(!h.active()); check(!h.dynamic(config,cloud)); check(h.dynamic(apple,nil))
+    h.selectedEngine = .apple; check(h.active()); h.targetID = "en-US"; check(!h.active()); check(!h.dynamic(apple,nil)); h = original
+    h.followsRegion = false; check(!h.active()); check(!h.dynamic(config,cloud)); check(h.dynamic(apple,nil))
+    h.dynamicFollowsRegion = false; h.dynamicCloudProviderID = p.id.uuidString; check(h.dynamic(config,cloud)); check(h.dynamic(apple,nil))
+    h.dynamicSource = .english; check(!h.dynamic(config,cloud)); check(!h.dynamic(apple,nil)); h = original
+    let wrong = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true, appleDynamicTarget: "zh-CN", cloudDynamicDiagnostic: true); check(!h.dynamic(wrong,cloud))
+    print("PASS Stage 16E4 host replay: \(count) real extracted predicate assertions (mock UI and Keychain)")
+  }
+}
+
+===== END FILE: Tests/Stage16E4HostReplay.swift =====
+
+===== BEGIN FILE: Tests/StreamTransportSmoke.swift | SHA256: c6f5c7b9161f31bd4d48beb153d42b8dac53f07e1bf18e6578be5dddffbad37b | BYTES: 9647 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+// Test-only adapter; production uses the Apple SDK's real streaming API.
+extension URLSession {
+  func fixtureBytes(for request: URLRequest) async throws -> (AsyncStream<UInt8>, URLResponse) {
+    // Validate the original request before Foundation moves its body to a stream
+    // or removes it from the URLProtocol copy (Darwin and Linux differ here).
+    if let url = request.url, url.host?.lowercased() == "api.openai.com", url.path.hasSuffix("/chat/completions") {
+      guard let data = request.httpBody,
+            let body = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            (body["stream_options"] as? [String: Bool])?["include_usage"] == true else {
+        throw NSError(domain: "StreamTransportSmoke", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey: "Missing original OpenAI streaming usage option"])
+      }
+    }
+    let (data, response) = try await self.data(for: request)
+    return (AsyncStream { continuation in
+      for byte in data { continuation.yield(byte) }
+      continuation.finish()
+    }, response)
+  }
+}
+final class StreamFixture: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() {
+    let url = request.url!, path = url.path
+    if ["rate.example", "quota.example", "header.example", "delay.example", "oversize.example", "plain-rate.example", "problem-rate.example", "no-mime-rate.example", "html-error.example", "plain-quota.example"].contains(url.host ?? "") {
+      let host = url.host ?? ""
+      let code = ["quota.example", "plain-quota.example"].contains(host) ? "insufficient_quota" : host == "header.example" ? "unknown" : "rate_limit_exceeded"
+      var data = Data(("{\"error\":{\"code\":\"" + code + "\"}}").utf8)
+      if host == "oversize.example" { data.append(Data(repeating: 32, count: 65536)) }
+      var headers = ["Content-Type":"application/json", "Retry-After": host == "delay.example" ? "20" : "1"]
+      if ["plain-rate.example", "plain-quota.example"].contains(host) { headers["Content-Type"] = "text/plain" }
+      if host == "problem-rate.example" { headers["Content-Type"] = "application/problem+json" }
+      if host == "no-mime-rate.example" { headers.removeValue(forKey: "Content-Type") }
+      if host == "html-error.example" {
+        headers["Content-Type"] = "text/html"
+        data = Data("<html>rate_limit_exceeded</html>".utf8)
+      }
+      let response = HTTPURLResponse(url: url, statusCode: 429, httpVersion: "HTTP/1.1", headerFields: headers)!
+      client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+      client?.urlProtocol(self,didLoad:data)
+      client?.urlProtocolDidFinishLoading(self)
+      return
+    }
+    precondition(request.value(forHTTPHeaderField: "Accept") == "text/event-stream")
+    let events: [String]
+    if path.hasSuffix("/responses") {
+      precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer test-key")
+      events = [#"{"type":"response.created"}"#, #"{"type":"response.output_text.delta","delta":"Buon"}"#, #"{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","status":"completed","content":[{"type":"output_text","text":"Buongiorno"}]}]}}"#]
+    } else if path.hasSuffix("/chat/completions") {
+      events = [#"{"choices":[{"index":0,"delta":{"role":"assistant"}}]}"#, #"{"choices":[{"index":0,"delta":{"content":"Buon"}}]}"#, #"{"choices":[{"index":0,"delta":{"content":"giorno"},"finish_reason":"stop"}]}"#, "[DONE]"]
+    } else if path.hasSuffix("/messages") {
+      precondition(request.value(forHTTPHeaderField: "x-api-key") == "test-key")
+      events = [#"{"type":"content_block_start","content_block":{"type":"text","text":""}}"#, #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Buongiorno"}}"#, #"{"type":"message_delta","delta":{"stop_reason":"end_turn"}}"#, #"{"type":"message_stop"}"#]
+    } else if path.hasSuffix(":streamGenerateContent") {
+      precondition(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name:"alt",value:"sse")) == true)
+      precondition(request.value(forHTTPHeaderField: "x-goog-api-key") == "test-key")
+      events = [#"{"usageMetadata":{"promptTokenCount":12}}"#, #"{"candidates":[{"content":{"parts":[{"text":"Buon"}]},"finishReason":"FINISH_REASON_UNSPECIFIED"}]}"#, #"{"candidates":[{"content":{"parts":[{"text":"giorno"}]},"finishReason":"STOP"}]}"#]
+    } else { fatalError("Unexpected or fallback route: \(path)") }
+    let selected = url.host == "truncated.example" ? Array(events.prefix(1)) : events
+    let body = selected.map { "data: \($0)\n\n" }.joined()
+    let mime = url.host == "mime.example" ? "application/json" : "text/event-stream"
+    let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":mime])!
+    client?.urlProtocol(self,didReceive:response,cacheStoragePolicy:.notAllowed)
+    client?.urlProtocol(self,didLoad:Data(body.utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+@main struct StreamTransportSmoke {
+  @MainActor static func main() async throws {
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.protocolClasses = [StreamFixture.self]
+    let session = URLSession(configuration:cfg)
+    defer { session.invalidateAndCancel() }
+    for mode in [Provider.Mode.responses,.chat,.claude,.gemini] {
+      let provider = Provider(name:"test",base:"https://fixture.example/v1",model:mode == .gemini ? "gemini-2.5-flash" : "test-model",mode:mode)
+      let api = TranslationAPI(provider:provider,key:"test-key",session:session)
+      var previews = [String]()
+      let result = try await api.translate("你好",from:"简体中文",to:"意大利语",preview:{previews.append($0)})
+      precondition(result == "Buongiorno" && previews.first?.hasPrefix("Buon") == true && previews.allSatisfy { !$0.isEmpty })
+      precondition(zip(previews, previews.dropFirst()).allSatisfy { $0.0 != $0.1 })
+    }
+    for host in ["api.openai.com", "API.OPENAI.COM", "Api.OpenAI.Com"] {
+      let provider = Provider(name:"test",base:"https://\(host)/v1",model:"test-model",mode:.chat)
+      let api = TranslationAPI(provider:provider,key:"test-key",session:session)
+      let result = try await api.translate("你好",from:"中文",to:"意大利语",preview:{_ in})
+      precondition(result == "Buongiorno")
+    }
+    print("PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)")
+    for host in ["truncated.example","mime.example"] {
+      let provider = Provider(name:"test",base:"https://\(host)/v1",model:"test-model",mode:.chat)
+      let api = TranslationAPI(provider:provider,key:"test-key",session:session)
+      do { _ = try await api.translate("你好",from:"中文",to:"意大利语",preview:{_ in}); fatalError("Expected failure") } catch {}
+    }
+    for (host, recovery) in [("rate.example", TranslationRecovery.retry), ("quota.example", .pause), ("header.example", .pause), ("delay.example", .pause), ("oversize.example", .pause), ("plain-rate.example", .retry), ("problem-rate.example", .retry), ("no-mime-rate.example", .retry), ("html-error.example", .pause), ("plain-quota.example", .pause)] {
+      let provider = Provider(name:"test",base:"https://\(host)/v1",model:"test-model",mode:.chat)
+      let api = TranslationAPI(provider:provider,key:"test-key",session:session)
+      do { _ = try await api.translate("你好",from:"中文",to:"意大利语",preview:{_ in}); fatalError("Expected streaming 429") }
+      catch let e as AppError { precondition(e.recovery == recovery, "Unexpected streaming recovery for \(host)") }
+      do { _ = try await api.translate("你好",from:"中文",to:"意大利语"); fatalError("Expected non-streaming 429") }
+      catch let e as AppError { precondition(e.recovery == recovery, "Unexpected non-streaming recovery for \(host)") }
+    }
+    let multipart = String(repeating: "你好世界", count: 15)
+    precondition(try! TranslationAPI.chunks(multipart, maximumBytes: 128).count == 2)
+    for (host, expected) in [("plain-quota.example", TranslationRecovery.pause), ("delay.example", .pause), ("rate.example", .singleFailure)] {
+      var provider = Provider(name: "test", base: "https://\(host)/v1", model: "test-model", mode: .chat)
+      provider.maxOutputTokens = 256
+      let api = TranslationAPI(provider: provider, key: "test-key", session: session)
+      for streaming in [false, true] {
+        let preview: (@MainActor @Sendable (String) -> Void)?
+        if streaming { preview = { @MainActor _ in } } else { preview = nil }
+        do { _ = try await api.translate(multipart, from: "中文", to: "意大利语", preview: preview); fatalError("Expected multipart failure") }
+        catch let e as AppError {
+          precondition(e.recovery == expected && e.message.contains("第 1/2 段翻译失败"))
+        }
+      }
+    }
+    print("PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure")
+    print("PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota")
+    print("PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)")
+  }
+}
+
+===== END FILE: Tests/StreamTransportSmoke.swift =====
+
+===== BEGIN FILE: Tests/UsageSmoke.swift | SHA256: 03899d2fa3905aacdb5c469fc96a42a7fe829956b4a42f578cb43a0ad33166be | BYTES: 5648 =====
+import Foundation
+
+@main struct UsageSmoke {
+  static func main() async {
+    let p = Provider(name: "Mock", base: "https://example.org/v1", model: "m", mode: .chat)
+    let a = UsageReceipt.parse(
+      provider: p, json: ["usage": ["input_tokens": 1000, "output_tokens": 500]])
+    precondition(a.input == 1000 && a.output == 500 && a.model == "m")
+    precondition(abs((a.estimate(inputRate: 2, outputRate: 10) ?? -1) - 0.007) < 0.0000001)
+    let b = UsageReceipt.parse(
+      provider: p, json: ["usage": ["prompt_tokens": 21, "completion_tokens": 9]])
+    precondition(b.input == 21 && b.output == 9)
+    let c = UsageReceipt.parse(
+      provider: p,
+      json: [
+        "usageMetadata": [
+          "promptTokenCount": 40, "candidatesTokenCount": 15, "thoughtsTokenCount": 5,
+        ]
+      ])
+    precondition(c.input == 40 && c.output == 20)
+    let d = UsageReceipt.parse(provider: p, json: [:])
+    precondition(
+      d.input == nil && d.output == nil && d.estimate(inputRate: 2, outputRate: 10) == nil)
+    let e = UsageReceipt.parse(
+      provider: p, json: ["usage": ["input_tokens": -1, "output_tokens": Int.max]])
+    precondition(e.input == nil && e.output == nil)
+    precondition(
+      a.estimate(inputRate: -1, outputRate: 1) == nil
+        && a.estimate(inputRate: .infinity, outputRate: 1) == nil)
+    let f = try! JSONDecoder().decode(UsageReceipt.self, from: JSONEncoder().encode(a))
+    precondition(f.input == a.input && f.providerID == a.providerID)
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer {
+      try? FileManager.default.removeItem(at: directory)
+      defaults.removePersistentDomain(forName: suite)
+    }
+    let disk = LocalJSONStorage(directory: directory, defaults: defaults)
+    defaults.set(try! JSONEncoder().encode(["legacy"]), forKey: "history")
+    let migrated = try! disk.load([String].self, key: "history", empty: [])
+    precondition(migrated == ["legacy"] && defaults.data(forKey: "history") == nil)
+    try! disk.save(["new"], key: "history")
+    let updated = try! disk.load([String].self, key: "history", empty: [])
+    precondition(updated == ["new"])
+    try! Data("broken".utf8).write(to: disk.url("history"))
+    precondition((try? disk.load([String].self, key: "history", empty: [])) == nil)
+    // The failed load must not rewrite the original damaged bytes or fall back to legacy data.
+    defaults.set(try! JSONEncoder().encode(["legacy backup"]), forKey: "history")
+    precondition((try? disk.load([String].self, key: "history", empty: [])) == nil)
+    precondition((try? Data(contentsOf: disk.url("history"))) == Data("broken".utf8))
+    precondition(defaults.data(forKey: "history") != nil)
+    defaults.set(try! JSONEncoder().encode(["keep"]), forKey: "old")
+    let blocked = LocalJSONStorage(directory: disk.url("history"), defaults: defaults)
+    precondition(
+      (try? blocked.load([String].self, key: "old", empty: [])) == nil
+        && defaults.data(forKey: "old") != nil)
+    let ledger = UsageLedger(storage: disk)
+    await withTaskGroup(of: Void.self) { group in
+      for _ in 0..<32 { group.addTask { await ledger.record(UsageReceipt.parse(provider: p, json: ["usage": ["input_tokens": 1]])) } }
+    }
+    let saved = await ledger.snapshot()
+    precondition(saved.items.count == 32 && !saved.hasError && Set(saved.items.map(\.id)).count == 32)
+    let diskReceipts = try! disk.load([UsageReceipt].self, key: "translationUsageV04", empty: [])
+    precondition(diskReceipts.map(\.id) == saved.items.map(\.id))
+    // Simulate a disk write failure with a valid in-memory snapshot; retain it.
+    let ledgerURL = disk.url("translationUsageV04")
+    let moved = directory.appendingPathComponent("saved-ledger.json")
+    try! FileManager.default.moveItem(at: ledgerURL, to: moved)
+    try! FileManager.default.createDirectory(at: ledgerURL, withIntermediateDirectories: false)
+    await ledger.record(a)
+    let failed = await ledger.snapshot()
+    precondition(failed.hasError && failed.items.map(\.id) == saved.items.map(\.id))
+    try! FileManager.default.removeItem(at: ledgerURL)
+    try! FileManager.default.moveItem(at: moved, to: ledgerURL)
+    await ledger.record(b)
+    let recovered = await ledger.snapshot()
+    precondition(recovered.items.count == 33 && recovered.hasError)
+    let cleared = await ledger.clear(); precondition(cleared)
+    let empty = await ledger.snapshot(); precondition(empty.items.isEmpty && !empty.hasError)
+    try! Data("broken usage".utf8).write(to: ledgerURL)
+    let corrupt = UsageLedger(storage: disk)
+    await corrupt.record(a)
+    let broken = await corrupt.snapshot()
+    precondition(broken.hasError && broken.items.isEmpty && (try! Data(contentsOf: ledgerURL)) == Data("broken usage".utf8))
+    let seed = (0..<2000).map { _ in UsageReceipt.parse(provider: p, json: [:]) }
+    try! disk.save(seed, key: "translationUsageV04")
+    let cap = UsageLedger(storage: disk); await cap.record(a)
+    let bounded = await cap.snapshot()
+    precondition(bounded.items.count == 2000 && bounded.items.first?.id == a.id && bounded.items.last?.id == seed[1998].id)
+    print("PASS: asynchronous ledger concurrent writes, persisted order, failed-write rollback, sticky failure, explicit clear, corrupt-file protection and retention cap")
+    print(
+      "PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults"
+    )
+    print("PASS: 8 usage metadata, estimation, invalid values and serialization cases.")
+  }
+}
+
+===== END FILE: Tests/UsageSmoke.swift =====
+
+===== BEGIN FILE: Tests/check-stage16e7-native-sdk.sh | SHA256: de0e9782bf574d39426033ca8c365b872bc3bb05fd9c0afcdb0d02122c4bbff6 | BYTES: 344 =====
+#!/usr/bin/env bash
+# The probe now depends on native PiP and other host modules. Compile the actual
+# complete app + extension instead of an incomplete extracted source subset.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+out=${1:?Specify a fresh experimental build diagnostics directory}
+exec bash Scripts/build-ios.sh "$out" experimental-check
+
+===== END FILE: Tests/check-stage16e7-native-sdk.sh =====
+
+===== BEGIN FILE: Tests/consolidated-focused-plan.json | SHA256: ec02faef4cc299ca363625bf5c03012b74fdfc4f955a2f4fe1a9c34ec4621abe | BYTES: 843 =====
+{
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "run-stage16d3-smoke": [
+    "bash",
+    "Tests/run-stage16d3-smoke.sh"
+  ],
+  "run-stage16d4b-smoke": [
+    "bash",
+    "Tests/run-stage16d4b-smoke.sh"
+  ],
+  "run-stage16d5-smoke": [
+    "bash",
+    "Tests/run-stage16d5-smoke.sh"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ],
+  "run-stage16i4fix2-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix2-smoke.sh"
+  ],
+  "run-stage16i4fix12i-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12i-smoke.sh"
+  ],
+  "run-stage16i4fix5-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix5-smoke.sh"
+  ],
+  "run-stage16i4fix12d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12d-smoke.sh"
+  ]
+}
+
+===== END FILE: Tests/consolidated-focused-plan.json =====
+
+===== BEGIN FILE: Tests/review-build110-consolidated28-r3.md | SHA256: acfb6cbffdba1f4a30f2295584e8e025267c623ac29cf238dceeafca2858e13e | BYTES: 1836 =====
+# Build 110 Consolidated 28 R3 — iOS 27 SDK compatibility repair
+
+R2 (run 50383851516): portable regression shards, standard device and simulator
+builds, unsigned candidate verification, portable XCTest, native iOS XCTest
+passed. Experimental ScreenCaptureKit build failed; IPA publication was blocked.
+
+## Changes
+- Replace the unavailable macOS picker APIs with the documented iOS full-screen
+  system picker; retain consent, one-stream lifecycle and media lease.
+- Disable microphone/camera controls, reject selected filters enabling either,
+  keep capturesAudio false and screen-only output. Restore picker configuration.
+- Remove unavailable desktop queueDepth/minimumFrameInterval. Preserve serial
+  delivery, one OCR in flight, raster budget and application-side OCR rate limit.
+  Device delivery cadence is controlled by iOS; real-device performance remains
+  to be validated.
+- Compile the real native implementation on iOS devices. On simulators, which
+  lack this SDK framework, keep the full experimental app/extension build and
+  explicit unsupported-state UI; retain a hard SDK error for missing framework
+  in device experimental builds.
+- Retain the R2 test-only offline segment context correction; update related
+  source assertions and add negative compatibility tests plus admission truth table.
+- No production fallback feature, test group, release gate, signing check or
+  dependency was removed.
+
+## Local verification
+Python engineering tests and additional three compatibility tests passed;
+all nine related source-integration scripts' embedded Python guards passed;
+all Tests shell scripts parsed successfully. Swift/Xcode are not installed locally.
+Fresh cloud regression, device/simulator compilation and native XCTest remain
+required. Do not treat simulator compilation as proof of device capture runtime.
+
+===== END FILE: Tests/review-build110-consolidated28-r3.md =====
+
+===== BEGIN FILE: Tests/review-build110-consolidated28.md | SHA256: 15e9490aa48b9fb207fae9c80567225c55760e6bf881721e1d2a32b699e2bd43 | BYTES: 3327 =====
+# Consolidated 28 — shared configuration secret scan
+
+Scope: C27 exact local source baseline. No GitHub upload, production build,
+Xcode, CI dispatch, re-signing, device or external API calls. Build 110 retained.
+
+## Code changes
+- Backup and standalone glossary import/export now share ConfigurationSecretScanner.
+  The original backup field inventory, exact nonempty known-key matching and
+  narrow token patterns are retained. The scanner inspects raw strings and one
+  percent-decoded layer, decoding valid %HH escapes independently of malformed
+  neighboring escapes. Invalid UTF-8 is replaced for the decoded scan only; raw
+  input is also inspected. The original file is not modified or normalized.
+  No discovered key is interpolated into a scanner error.
+- Standalone glossary preliminary read, format validation, Keychain inventory
+  and scan now execute in the existing utility worker. Provider snapshots and
+  credential revision are compared on the main actor before showing preview.
+  Existing single-worker slot, read bounds, scoped access and cancellation
+  guards remain. Confirmation and export still use a fresh synchronous inventory
+  and common scanner; failure leaves the existing glossary unchanged.
+- Production changes are restricted to Backup.swift and Settings.swift.
+  No changes to settings features, backup encryption, entitlements, deployment
+  target, project, CI workflow or 211-group regression plan.
+
+## Verification
+- 127/127 Python engineering tests (release bundle 53, build dependencies 37,
+  regression runner 28, SDK preflight 9), dependency and plan checks, 135 shell
+  scripts, 12 Python syntax checks, 7 extracted source integration guards.
+- 11/11 new negative source mutations rejected, plus 9/9 C26 backup and 9/9 C27
+  realtime/region negative source mutations rejected. These are source guards,
+  not Swift behavior tests. Initial new mutation harness only accepted
+  AssertionError; missing-substring rejection also raises ValueError. Corrected
+  harness to accept that explicit failure mode and reran all 11 successfully.
+- Independent Python model: 7 secret positives, 7 ordinary negatives,
+  5,000 seeded comparisons of tolerant percent decoding against urllib.
+  This does not execute Swift.
+- Existing Stage16I3 Swift smoke expanded with 7 rejected glossary/backup
+  cases and 4 accepted ordinary cases using real production scanner; not run
+  because swiftc/Xcode unavailable.
+- No claims of native compilation or full 211/11 gate passing.
+
+## Remaining limits / risk
+- Only one percent-decoding layer, exact known keys and narrow heuristic
+  patterns; it cannot detect every arbitrary secret, nested encoding,
+  transformed key or direct manual glossary input. Recognizable tokens in
+  intentionally literal examples may be rejected by the stricter policy.
+- Confirm/export inventory remains synchronous; preliminary reads are off-main
+  only. External Keychain changes outside the store revision are still checked
+  on final confirmation; there is no atomic cross-process transaction tying
+  preview and confirmation to external writers.
+- Existing App Group authorization, unsigned IPA real product, device fsync,
+  memory/lifecycle and real API validation remain open. No original 135-row
+  audit re-adjudication; closure-level remains 0/135 under Muse's full gate.
+
+===== END FILE: Tests/review-build110-consolidated28.md =====
+
+===== BEGIN FILE: Tests/run-apple-feature-bridge-smoke.sh | SHA256: 89675c9dc6a10dc17d44a2ed67a5dfe6c542162fdc877681c02cf486e95aface | BYTES: 8043 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Extract the exact production request/cancellation bridge. SwiftUI/Translation
+# are unavailable on Linux; the worker's callback is driven manually.
+cat > "$work/Bridge.swift" <<'SWIFT'
+import Foundation
+protocol ObservableObject {}
+@propertyWrapper struct Published<Value> { var wrappedValue: Value }
+struct AppError: Error { let message: String }
+enum ApplePackProbe {
+  enum Status { case installed, supported, unsupported, unknown }
+  static func status(from: Locale.Language, to: Locale.Language) async throws -> Status {
+    from == Locale.Language(identifier: "it-IT") ? .installed :
+      (from == Locale.Language(identifier: "en-US") ? .supported : .unsupported)
+  }
+}
+SWIFT
+sed -n '/^private struct OfflineTranslationJob {/,/^}/p' LinguaBridge/OfflineTranslation.swift >> "$work/Bridge.swift"
+sed -n '/^@MainActor final class ApplePackProbeGate</,/^private enum ApplePackState:/p' LinguaBridge/OfflineTranslation.swift | sed '$d' >> "$work/Bridge.swift"
+sed -n '/^@MainActor final class AppleFeatureTranslator:/,/^@MainActor struct AppleFeatureTranslationHost:/p' LinguaBridge/OfflineTranslation.swift | sed '$d' >> "$work/Bridge.swift"
+cat >> "$work/Bridge.swift" <<'SWIFT'
+@MainActor final class SuspendedProbe {
+  var replies: [CheckedContinuation<Int, Never>] = []
+  func wait() async -> Int { await withCheckedContinuation { replies.append($0) } }
+  func until(_ count: Int) async throws {
+    let deadline = ContinuousClock().now.advanced(by: .seconds(2))
+    while replies.count < count {
+      if ContinuousClock().now >= deadline { throw AppError(message: "probe did not start") }
+      await Task.yield()
+    }
+  }
+  func release() { let saved = replies; replies = []; for reply in saved { reply.resume(returning: 999) } }
+}
+@main struct Smoke {
+  @MainActor static func testProbeGate() async throws {
+    let gate = ApplePackProbeGate<Int>(timeout: .milliseconds(100), capacity: 2)
+    let value = try await gate.check { 42 }; precondition(value == 42)
+    let mock = SuspendedProbe()
+    let a = Task { try await gate.check { await mock.wait() } }
+    let b = Task { try await gate.check { await mock.wait() } }
+    try await mock.until(2)
+    b.cancel()
+    do { _ = try await b.value; fatalError("cancellation ignored") } catch is CancellationError {}
+    do { _ = try await a.value; fatalError("missing system response") }
+    catch let error as AppError { precondition(error.message.contains("超时")) }
+    for _ in 0..<20 {
+      do { _ = try await gate.check { fatalError("capacity exceeded") }; fatalError("capacity released too soon") }
+      catch let error as AppError { precondition(error.message.contains("仍在等待")) }
+    }
+    mock.release()
+    let deadline = ContinuousClock().now.advanced(by: .seconds(2))
+    while true {
+      do { let next = try await gate.check { 7 }; precondition(next == 7); break }
+      catch { if ContinuousClock().now >= deadline { throw error }; await Task.yield() }
+    }
+    let overdue = ApplePackProbeGate<Int>(timeout: .milliseconds(30))
+    do {
+      _ = try await overdue.check {
+        let clock = ContinuousClock(), end = ContinuousClock().now.advanced(by: .milliseconds(60))
+        while clock.now < end {}
+        return 12
+      }
+      fatalError("late system result escaped")
+    } catch let error as AppError { precondition(error.message.contains("超时")) }
+    let recovered = try await overdue.check { 13 }; precondition(recovered == 13)
+    print("PASS Stage 8S: exact production pack probe gate: timeout, cancellation, saturation, ignored cancellation, late response rejection, recovery")
+  }
+
+  @MainActor static func waitRequest(_ bridge: AppleFeatureTranslator) async throws -> UUID {
+    for _ in 0..<1000 {
+      if let id = bridge.request?.id { return id }
+      await Task.yield()
+    }
+    throw AppError(message: "request missing")
+  }
+  @MainActor static func main() async throws {
+    try await testProbeGate()
+    let b = AppleFeatureTranslator()
+    try await b.requireInstalled(from: "it-IT", to: "zh-CN")
+    for from in ["en-US", "zz", "auto", "zh-CN"] {
+      do { try await b.requireInstalled(from: from, to: "zh-CN"); fatalError("unavailable pair") } catch is AppError {}
+    }
+    let first = Task { try await b.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let firstID = try await waitRequest(b)
+    do { _ = try await b.translate("overlap", from: "it-IT", to: "zh-CN"); fatalError("overlap") } catch is AppError {}
+    b.finish(firstID, .success("你好")); let value = try await first.value; precondition(value == "你好")
+    let second = Task { try await b.translate("hello", from: "en-US", to: "zh-CN") }
+    let secondID = try await waitRequest(b)
+    b.finish(firstID, .success("stale")); precondition(b.request?.id == secondID)
+    b.cancel(); do { _ = try await second.value; fatalError("cancellation") } catch is CancellationError {}
+    let third = Task { try await b.translate("hello", from: "en-US", to: "zh-CN") }
+    let thirdID = try await waitRequest(b); third.cancel()
+    do { _ = try await third.value; fatalError("task cancellation") } catch is CancellationError {}
+    b.finish(thirdID, .success("late")); precondition(b.request == nil)
+    let fourth = Task { try await b.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let fourthID = try await waitRequest(b)
+    b.finish(fourthID, .failure(AppError(message: "pack unavailable")))
+    do { _ = try await fourth.value; fatalError("error swallowed") } catch is AppError {}
+    for (text, source, target) in [("", "it-IT", "zh-CN"), ("x", "auto", "zh-CN"), ("x", "it-IT", "it-IT"), (String(repeating: "a", count: 64001), "it-IT", "zh-CN")] {
+      do { _ = try await b.translate(text, from: source, to: target); fatalError("invalid request") } catch is AppError {}
+    }
+    // A worker that never calls back must not leave the caller suspended.
+    let bounded = AppleFeatureTranslator(requestTimeout: .milliseconds(100))
+    let missing = Task { try await bounded.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let missingID = try await waitRequest(bounded)
+    do { _ = try await missing.value; fatalError("missing worker did not time out") }
+    catch let error as AppError { precondition(error.message.contains("超时")) }
+    precondition(bounded.request == nil)
+    let retry = Task { try await bounded.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let retryID = try await waitRequest(bounded)
+    bounded.finish(missingID, .success("late")); precondition(bounded.request?.id == retryID)
+    bounded.finish(retryID, .success("你好")); let retried = try await retry.value; precondition(retried == "你好")
+    // Block the main actor past the deadline so the watchdog cannot run first.
+    let delayed = Task { try await bounded.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let delayedID = try await waitRequest(bounded)
+    let clock = ContinuousClock(); let end = clock.now.advanced(by: .milliseconds(120))
+    while clock.now < end {}
+    bounded.finish(delayedID, .success("late"))
+    do { _ = try await delayed.value; fatalError("late success") }
+    catch let error as AppError { precondition(error.message.contains("超时")) }
+    precondition(bounded.request == nil)
+    let race = Task { try await bounded.translate("ciao", from: "it-IT", to: "zh-CN") }
+    let raceID = try await waitRequest(bounded)
+    bounded.finish(raceID, .success("completed")); race.cancel()
+    do { _ = try await race.value; fatalError("cancelled success escaped") } catch is CancellationError {}
+    print("PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion")
+    print("PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)")
+  }
+}
+SWIFT
+swiftc -parse-as-library -swift-version 5 "$work/Bridge.swift" -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-apple-feature-bridge-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-build110-review.sh | SHA256: 5d180a846ef82c3ef1b13fee6a6349c7ee348ace971806e90ad6f9806e9150cc | BYTES: 2566 =====
+#!/usr/bin/env bash
+# Portable review of a frozen snapshot. No Xcode, signing or external services.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swift --version
+sources=(LinguaBridge/*.swift BroadcastOCR/*.swift)
+for file in "${sources[@]}"; do swiftc -frontend -parse -swift-version 5 "$file"; done
+echo "PASS Swift syntax: ${#sources[@]} production sources"
+scripts=(Tests/*.sh Scripts/*.sh)
+for file in "${scripts[@]}"; do bash -n "$file"; done
+echo "PASS shell syntax: ${#scripts[@]} scripts"
+# Use the checked OpenStep parser and plistlib on every host; Apple's
+# plutil is an additional check on macOS, not a Linux dependency.
+python3 Scripts/check-build-dependencies.py
+if [[ "$(uname -s)" == Darwin ]]; then
+  plutil -lint -- LinguaBridge.xcodeproj/project.pbxproj LinguaBridge/{Info.plist,RegionCapture.entitlements,PrivacyInfo.xcprivacy} BroadcastOCR/{Info.plist,RegionCapture.entitlements,PrivacyInfo.xcprivacy}
+fi
+python3 - <<'PY'
+import plistlib, pathlib, re
+p = pathlib.Path
+pbx = p("LinguaBridge.xcodeproj/project.pbxproj").read_text()
+files = list(p("LinguaBridge").glob("*.swift")) + list(p("BroadcastOCR").glob("*.swift"))
+assert all(f.name in pbx for f in files)
+ids = re.findall(r"^\s*([0-9A-Fa-f]{24}) = \{\s*isa =", pbx, re.M)
+assert ids and len(ids) == len(set(ids))
+assert set(re.findall(r"IPHONEOS_DEPLOYMENT_TARGET = ([^;]+);", pbx)) == {"18.0"}
+for name in ["LinguaBridge","BroadcastOCR"]:
+    for filename in ["Info.plist", "RegionCapture.entitlements", "PrivacyInfo.xcprivacy"]:
+        assert isinstance(plistlib.loads((p(name)/filename).read_bytes()), dict)
+    info = plistlib.loads((p(name)/"Info.plist").read_bytes())
+    assert info["CFBundleVersion"] == "110" and info["CFBundleShortVersionString"] == "0.9.11"
+print(f"PASS project source names, {len(ids)} unique object IDs, iOS 18.0 target, both v0.9.11 (110)")
+PY
+swift test --disable-sandbox --scratch-path "$work/swiftpm" -j 2
+if [[ ${1:-} == full ]]; then
+  bash Tests/run-linux-smoke.sh
+else
+  for stage in "$@"; do
+    echo "RUN Stage $stage"
+    case "$stage" in
+      9F|9G|9J|9K|9M) bash "Tests/run-stage${stage,,}-smoke.sh"; continue ;;
+    esac
+    testfile="Tests/Build110Stage${stage}Smoke.swift"
+    line=$(grep -F " $testfile -o " Tests/run-linux-smoke.sh)
+    # Use the runner's production source list, preserving assertions.
+    read -r -a args <<< "${line% -o *}"
+    [[ ${args[0]} == swiftc && ${args[-1]} == "$testfile" ]]
+    "${args[@]}" -o "$work/smoke"
+    "$work/smoke"
+  done
+fi
+echo "PASS portable review $*"
+
+===== END FILE: Tests/run-build110-review.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-authorization-smoke.sh | SHA256: d80e2e49e7e0d5a33b6c040b8abff7cff58e3acbb16ad43d0141f9f3cdd3eb62 | BYTES: 1803 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup,PositionedTranslation}.swift Tests/Build110Consolidated8AuthorizationSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+p=Path('LinguaBridge'); a=(p/'API.swift').read_text(); c=(p/'Extras.swift').read_text(); v=(p/'LiveCameraScanner.swift').read_text(); s=(p/'ScreenshotTools.swift').read_text().split('@MainActor struct ScreenTranslationView:')[1]; store=(p/'LinguaBridgeApp.swift').read_text()
+assert 'authorizePart: allowed' in a and 'guard allowed() else' in a
+assert all('AuthorizedCloudTranslation(' in x for x in (c,v,s))
+assert 'credentialRevision: store.credentialRevision' in c and '.onChange(of: store.credentialRevision)' in c
+assert 'KeyStore.matchesFingerprint(r.credentialFingerprint, provider: provider)' in c
+assert 'captured == context, KeyStore.matches(key, provider: provider)' in v
+assert 'activeRoute != current' in s and 'activeAutomaticAttempt' in s
+assert 'try !ScreenshotInbox.matchesContents(ticket, automatic: true)' in s
+assert s.index('let request = AuthorizedCloudTranslation') < s.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',s.index('private func start(data:')) < s.index('resultRoute = capturedRoute')
+for src,scope in [(c,'comparison'),(v,'camera'),(s,'screen')]:
+    assert f'TranslationRunLease.shared.begin(.{scope}, id: id)' in src and f'TranslationRunLease.shared.finish(.{scope}, id: id)' in src
+assert 'vaultMutationAttempted = true' in store and 'ConfigurationCredentialTransaction.canRetryWithoutRecovery' in store
+print('PASS C8: source integration guards (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-consolidated-authorization-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-closure-smoke.sh | SHA256: 122b27e2d49d8d44dddff695f549efda09356bc2958c5bd48fe35bf2de17646b | BYTES: 303 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/ConsolidatedClosureSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-consolidated-closure-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-data-safety-smoke.sh | SHA256: f489a8902e3a2b9d2e0852381bef5dbd9f837ed260cf6c3d6b74a7702c9da848 | BYTES: 1674 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -O -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup,HistoryTools}.swift Tests/ConsolidatedDataSafetySmoke.swift -o "$work/smoke"
+python3 - "$work/smoke" <<'PY'
+import http.server, subprocess, sys, threading, time
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = 'HTTP/1.1'
+    def log_message(self, *_): pass
+    def do_GET(self):
+        data=b'0123456789'; status=200
+        if self.path=='/limit': data=b'x'*32
+        elif self.path=='/large': data=b'x'*128
+        elif self.path=='/overload': status=503; data=b'x'*70000
+        elif self.path=='/rejected': status=401; data=b'x'*70000
+        elif self.path=='/redirect': status=302; data=b''
+        elif self.path=='/slow': time.sleep(2)
+        self.send_response(status)
+        if status==302: self.send_header('Location','/ok')
+        self.send_header('Transfer-Encoding','chunked'); self.end_headers()
+        try:
+            for i in range(0,len(data),4096):
+                chunk=data[i:i+4096]; self.wfile.write(f'{len(chunk):x}\r\n'.encode()+chunk+b'\r\n'); self.wfile.flush()
+            self.wfile.write(b'0\r\n\r\n'); self.wfile.flush()
+        except (BrokenPipeError,ConnectionResetError): pass
+with http.server.ThreadingHTTPServer(('127.0.0.1',0), Handler) as server:
+    thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    try: subprocess.run([sys.argv[1],f'http://127.0.0.1:{server.server_port}'],check=True,timeout=40)
+    finally: server.shutdown(); thread.join()
+PY
+
+===== END FILE: Tests/run-consolidated-data-safety-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-history-bounded-smoke.sh | SHA256: d3c32c369cda54b319bb5ee1f3189382686b96f5311d213caecdf1839ed8815f | BYTES: 313 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -O -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/HistoryTools.swift Tests/ConsolidatedHistoryBoundedSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-consolidated-history-bounded-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-live-reliability-smoke.sh | SHA256: 2ca6cf51cfb7d88f63c429a15edbe3486ac796aee13986a8a2f2921f6d770d57 | BYTES: 2684 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/ConsolidatedLiveReliabilitySmoke.swift').read_text())
+assert src.count('try beginAudio(w, id: id)\n              commitCaptionStart()\n              ready = true') == 2
+assert 'pendingCaptionStart = false; onCaptionStart = nil' in src
+assert 'pendingAudioUp ?? resultUp' in src
+native=src[src.index('private func receive('):src.index('private func receiveLocked(')]
+assert native.index('try beginAudio(w, id: id)') < native.index('ready = true') < native.index('guard finishReconnectCaptionGap()') < native.index('startHeartbeat(w, id: id)')
+assert 'let previousGap = reconnectGapPending' in src and 'reconnectGapPending = previousGap' in src
+assert 'guard reconnecting && reconnectGapPending else { return true }' in src
+assert 'guard appendConnectionMarker(LiveConnectionCaptionMarker.restored) else { return false }' in src
+assert 'guard appendConnectionMarker(LiveConnectionCaptionMarker.interrupted) else {' in src
+assert 'reconnecting = false\n    reconnectGapPending = false\n    active = false' in src
+assert 'self.stopForRevokedReconnect()' in src
+transport=src[src.index('private func transportFailed'):src.index('private func privatePlaybackRouteAvailable')]
+assert transport.index('if reconnectGapPending && LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.restored') < transport.index('retryTask = Task')
+protocol=Path('LinguaBridge/LiveProtocol.swift').read_text()
+marker=protocol.split('enum LiveConnectionCaptionMarker {',1)[1].split('// Physical screen assignment',1)[0]
+assert 'if buffer.hasText {' in marker and 'candidate.append(marker)' in marker
+assert 'marker.utf8.count <= LiveCaptionBuffer.nativeByteLimit - buffer.full.utf8.count' in marker
+assert 'marker.count <= LiveCaptionBuffer.nativeCharacterLimit - buffer.full.count' in marker
+assert 'guard let s = marked(source), let t = marked(target) else { return nil }' in marker
+assert 'appendNative' not in marker
+print('PASS: native reconnect marker guards (source only)')
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-consolidated-live-reliability-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-model-list-smoke.sh | SHA256: 2c9929e12ac055a2030dec63ea0f9e16d97ed1127fa3bdd420b0a3d736ea690a | BYTES: 278 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/ConsolidatedModelListSmoke.swift -o "$work/smoke"
+"$work/smoke" "$@"
+
+===== END FILE: Tests/run-consolidated-model-list-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-preview-smoke.sh | SHA256: 4d38108985d932613dba594d66c804b981163580a6d35f330d0914d67652e183 | BYTES: 279 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -O -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/ConsolidatedPreviewSmoke.swift -o "$work/smoke"
+"$work/smoke" "$@"
+
+===== END FILE: Tests/run-consolidated-preview-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-region-smoke.sh | SHA256: 667e9ba064ba780730b308c28c2565575e2f987f591f2fd0dcbbb9da164ca20d | BYTES: 3640 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Consolidated7RegionSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+import plistlib, re
+from pathlib import Path
+project=Path('LinguaBridge.xcodeproj/project.pbxproj').read_text()
+assert project.count('com.apple.ApplicationGroups.iOS = { enabled = 1; };') == 2
+assert re.findall(r'REGION_CAPTURE_GROUP = ([^;]+);',project) == ['group.com.linguabridge.ai.interpreter']*4
+for path in ('LinguaBridge/RegionCapture.entitlements','BroadcastOCR/RegionCapture.entitlements'):
+    assert plistlib.loads(Path(path).read_bytes())['com.apple.security.application-groups']==['$(REGION_CAPTURE_GROUP)']
+for path in ('LinguaBridge/Info.plist','LinguaBridge/Info-SCK-Experimental.plist','BroadcastOCR/Info.plist'):
+    assert plistlib.loads(Path(path).read_bytes())['RegionCaptureGroup']=='$(REGION_CAPTURE_GROUP)'
+handler=Path('BroadcastOCR/SampleHandler.swift').read_text()
+view=Path('LinguaBridge/RegionCaptureView.swift').read_text()
+assert handler.count('callbacks.lifecycle {')==4 and handler.count('callbacks.frame {')==1
+assert handler.count('finishBroadcastWithError(')==1
+assert 'catch RegionMailboxLockError.timedOut' in handler and 'mailboxContention.shouldStop(at:' in handler
+assert 'lockWait: 0.5' in handler and 'pendingPausedPublication' in handler
+assert 'switch channel.claimResult(' in handler
+assert 'pendingPausedPublication.isDue(at: now)' in handler
+assert 'if !ended && pendingPausedPublication.pending { publish(.paused, lockWait: 0.5) }' in handler
+assert 'captionRenderer.suppressDisplay(owner: owner)' in view
+assert 'lockWait: 1.0' in handler
+assert 'priorChannel.publishTerminal(for: priorSession' in handler
+assert handler.index('endSession()',handler.index('private func terminateSession')) < handler.index('priorChannel.publishTerminal')
+assert view.count('channel.arm(config, requireAbsent: true)')==2
+assert '返回屏幕翻译页仍可使用截图区域翻译或本机视频区域翻译' in view
+assert all('RegionCaptureChannel.sharedContainer' in src for src in (handler,view))
+channel=Path('LinguaBridge/RegionCaptureChannel.swift').read_text()
+assert 'while lifecycleOrder.first != ticket { admission.wait() }' in channel
+assert 'lifecycleOrder.removeFirst()' in channel and 'admission.broadcast()' in channel
+assert channel.index('try protectedStage.setResourceValues(resources)') < channel.index('rename(source, target)')
+assert 'try rootConfig.setResourceValues(resources)' in channel
+publication=handler[handler.index('private func publish(_ state:'):handler.index('private func finish(_ message:')]
+assert publication.index('guard try channel.publishResult(') < publication.index('resetObservations()') < publication.index('mailboxContention.reset()')
+assert 'finish("共享字幕通道未接受本次快照，采集已停止，请重新准备")' in publication
+result=channel[channel.index('private func publishUnlocked'):channel.index('private func feedbackURL')]
+assert 'else { return false }' in result and result.count('return false') == 2
+assert 'if previous == safe { return true }' in result
+assert result.index('try writeMailbox(safe, to: url)') < result.rindex('return true')
+assert 'guard try publishUnlocked(.init(id: expected.id' in channel
+assert 'guard validateSession() else { return }\n      // At most two retry' in handler
+print('PASS C7: shared App Group project/entitlements/Info consistency and callback integration (not native signing)')
+PY
+
+===== END FILE: Tests/run-consolidated-region-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-settings-smoke.sh | SHA256: a189779433511ce2c6e57b92e10e9c294f52ed3c1368b5ade05408500a1cda1d | BYTES: 2930 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -O -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Consolidated5SettingsSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+p=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); l=Path('LinguaBridge/Live.swift').read_text(); a=Path('LinguaBridge/API.swift').read_text()
+t=p[p.index('@MainActor struct TextTranslationPage:'):p.index('@MainActor struct InterpreterView:')]
+i=p[p.index('@MainActor struct InterpreterView:'):p.index('struct TextInputView:')]
+s=Path('LinguaBridge/ScreenshotTools.swift').read_text(); s=s[s.index('@MainActor struct ScreenshotView:'):s.index('struct ShortcutGuideView:')]
+checks=[
+ 'defer { credentialRevision = UUID() }' in p,
+ 'configuration = next\n      credentialRevision = UUID()' in p,
+ 'appleOffline: appleOffline, cloudSettings: cloudSettings' in t,
+ '.onChange(of: cloudSettings)' in t,
+ 'captured.cloudSettings?.prompt' in t,
+ 'preferenceSnapshot: captured.cloudSettings?.preferences' in t,
+ 'accepts(captured, id: id) && KeyStore.matches(key, provider: p)' in t,
+ 'guard KeyStore.matches(key, provider: p)' in t,
+ 'route.cloudSettings?.style' in i,
+ 'route.cloudSettings?.prompt' in i,
+ 'preferenceSnapshot: route.cloudSettings?.preferences' in i,
+ '&& KeyStore.matches(key, provider: p)' in i,
+ 'guard offline || KeyStore.matches(key, provider: p)' in i,
+ 'KeyStore.matchesFingerprint(draftPreviewCredential, provider: store.current)' in i,
+ 'draftPreviewCredential = offline ? nil : KeyStore.fingerprint(key)' in i,
+ 'prompt = route.cloudSettings?.prompt' in l,
+ 'preferenceSnapshot: route.cloudSettings?.preferences' in l,
+ '&& KeyStore.matches(key, provider: p)' in l,
+ 'guard KeyStore.matches(key, provider: p)' in l,
+ 'KeyStore.matchesFingerprint(draftPreviewCredential, provider: store.current)' in l,
+ 'draftPreviewCredential = KeyStore.fingerprint(key)' in l,
+ 'self.cloudSettings = offline ? nil : cloudSettings' in a,
+ 'return expected.utf8.elementsEqual(current.utf8)' in a,
+ 'positioned: positioned, cloudSettings: cloudSettings' in s,
+ 'activeTranslationID == id && !Task.isCancelled && store.configurationWritable' in s,
+ 'if activeTranslationID != nil { cancel() }' in s,
+ 'activeTranslationID = nil\n          requestID = UUID()\n          task?.cancel()' in s,
+ '.onChange(of: cloudSettings) { _, _ in invalidateTranslation() }' in s,
+ 'preferenceSnapshot: context.cloudSettings?.preferences, authorizePart:' in s,
+ 'acceptsTranslation(context, id: id) && KeyStore.matches(key, provider: p)' in s,
+ 'guard KeyStore.matches(key, provider: p)' in s,
+ 'guard acceptsTranslation(context, id: id) else { return }' in s,
+
+]
+assert all(checks), [n+1 for n,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-consolidated-settings-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-stream-model-smoke.sh | SHA256: 8e5329068d06110b3f1843024328a836566a13bda5c9882c3f9337103fcc0755 | BYTES: 278 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -O -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/ConsolidatedStreamModelSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-consolidated-stream-model-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-consolidated-tail-smoke.sh | SHA256: 21b7b602761772588c9fb2212cf0ee4858a7c2b9a5089bb1ab326dd9a6067ee2 | BYTES: 770 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110ConsolidatedTailSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-consolidated-tail-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-linux-smoke.sh | SHA256: f20283c23e8d45b71c1dbbd005a765ebc14cafdf26d3ef408c94353538e80daf | BYTES: 19705 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Compile production API.swift directly; Keychain uses conditional compilation.
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/APISmoke.swift -o "$work/smoke"
+bash Tests/run-stage16b-smoke.sh
+bash Tests/run-stage16b2-smoke.sh
+bash Tests/run-stage16b3-smoke.sh
+bash Tests/run-stage16c1-smoke.sh
+bash Tests/run-stage16c2-smoke.sh
+bash Tests/run-stage16c3-smoke.sh
+bash Tests/run-stage16d1-smoke.sh
+"$work/smoke"
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/LiveSmoke.swift -o "$work/live-smoke"
+"$work/live-smoke"
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/UsageSmoke.swift -o "$work/usage-smoke"
+"$work/usage-smoke"
+# Compile actual production history code without string extraction.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/HistoryTools.swift Tests/HistorySmoke.swift -o "$work/history-smoke"
+"$work/history-smoke"
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/PhraseTools.swift Tests/PolishSmoke.swift -o "$work/polish-smoke"
+"$work/polish-smoke"
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/PhraseTools.swift LinguaBridge/Backup.swift Tests/BackupSmoke.swift -o "$work/backup-smoke"
+"$work/backup-smoke"
+
+# Exercise the exact production controller with Apple-platform mocks.
+bash Tests/run-locked-controller-smoke.sh
+
+# Exercise exact ordinary speech state machine with platform mocks.
+bash Tests/run-speech-controller-smoke.sh
+
+# Build 103: SSE parser, glossary, VAD analysis / fallback.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Feature103Smoke.swift -o "$work/feature103-smoke"
+"$work/feature103-smoke"
+
+# Exercise all SSE request paths with a test-only byte transport on Linux.
+bash Tests/run-stream-transport-smoke.sh
+
+# Build 110: subtitle export, Google v2 and dual-language session payloads.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/MediaSubtitle.swift LinguaBridge/LiveProtocol.swift Tests/Build110Smoke.swift -o "$work/build110-smoke"
+"$work/build110-smoke"
+
+# Build 110 stage 2: production subtitle timeline and crop math.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage2Smoke.swift -o "$work/build110-stage2-smoke"
+"$work/build110-stage2-smoke"
+
+# Build 110 stage 3: private media copy ownership and cleanup.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage3Smoke.swift -o "$work/build110-stage3-smoke"
+"$work/build110-stage3-smoke"
+
+bash Tests/run-stage16f1-smoke.sh
+bash Tests/run-stage16f2-smoke.sh
+bash Tests/run-stage16f3-smoke.sh
+
+# Build 110 stage 4: actual production recognition review policy.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage4Smoke.swift -o "$work/build110-stage4-smoke"
+"$work/build110-stage4-smoke"
+
+# Build 110 stage 5: actual media export policy and format diagnostics.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage5Smoke.swift -o "$work/build110-stage5-smoke"
+"$work/build110-stage5-smoke"
+
+# Build 110 stage 6: independent, fail-closed engine selection.
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/Build110Stage6Smoke.swift -o "$work/build110-stage6-smoke"
+"$work/build110-stage6-smoke"
+bash Tests/run-apple-feature-bridge-smoke.sh
+
+# Build 110 Stage 6B: bounded OCR subtitle scheduling (no Apple SDK required).
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage6BSmoke.swift -o "$work/build110-stage6b-smoke"
+"$work/build110-stage6b-smoke"
+
+# Stage 6C portable capture mailbox (no ReplayKit / device).
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage6CSmoke.swift -o "$work/stage6c-smoke"
+"$work/stage6c-smoke"
+
+# Stage 6D: distinct mailbox observations and stale translation response rejection.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage6DSmoke.swift -o "$work/stage6d-smoke"
+"$work/stage6d-smoke"
+
+# Stage 6E: shared overlay suppression and stale output regression.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage6ESmoke.swift -o "$work/stage6e-smoke"
+"$work/stage6e-smoke"
+
+# Stage 6F: one-shot real-caption handoff and foreground/expiry gates.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage6FSmoke.swift -o "$work/stage6f-smoke"
+"$work/stage6f-smoke"
+
+# Stage 7A: live video audio window policy, independent of batch duration limits.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage7ASmoke.swift -o "$work/stage7a-smoke"
+"$work/stage7a-smoke"
+
+# Stage 7B: padded recognition ownership, conservative silence and bounded context cache.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage7BSmoke.swift -o "$work/stage7b-smoke"
+"$work/stage7b-smoke"
+
+# Stage 7C: separate audio/video track selection and preference namespaces.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage7CSmoke.swift -o "$work/stage7c-smoke"
+"$work/stage7c-smoke"
+
+# Stage 7D: completed audio transcript, exact replay and bounded collection.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage7DSmoke.swift -o "$work/stage7d-smoke"
+"$work/stage7d-smoke"
+
+# Stage 8A: capture-side stability evidence and consumer mailbox handoff.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8ASmoke.swift -o "$work/stage8a-smoke"
+"$work/stage8a-smoke"
+
+# Stage 8B: synthetic PiP/broadcast coexistence policy; no native SDK.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8BSmoke.swift -o "$work/stage8b-smoke"
+"$work/stage8b-smoke"
+
+# Stage 8C: actual host-only caption relay (not native background or PiP).
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8CSmoke.swift -o "$work/stage8c-smoke"
+"$work/stage8c-smoke"
+
+# Stage 8D: fail-closed frame lease after clearing and wall-clock changes.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8DSmoke.swift -o "$work/stage8d-smoke"
+"$work/stage8d-smoke"
+
+# Stage 8E diagnostic-only lifecycle watchdog.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8ESmoke.swift -o "$work/stage8e-smoke"
+"$work/stage8e-smoke"
+
+# Stage 8F: isolated foreground-only real-caption consumer contract.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8FSmoke.swift -o "$work/stage8f-smoke"
+"$work/stage8f-smoke"
+
+# Stage 8G: owned foreground caption renderer, no Apple SDK required.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8GSmoke.swift -o "$work/stage8g-smoke"
+"$work/stage8g-smoke"
+
+# Stage 8H: bounded recent-output and clipped-caption feedback suppression.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8HSmoke.swift -o "$work/stage8h-smoke"
+"$work/stage8h-smoke"
+
+# Stage 8I: independently revocable native renderer authorization (portable).
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage8ISmoke.swift -o "$work/stage8i-smoke"
+"$work/stage8i-smoke"
+
+# Stage 8J: host capture lease and ownership-safe cleanup.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8JSmoke.swift -o "$work/stage8j-smoke"
+"$work/stage8j-smoke"
+
+# Stage 8K: per-session mailbox isolation and exclusive extension claims.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8KSmoke.swift -o "$work/stage8k-smoke"
+"$work/stage8k-smoke"
+
+# Stage 8L: fail-closed config migration and mixed generation isolation.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8LSmoke.swift -o "$work/stage8l-smoke"
+"$work/stage8l-smoke"
+
+# Stage 8M: pending cloud consent and resolved-provider authorization.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8MSmoke.swift -o "$work/stage8m-smoke"
+"$work/stage8m-smoke"
+
+# Stage 8N: native PiP asynchronous start policy (no native SDK).
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8NSmoke.swift -o "$work/stage8n-smoke"
+"$work/stage8n-smoke"
+
+# Stage 8O: broadcast transition idempotence and monotonic playback stall policy.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8OSmoke.swift -o "$work/stage8o-smoke"
+"$work/stage8o-smoke"
+
+# Stage 8P: scoped playback translation cache and immutable request preferences.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8PSmoke.swift -o "$work/stage8p-smoke"
+"$work/stage8p-smoke"
+
+# Stage 8Q: automatic resume context and exact native boundary evidence policy.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8QSmoke.swift -o "$work/stage8q-smoke"
+"$work/stage8q-smoke"
+
+# Stage 8R: file recognition terminal arbitration and Apple worker timeout.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8RSmoke.swift -o "$work/stage8r-smoke"
+"$work/stage8r-smoke"
+
+# Stage 8S: app-owned recognition scratch lifecycle.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8SSmoke.swift -o "$work/stage8s-smoke"
+"$work/stage8s-smoke"
+
+# Stage 8T: media ownership and payload budgets.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8TSmoke.swift -o "$work/stage8t-smoke"
+"$work/stage8t-smoke"
+
+# Stage 8W: region cloud session identity and frozen preferences.
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/Build110Stage8WSmoke.swift -o "$work/stage8w-smoke"
+"$work/stage8w-smoke"
+
+# Stage 8X: process-wide regional worker and subordinate drain ownership.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8XSmoke.swift -o "$work/stage8x-smoke"
+"$work/stage8x-smoke"
+
+# Stage 8Y: PiP retirement and ownership policy (no native SDK).
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage8YSmoke.swift -o "$work/stage8y-smoke"
+"$work/stage8y-smoke"
+
+# Stage 8Z: bounded broadcast OCR work and safe crop geometry.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage8ZSmoke.swift -o "$work/stage8z-smoke"
+"$work/stage8z-smoke"
+
+# Stage 9A: bounded, time-scoped host overlay echo fingerprints.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage9ASmoke.swift -o "$work/stage9a-smoke"
+"$work/stage9a-smoke"
+
+# Stage 9B: bounded regular-file IPC reads and ordered terminal publication.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9BSmoke.swift -o "$work/stage9b-smoke"
+"$work/stage9b-smoke"
+
+# Stage 9C: foreground caption digest lease and channel ownership.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9CSmoke.swift -o "$work/stage9c-smoke"
+"$work/stage9c-smoke"
+
+# Stage 9D: foreground native live renderer authorization and dual-child gate.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage9DSmoke.swift -o "$work/stage9d-smoke"
+"$work/stage9d-smoke"
+
+# Stage 9E: live renderer owner, mailbox evidence and one-image cache.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9ESmoke.swift -o "$work/stage9e-smoke"
+"$work/stage9e-smoke"
+
+# Stage 9F: Apple worker lifecycle.
+bash Tests/run-stage9f-smoke.sh
+
+# Stage 9G: bounded JSON, SSE and reconnect lifecycle.
+bash Tests/run-stage9g-smoke.sh
+
+# Stage 9H: unseen pause identity and cloud revocation before each chunk.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9HSmoke.swift -o "$work/stage9h-smoke"
+"$work/stage9h-smoke"
+
+# Stage 9I: Vision language selection and per-level capture budget.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9ISmoke.swift -o "$work/stage9i-smoke"
+"$work/stage9i-smoke"
+
+# Stage 9J: foreground offline handoff (mock Apple, production actions).
+bash Tests/run-stage9j-smoke.sh
+
+# Stage 9K: same deadline on event and timer paths.
+bash Tests/run-stage9k-smoke.sh
+
+# Stage 9L: retain one pre-return Apple candidate through a foreground change.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9LSmoke.swift -o "$work/stage9l-smoke"
+"$work/stage9l-smoke"
+
+# Stage 9M: coalesced language pack probes.
+bash Tests/run-stage9m-smoke.sh
+
+# Stage 9N: producer cue identity and consumer reply/render isolation.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9NSmoke.swift -o "$work/stage9n-smoke"
+"$work/stage9n-smoke"
+
+# Stage 9O: identity-aware renderer and final enqueue boundary.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9OSmoke.swift -o "$work/stage9o-smoke"
+"$work/stage9o-smoke"
+
+# Stage 9P: cancel superseded OCR requests without releasing the active worker early.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9PSmoke.swift -o "$work/stage9p-smoke"
+"$work/stage9p-smoke"
+
+# Stage 9Q: distinct decoded video frames and bounded evidence freshness.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage9QSmoke.swift -o "$work/stage9q-smoke"
+"$work/stage9q-smoke"
+
+# Stage 9R: bounded local video frame/OCR recovery and stale cue revocation.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage9RSmoke.swift -o "$work/stage9r-smoke"
+"$work/stage9r-smoke"
+
+# Stage 9S: independent local operation deadlines and stale caption revocation.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage9SSmoke.swift -o "$work/stage9s-smoke"
+"$work/stage9s-smoke"
+
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage9TSmoke.swift -o "$work/stage9t-smoke"
+"$work/stage9t-smoke"
+
+# Stage 9U: status-only real OCR coexistence device harness policy.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9USmoke.swift -o "$work/stage9u-smoke"
+"$work/stage9u-smoke"
+
+# Stage 9V: fixed bilingual test cue transport, not a translation engine.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9VSmoke.swift -o "$work/stage9v-smoke"
+"$work/stage9v-smoke"
+
+# Stage 9W: dynamic Apple PiP experiment (portable IPC and request gate only).
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9WSmoke.swift -o "$work/stage9w-smoke"
+"$work/stage9w-smoke"
+
+# Stage 9X: multi-language pair and foreground pack authorization policy.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9XSmoke.swift -o "$work/stage9x-smoke"
+"$work/stage9x-smoke"
+
+# Stage 9Y: explicit cloud consent, host-only provider identity and request admission.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9YSmoke.swift -o "$work/stage9y-smoke"
+"$work/stage9y-smoke"
+
+# Stage 9Z: dynamic PiP bounded repeat cache and cloud task admission.
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage9ZSmoke.swift -o "$work/stage9z-smoke"
+"$work/stage9z-smoke"
+
+# Stage 10A: completed playback transcript and source-time SRT export.
+swiftc -swift-version 5 LinguaBridge/MediaSubtitle.swift Tests/Build110Stage10ASmoke.swift -o "$work/stage10a-smoke"
+"$work/stage10a-smoke"
+
+# Stage 10B: recover continuous short replies with contiguous speech evidence.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10BSmoke.swift -o "$work/stage10b-smoke"
+"$work/stage10b-smoke"
+
+# Stage 10C: automatic bilingual direction policy (injected native hypotheses).
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10CSmoke.swift -o "$work/stage10c-smoke"
+"$work/stage10c-smoke"
+
+# Stage 10D: complete adjacent live context, monotonic expiry and direction isolation.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10DSmoke.swift -o "$work/stage10d-smoke"
+"$work/stage10d-smoke"
+
+# Stage 10E: advisory Italian/Chinese numeric fact comparison.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10ESmoke.swift -o "$work/stage10e-smoke"
+"$work/stage10e-smoke"
+
+# Stage 10F: structured facts, bounded written-out amounts and address/ID comparison.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10FSmoke.swift -o "$work/stage10f-smoke"
+"$work/stage10f-smoke"
+
+# Stage 10G: compositional EUR, measurements, clock and scoped polarity.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10GSmoke.swift -o "$work/stage10g-smoke"
+"$work/stage10g-smoke"
+
+# Stage 10H: spoken decimals, directional scene glossaries and immutable snapshot.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10HSmoke.swift -o "$work/stage10h-smoke"
+"$work/stage10h-smoke"
+
+# Stage 10I: bounded two-pair spoken context and request separation.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10ISmoke.swift -o "$work/stage10i-smoke"
+"$work/stage10i-smoke"
+
+# Stage 10J: explicit source fact vs incomplete target label.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10JSmoke.swift -o "$work/stage10j-smoke"
+"$work/stage10j-smoke"
+
+# Stage 10K: explicit Latin-script names and street fields.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage10KSmoke.swift -o "$work/stage10k-smoke"
+"$work/stage10k-smoke"
+
+# Stage 11D: one authorized presentation snapshot for video region captions.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage11DSmoke.swift -o "$work/stage11d-smoke"
+"$work/stage11d-smoke"
+
+# Stage 13A scoped spoken-language semantic review
+bash Tests/run-stage13a-smoke.sh
+
+# Stage 14F: updated translation quality, caches, and stability checks.
+# Full 135-group regression is defined separately in stage14f-regression-plan.json.
+for stage in 12a 12b 12c 13b 13c 13d 13e 13f 14a 14b 14c 14d 14e; do
+  bash "Tests/run-stage${stage}-smoke.sh"
+done
+PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+
+===== END FILE: Tests/run-linux-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-locked-controller-smoke.sh | SHA256: b57768c5e7a55e40e837897cddef6ea2769ca79bfdcc1e96d8889a667392e72f | BYTES: 935 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Extract the exact production controller, substituting only Apple platform
+# imports with mock declarations. No UI, real microphone, or network runs.
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/LockedControllerSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/controller-smoke"
+"$work/controller-smoke"
+
+===== END FILE: Tests/run-locked-controller-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-speech-controller-smoke.sh | SHA256: 69e7d6d787feec57b573b67afa268f8aa4f1e30b535701526c17613607917a60 | BYTES: 987 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/SpeechController.swift" <<'PY2'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Speech.swift').read_text()
+controller = src[src.index('@MainActor final class SpeechController'):src.index('enum ImageOCR {')]
+# The extracted controller always uses synthetic buffers, including on macOS.
+assert controller.count('#if canImport(AVFoundation)') == 2
+controller = controller.replace('#if canImport(AVFoundation)', '#if false')
+Path(sys.argv[1]).write_text('import Foundation\n' + controller + '\n' + Path('Tests/SpeechControllerSmoke.swift').read_text())
+PY2
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift LinguaBridge/PositionedTranslation.swift Tests/LockedControllerMocks.swift Tests/SpeechControllerMocks.swift "$work/SpeechController.swift" -o "$work/speech-smoke"
+"$work/speech-smoke"
+
+===== END FILE: Tests/run-speech-controller-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11b-smoke.sh | SHA256: ce419e5d19947c9c3095210cb4e25aff002b44b349b7dc97efcb192a26f619cb | BYTES: 693 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11B 9Q 9R 9S; do
+  swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11ASmoke.swift -o "$work/cache"
+"$work/cache"
+for f in LinguaBridge/*.swift BroadcastOCR/*.swift; do swiftc -frontend -parse "$f"; done
+printf 'PASS all production Swift syntax\n'
+while IFS= read -r -d '' f; do bash -n "$f"; done < <(find Tests Scripts -name '*.sh' -print0)
+printf 'PASS shell syntax\n'
+
+===== END FILE: Tests/run-stage11b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11d-smoke.sh | SHA256: 70505d9a9392c562b83e0e708898183705ea90b81d947ff525832773ceeab8a2 | BYTES: 585 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11D 11B 9Q 9R 9S; do
+  swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+for f in LinguaBridge/*.swift BroadcastOCR/*.swift; do swiftc -frontend -parse -swift-version 5 "$f"; done
+printf 'PASS all production Swift syntax\n'
+while IFS= read -r -d '' f; do bash -n "$f"; done < <(find Tests Scripts -name '*.sh' -print0)
+printf 'PASS shell syntax\n'
+
+===== END FILE: Tests/run-stage11d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11e-smoke.sh | SHA256: 7b6e70c3292eb846770e57528fab0393b5ec19e0703f42cf95437818848740bf | BYTES: 585 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11E 11D 9Q 9R 9S; do
+  swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+for f in LinguaBridge/*.swift BroadcastOCR/*.swift; do swiftc -frontend -parse -swift-version 5 "$f"; done
+printf 'PASS all production Swift syntax\n'
+while IFS= read -r -d '' f; do bash -n "$f"; done < <(find Tests Scripts -name '*.sh' -print0)
+printf 'PASS shell syntax\n'
+
+===== END FILE: Tests/run-stage11e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11f-smoke.sh | SHA256: 1048d208e73abd6714d99a60e8a908bf135dcc017ea48c2864ce85a0becacae3 | BYTES: 589 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11F 11E 11D 9Q 9R 9S; do
+  swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+for f in LinguaBridge/*.swift BroadcastOCR/*.swift; do swiftc -frontend -parse -swift-version 5 "$f"; done
+printf 'PASS all production Swift syntax\n'
+while IFS= read -r -d '' f; do bash -n "$f"; done < <(find Tests Scripts -name '*.sh' -print0)
+printf 'PASS shell syntax\n'
+
+===== END FILE: Tests/run-stage11f-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11g-smoke.sh | SHA256: 21683b49e4cb5f747cc68819f093ef1081ea2a2853f2e1c833be37a27acbe097 | BYTES: 326 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage11GSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11f-smoke.sh
+
+===== END FILE: Tests/run-stage11g-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11h-smoke.sh | SHA256: 22e3eb4c5e544884c84e1cf4c210d8a394d6410c9197f6fedabfe0f75044605d | BYTES: 293 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage11HSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11g-smoke.sh
+
+===== END FILE: Tests/run-stage11h-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11i-smoke.sh | SHA256: b8747cf0c18defe834135a76b004f64d547099e25d133e7612ea3eefef5856f3 | BYTES: 293 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage11ISmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11h-smoke.sh
+
+===== END FILE: Tests/run-stage11i-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11j-smoke.sh | SHA256: 7ff80fd3ea48e97632df0c6a1367a11aba5fd8b6bd81a5557d7dde73b0bbde13 | BYTES: 286 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11J 11A 9O 9W 9Z; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+
+===== END FILE: Tests/run-stage11j-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11k-smoke.sh | SHA256: 0f21edbef56adae16ebe157f6c2c1b6c02c5f51e77bc403489732c7569f320ae | BYTES: 236 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11KSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage11k-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11l-smoke.sh | SHA256: 0f6f300c1fe9de849cf68a61b7ca1ebf276d50870ef4005ae1cd4c1c6bb718b6 | BYTES: 294 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11L 11K 11J 11A 9O 9W 9Z; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+
+===== END FILE: Tests/run-stage11l-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11m-smoke.sh | SHA256: 96e4141d9395801f82c85e7062168d14404cb2779498bd9fcbfd38769d27e8df | BYTES: 298 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11M 11L 11K 11J 11A 9O 9W 9Z; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+
+===== END FILE: Tests/run-stage11m-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11n-smoke.sh | SHA256: b5fb96cefa30de29cad6bd89cd0f113f0ae8517eec7a1026b9e392f0121f3534 | BYTES: 302 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11N 11M 11L 11K 11J 11A 9O 9W 9Z; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+
+===== END FILE: Tests/run-stage11n-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11o-smoke.sh | SHA256: 3a50bb56697b0aa7f58b6657d96b23c4957f44100824a90ca84ad238cffe4786 | BYTES: 315 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11O 11N 11M 11L 11K 11J 11A 9O 9W 9Z 9I 9U 9X; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+
+===== END FILE: Tests/run-stage11o-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11p-smoke.sh | SHA256: 04545fec8af490181e3070937fae0d27e1e43b66778fcc5090a8a6f530135188 | BYTES: 269 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11PSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11o-smoke.sh
+
+===== END FILE: Tests/run-stage11p-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11q-smoke.sh | SHA256: 5d7c1d90f4847d1c795fb61dd633c9a3e28628a5879ebbb64f97870c92434ce7 | BYTES: 586 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11QSmoke.swift -o "$work/smoke"
+"$work/smoke"
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11PSmoke.swift -o "$work/previous"
+"$work/previous"
+for f in LinguaBridge/*.swift BroadcastOCR/*.swift; do swiftc -frontend -parse -swift-version 5 "$f"; done
+printf 'PASS all production Swift syntax\n'
+
+===== END FILE: Tests/run-stage11q-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11r-smoke.sh | SHA256: 2952ba8323c24a9d5bc68c9741c7e05018085aebad704d331f8bc9d719bdc8ae | BYTES: 321 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+for stage in 11R 11O 11N 11M 9W; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/smoke"
+  "$work/smoke"
+done
+bash Tests/run-stage11q-smoke.sh
+
+===== END FILE: Tests/run-stage11r-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11s-smoke.sh | SHA256: 8460267608065aed55cc63498b1e600b7d1de0d8cfa00ca82d07d9ced8a6156e | BYTES: 333 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11SSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11r-smoke.sh
+
+===== END FILE: Tests/run-stage11s-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11t-smoke.sh | SHA256: c0383d30eec4df55ff2f5c5b2b6e6e6f60a45066fd0fe3e02c15baad939e4fc6 | BYTES: 507 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11TSmoke.swift -o "$work/smoke"
+"$work/smoke"
+for stage in 8Z 9I; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "Tests/Build110Stage${stage}Smoke.swift" -o "$work/previous"
+  "$work/previous"
+done
+bash Tests/run-stage11s-smoke.sh
+
+===== END FILE: Tests/run-stage11t-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11u-replay.sh | SHA256: 36304d0a046cbb502c56ea45f13a3d996baa7d6b9b8b5aac700bad482791014e | BYTES: 1210 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Preserve the handler body verbatim. Substitute the framework types in this
+# test binary only. Compile the real channel and exercise its on-disk mailbox.
+sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+  BroadcastOCR/SampleHandler.swift > "$work/SampleHandler.swift"
+mocks=Tests/Stage11UReplayMocks.swift
+flags=(-module-name Stage11UReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift "$work/SampleHandler.swift" \
+  "$mocks" "${flags[@]}" -o "$work/replay"
+mkdir "$work/mailbox"
+"$work/replay" "$work/mailbox"
+
+===== END FILE: Tests/run-stage11u-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11u-smoke.sh | SHA256: 50a10ea177dc3368ce3ff1800d056a84820f32970d00227de144ecb1bece7786 | BYTES: 303 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11USmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11u-replay.sh
+bash Tests/run-stage11t-smoke.sh
+
+===== END FILE: Tests/run-stage11u-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11u-strict.sh | SHA256: 72a17efb727655daebbfdb62a12ed48147c93bcf086eb0ece7bb1e2506f83a78 | BYTES: 856 =====
+#!/usr/bin/env bash
+# Portable review. No network credentials, signing or native SDK needed.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+bash Tests/run-build110-review.sh full
+# The legacy "full" runner predates some standalone 10L and 11-series suites.
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift \
+  Tests/Build110Stage10LSmoke.swift -o "$work/10l"
+"$work/10l"
+bash Tests/run-stage11i-smoke.sh
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift \
+  Tests/Build110Stage11BSmoke.swift -o "$work/11b"
+"$work/11b"
+for stage in 11A 11J 11K 11L 9O 9Z 9U 9X; do
+  swiftc -swift-version 5 LinguaBridge/RegionCaptureChannel.swift \
+    "Tests/Build110Stage${stage}Smoke.swift" -o "$work/stage"
+  "$work/stage"
+done
+bash Tests/run-stage11u-smoke.sh
+
+===== END FILE: Tests/run-stage11u-strict.sh =====
+
+===== BEGIN FILE: Tests/run-stage11v-replay.sh | SHA256: 0a43e685164a48b3539d3a1e5b2e10d7cc6a5a37c4af1fed5da580501332b156 | BYTES: 1806 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+# Instrument only the Vision test double, leaving production logic unaltered.
+sed -e '/^@main struct ReplaySmoke/,$d' \
+  -e 's/{ \[Candidate(string: text)\] }/{ ProbeStats.reads += 1; return [Candidate(string: text)] }/' \
+  -e 's/= \[Observation(text: text)\]/= Array(repeating: Observation(text: text), count: ProbeStats.results)/' \
+  Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage11VReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage11VReplay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+# Optional comparison against an independently extracted 11U project.
+if [[ -n ${STAGE11U_ROOT:-} ]]; then test_handler "$STAGE11U_ROOT" 11U; fi
+test_handler . 11V
+
+===== END FILE: Tests/run-stage11v-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11v-smoke.sh | SHA256: 82ddb5b4475030515aa2221f72134928e46f2a01eae2d0f42b9ed21101b0eb4c | BYTES: 694 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift \
+  Tests/Build110Stage11VSmoke.swift -o "$work/motion"
+"$work/motion"
+mix() {
+  swiftc -swift-version 5 "$1/LinguaBridge/RegionCaptureChannel.swift" Tests/Stage11VMix.swift -o "$work/mix"
+  "$work/mix" "$2"
+}
+if [[ -n ${STAGE11U_ROOT:-} ]]; then mix "$STAGE11U_ROOT" 11U; fi
+mix . 11V
+bash Tests/run-stage11v-replay.sh
+case "${1:-}" in
+  full) bash Tests/run-stage11u-strict.sh ;;
+  "") bash Tests/run-stage11u-smoke.sh ;;
+  *) echo "usage: bash Tests/run-stage11v-smoke.sh [full]" >&2; exit 2 ;;
+esac
+
+===== END FILE: Tests/run-stage11v-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11w-replay.sh | SHA256: 77ea78482ef15a67b44c70167c4fd1b3e598028631c2c8fd4141f18881276ac2 | BYTES: 1661 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+# Instrument only the Vision test double, leaving production logic unaltered.
+sed -e '/^@main struct ReplaySmoke/,$d' \
+  -e 's/{ \[Candidate(string: text)\] }/{ ProbeStats.reads += 1; return [Candidate(string: text)] }/' \
+  -e 's/= \[Observation(text: text)\]/= Array(repeating: Observation(text: text), count: ProbeStats.results)/' \
+  Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage11WReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage11WReplay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+test_handler . 11W
+
+===== END FILE: Tests/run-stage11w-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11w-smoke.sh | SHA256: e8d1dcf99151cd832463836399828ea2e1c2cc82e7fd44595c9d19be534d42ba | BYTES: 477 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11WSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11w-replay.sh
+case "${1:-}" in
+  full) bash Tests/run-stage11v-smoke.sh full ;;
+  "") bash Tests/run-stage11v-smoke.sh ;;
+  *) echo 'usage: bash Tests/run-stage11w-smoke.sh [full]' >&2; exit 2 ;;
+esac
+
+===== END FILE: Tests/run-stage11w-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11x-replay.sh | SHA256: 9013cbaf3e8ec5b52c6f72a37ec0c778390b4cb59f724fb5e21c9d280711afaf | BYTES: 1362 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+sed -e '/^@main struct ReplaySmoke/,$d' Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage11XReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage11XReplay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+test_handler . 11X
+
+===== END FILE: Tests/run-stage11x-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11x-smoke.sh | SHA256: b00b4da6d2f70b5bc4f4393f3e286f9555405abb177e48489a3395ebf95d5814 | BYTES: 444 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11XSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11x-replay.sh
+case "${1:-}" in
+  full) bash Tests/run-stage11w-smoke.sh full ;;
+  "") ;;
+  *) echo 'usage: bash Tests/run-stage11x-smoke.sh [full]' >&2; exit 2 ;;
+esac
+
+===== END FILE: Tests/run-stage11x-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11y-replay.sh | SHA256: 2517f37da0b1a8e3f1d0cf01edac7fb0a9472f37c45b433d496e2a90fa046139 | BYTES: 1362 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+sed -e '/^@main struct ReplaySmoke/,$d' Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage11YReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage11YReplay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+test_handler . 11Y
+
+===== END FILE: Tests/run-stage11y-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11y-smoke.sh | SHA256: 9d9c0588693b5ed35afec0c039cb7af5ddbe89db0f7c803ca26214f409b7d8b6 | BYTES: 444 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11YSmoke.swift -o "$work/smoke"
+"$work/smoke"
+bash Tests/run-stage11y-replay.sh
+case "${1:-}" in
+  full) bash Tests/run-stage11x-smoke.sh full ;;
+  "") ;;
+  *) echo 'usage: bash Tests/run-stage11y-smoke.sh [full]' >&2; exit 2 ;;
+esac
+
+===== END FILE: Tests/run-stage11y-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage11z-history.py | SHA256: a75f740e493063c09a25091b1838c899386ad2a6925e8a829ab83f7d06124768 | BYTES: 3565 =====
+#!/usr/bin/env python3
+"""Independent, deduplicated historical runner; preserves original test commands.
+Each case gets an isolated executable and log; failures do not skip other cases.
+"""
+import argparse, concurrent.futures, json, os, pathlib, re, shlex, subprocess, tempfile, time
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+os.chdir(ROOT)
+p = argparse.ArgumentParser(); p.add_argument('--logs', required=True); p.add_argument('--jobs', type=int, default=3); p.add_argument('--only', default=''); a=p.parse_args()
+logs=pathlib.Path(a.logs).resolve(); logs.mkdir(parents=True,exist_ok=True)
+cases={}
+def direct(name, sources, flags=()):
+    cases.setdefault(name, ['swiftc','-swift-version','5',*flags,*sources])
+def script(name): cases.setdefault(name,['bash','Tests/'+name+'.sh'])
+for line in pathlib.Path('Tests/run-linux-smoke.sh').read_text().splitlines():
+    if line.startswith('swiftc '):
+        cmd=shlex.split(line.split(' -o ')[0]); name=pathlib.Path(cmd[-1]).stem
+        cases[name]=cmd
+    elif line.startswith('bash Tests/'):
+        script(pathlib.Path(line.split()[1]).stem)
+R='LinguaBridge/RegionCaptureChannel.swift'; A='LinguaBridge/API.swift'; P='LinguaBridge/PositionedTranslation.swift'; M='LinguaBridge/MediaSubtitle.swift'; L='LinguaBridge/LiveProtocol.swift'
+for stages,src in [('10L',[A,L]),('11B 11D 11E 11F 9Q 9R 9S',[A,P]),('11G',[A,P,M]),('11H 11I',[A,P]),('11A 11J 11K 11L 11M 11N 11O 11P 11R 9O 9Z 9U 9X 9W 8Z 9I',[R]),('11Q 11S 11T',[A,P,R]),('11U 11V 11W 11X 11Y',[R]),('11Z',[A,P,R])]:
+    for stage in stages.split():
+        name='Build110Stage'+stage+'Smoke'; direct(name,src+['Tests/'+name+'.swift'], ['-warnings-as-errors'] if stage in ['11V','11W','11X','11Y','11Z'] else [])
+for stage in 'u v w x y z'.split(): script('run-stage11'+stage+'-replay')
+direct('Stage11VMix',[R,'Tests/Stage11VMix.swift'])
+cases['project-portable']=['bash','Tests/run-build110-review.sh']
+# Run recent changes first, and expensive historical compilations concurrently.
+items=sorted(cases.items(),key=lambda x:(0 if x[0] in ('Build110Stage11ZSmoke','run-stage11z-replay') else 1 if x[0].startswith('run-stage11') else 2,x[0]))
+if a.only: items=[x for x in items if re.search(a.only,x[0])]
+(logs/'plan.json').write_text(json.dumps(dict(items),indent=2))
+def run(item):
+    name,cmd=item; start=time.monotonic(); rc=1
+    with tempfile.TemporaryDirectory(prefix='lb-reg-') as tmp, (logs/(name+'.log')).open('w') as f:
+        f.write('$ '+shlex.join(cmd)+'\n'); f.flush()
+        try:
+            if cmd[0]=='swiftc':
+                exe=tmp+'/test'; rc=subprocess.run(cmd+['-o',exe],stdout=f,stderr=subprocess.STDOUT,timeout=180).returncode
+                if rc==0: rc=subprocess.run([exe]+(['11V'] if name=='Stage11VMix' else []),stdout=f,stderr=subprocess.STDOUT,timeout=120).returncode
+            else: rc=subprocess.run(cmd,stdout=f,stderr=subprocess.STDOUT,timeout=240).returncode
+        except subprocess.TimeoutExpired: rc=124; f.write('\nTIMEOUT\n')
+    result={'case':name,'rc':rc,'seconds':round(time.monotonic()-start,1)}
+    (logs/(name+'.json')).write_text(json.dumps(result)); print(('PASS' if rc==0 else 'FAIL')+' '+name+' '+str(result['seconds'])+'s',flush=True)
+    return result
+with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as ex: results=list(ex.map(run,items))
+(logs/'results.json').write_text(json.dumps(results,indent=2)); print(f"TOTAL {len(results)} PASS {sum(r['rc']==0 for r in results)} FAIL {sum(r['rc']!=0 for r in results)}",flush=True)
+raise SystemExit(any(r['rc'] for r in results))
+
+===== END FILE: Tests/run-stage11z-history.py =====
+
+===== BEGIN FILE: Tests/run-stage11z-replay.sh | SHA256: a7d8ec485f3a923382642fd45064c9e0798e1c3019309286178791e4da54dfe7 | BYTES: 1362 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+sed -e '/^@main struct ReplaySmoke/,$d' Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage11ZReplay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage11ZReplay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+test_handler . 11Z
+
+===== END FILE: Tests/run-stage11z-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage11z-smoke.sh | SHA256: 9f27a4ef411764abfd4c54ac3f8e612d18d96c97371c943e643cda8eebd1d09a | BYTES: 655 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ ${1:-} == full ]]; then
+  logs=${2:-$(mktemp -d)}
+  echo "Regression logs: $logs"
+  python3 Tests/run-stage11z-history.py --logs "$logs" --jobs "${LB_REGRESSION_JOBS:-3}"
+else
+  [[ $# == 0 ]] || { echo 'usage: bash Tests/run-stage11z-smoke.sh [full [log-directory]]' >&2; exit 2; }
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage11ZSmoke.swift -o "$work/smoke"
+  "$work/smoke"
+  bash Tests/run-stage11z-replay.sh
+fi
+
+===== END FILE: Tests/run-stage11z-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage12a-smoke.sh | SHA256: 0e40b0171667b554e722af438d5ef59015ff2a0b4345f1b3db7dd1b25f7851bc | BYTES: 404 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage12ASmoke.swift -o "$work/smoke"
+"$work/smoke"
+if [[ ${1:-} == full ]]; then
+  logs=${2:-$(mktemp -d)}
+  python3 Tests/run-stage11z-history.py --logs "$logs" --jobs "${LB_REGRESSION_JOBS:-3}"
+fi
+
+===== END FILE: Tests/run-stage12a-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage12b-smoke.sh | SHA256: 1089e732d733139f5e38e1f3ef4f41fdaf1de55cfdf940d840a7e8428b7f3d37 | BYTES: 1230 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage12BSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Speech.swift').read_text()
+a=s.index('let result: Result<T, Error> = autoreleasepool')
+b=s.index('continuation.resume(with: result)', a)
+assert 'defer { cancellation.clear() }' in s[a:b]
+assert s.count('OCRPostprocess.compactMap(r.results ?? [], check: cancellation.check)') == 2
+assert 'OCRPostprocess.compactMap(observations.enumerated(), check: cancellation.check)' in s
+v=Path('LinguaBridge/RegionLiveVideo.swift').read_text()
+assert 'else if hasRetainedFrameState { invalidateFrameEvidence() }' in v
+assert 'if !hasFreshFrame && hasRetainedFrameState' in v
+assert 'frameEvidence.pts != nil || evidenceTicket != nil || preview != nil' in v
+assert '250_000_000' in v
+print('PASS source integration: pool before continuation, both candidate paths, idle revocation and watchdog interval')
+PY
+if [[ ${1:-} == full ]]; then
+  bash Tests/run-stage12a-smoke.sh full "${2:-$(mktemp -d)}"
+fi
+
+===== END FILE: Tests/run-stage12b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage12c-smoke.sh | SHA256: 859251681a08523c114b88ee681485f0884239c2322b65172c96691ae342366e | BYTES: 1171 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage12CSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionPiPPreview.swift').read_text()
+a=s.index('  func memoryWarning() {\n'); b=s.index('  private func dynamicAllowed()',a)
+assert 'invalidateCaptionPixels()' in s[a:b] and 'clearRasterCaches()' not in s[a:b]
+assert 'dynamicDriver?.memoryWarning()' in s[a:b]
+assert 'if dynamicRaster.select(current) { dynamicPages.clear(); videoLayer?.flushAndRemoveImage() }' in s
+assert 'dynamicDriver.authorizeDisplay(renderedDynamic, displayedText: rasterText, allowed: allowedDynamic())' in s
+assert 'guard validateProbe(), dynamicDriver.visible(allowed: allowedDynamic()) == renderedDynamic' in s
+assert 'layer.enqueue(sample); lastPTS = now' in s
+print('PASS source integration: purge pixels only; keep cue revocation, per-frame authorization and enqueue clock')
+PY
+if [[ ${1:-} == full ]]; then
+  bash Tests/run-stage12b-smoke.sh full "${2:-$(mktemp -d)}"
+fi
+
+===== END FILE: Tests/run-stage12c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13a-smoke.sh | SHA256: 4105fea5119a5fbd55505e47d2448d43d980d0330eff7ecc6423fe0fc571aab4 | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage13ASmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13a-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13b-smoke.sh | SHA256: 91506ab4de146b4a188926703dccc4c8b2adfba7c9e84fb4b434d1366e4bbd9a | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage13BSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13c-smoke.sh | SHA256: ec0d6772f1402b4e04964baedfac970b0382448da9181a001b5403857972226d | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage13CSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13d-smoke.sh | SHA256: e40ec53d4bf0db7fe4a0c516f2e713f1c5bfb4fb1db5bebeaa5f13283621920c | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage13DSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13e-smoke.sh | SHA256: c2b3c1d17038eb41239f78ea2972dd7b5174e3db148928deb95840f5f6c5e1ae | BYTES: 239 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage13ESmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage13f-regression.py | SHA256: fd1dc40c0b312f110f4fbd3bd9088a9a01749b53ffeeb2311e35fc6452a8882a | BYTES: 4520 =====
+#!/usr/bin/env python3
+"""Frozen historical group plan with isolated binaries and explicit results."""
+import argparse, concurrent.futures, hashlib, json, os, pathlib, re, signal, subprocess, tempfile, time
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser()
+parser.add_argument('--out', required=True, type=pathlib.Path)
+parser.add_argument('--jobs', type=int, default=3, choices=range(1,5))
+parser.add_argument('--plan', type=pathlib.Path, default=root/'Tests/stage13f-regression-plan.json')
+parser.add_argument('--limit', type=int, default=None)
+parser.add_argument('--offset', type=int, default=0)
+for option, default in [('compile-timeout', 100), ('run-timeout', 100), ('script-timeout', 180)]:
+    parser.add_argument('--'+option, type=int, default=default, choices=range(1,901), metavar='SECONDS')
+args = parser.parse_args()
+plan_bytes = args.plan.read_bytes()
+plan = json.loads(plan_bytes)
+if not isinstance(plan, dict) or not all(
+    re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) and name not in {"run", "summary"}
+    and isinstance(command, list) and command and all(isinstance(part, str) and part for part in command)
+    for name, command in plan.items()
+): parser.error("invalid regression plan")
+if args.offset < 0 or (args.limit is not None and args.limit < 1): parser.error('invalid regression range')
+selected = list(plan.items())[args.offset:None if args.limit is None else args.offset+args.limit]
+if not selected: parser.error('empty regression selection')
+# Refuse previous/partial result directories; exclusive creation also prevents
+# concurrent invocations from accidentally mixing evidence in an empty directory.
+args.out.mkdir(parents=True, exist_ok=True)
+if any(args.out.iterdir()): parser.error('output directory must be empty; use a new directory')
+try:
+    with (args.out/'run.json').open('x') as metadata:
+        json.dump({'plan_sha256': hashlib.sha256(plan_bytes).hexdigest(),
+                   'selected': [name for name, _ in selected], 'jobs': args.jobs,
+                   'timeouts': {'compile': args.compile_timeout, 'run': args.run_timeout, 'script': args.script_timeout}} , metadata)
+        metadata.write('\n')
+except FileExistsError:
+    parser.error('output directory already claimed')
+def atomic_json(path, value):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, prefix='.'+path.name+'-', delete=False) as f:
+        json.dump(value,f); f.write('\n'); temporary=pathlib.Path(f.name)
+    os.replace(temporary,path)
+def run(command, log, timeout):
+    with subprocess.Popen(command,cwd=root,stdout=log,stderr=subprocess.STDOUT,start_new_session=True) as proc:
+        try: rc=proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid,signal.SIGKILL); proc.wait(); raise
+        if rc: raise subprocess.CalledProcessError(rc,command)
+def group(item):
+    name, command = item
+    start = time.monotonic()
+    result = {'name': name, 'status': 'not_completed'}
+    with tempfile.TemporaryDirectory(prefix='lb13f-') as tmp, (args.out/(name+'.log')).open('w') as log:
+        log.write(repr(command)+'\n'); log.flush()
+        try:
+            if command[0] == 'swiftc':
+                binary = str(pathlib.Path(tmp)/'smoke')
+                run(command+['-o',binary],log,args.compile_timeout)
+                run([binary]+(["11V"] if name=="Stage11VMix" else []),log,args.run_timeout)
+            else: run(command,log,args.script_timeout)
+            result['status']='passed'
+        except subprocess.TimeoutExpired: result['status']='timeout'
+        except subprocess.CalledProcessError as e: result.update(status='failed',returncode=e.returncode)
+        except OSError as e: result.update(status='error',detail=str(e))
+        result['seconds']=round(time.monotonic()-start,2)
+        log.write('\nRESULT '+json.dumps(result)+'\n')
+    atomic_json(args.out/(name+'.json'),result)
+    return result
+with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+    futures = [pool.submit(group, item) for item in selected]
+    results = []
+    for f in concurrent.futures.as_completed(futures):
+        results.append(f.result()); print(json.dumps(results[-1]),flush=True)
+complete = len(results) == len(selected) and all(r['status']=='passed' for r in results)
+atomic_json(args.out/'summary.json', {'complete': complete, 'selected': len(selected),
+    'passed': sum(r['status']=='passed' for r in results), 'results': results})
+raise SystemExit(not complete)
+
+===== END FILE: Tests/run-stage13f-regression.py =====
+
+===== BEGIN FILE: Tests/run-stage13f-smoke.sh | SHA256: ee87cfcdfe560a1c3332205cee9beaba6c3e27a243b624b80927f1ccba6fbe2c | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage13FSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage13f-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage14a-smoke.sh | SHA256: e6c00aabb7aeb9c43acee1664d6d4ba16fc1133ebd1e46b55b31235667995675 | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage14ASmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage14a-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage14b-smoke.sh | SHA256: 7eaddcc2d21fd824d2bf8936c356a80ae6aa9fd1a5fc87d1614d1e1403841b24 | BYTES: 271 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage14BSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage14b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage14c-smoke.sh | SHA256: 5568bcb0c025a2bc5658d0133ad5b403a24516bea108f65f16437ff43f030999 | BYTES: 935 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Extract the exact production controller, substituting only Apple platform
+# imports with mock declarations. No UI, real microphone, or network runs.
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage14CSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/controller-smoke"
+"$work/controller-smoke"
+
+===== END FILE: Tests/run-stage14c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage14d-smoke.sh | SHA256: 5a7fe2a3a1b8150ec0770f3268957b7f31f6a38495f09e3baece86891eb0b372 | BYTES: 239 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage14DSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage14d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage14e-smoke.sh | SHA256: 41e4c7511d76770634ca934b8fc54068c4a415a9f2b2364cf73bd5d37dd1e5d0 | BYTES: 1475 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage14ESmoke.swift -o "$work/smoke"
+"$work/smoke"
+# Static wiring checks are not a SwiftUI runtime test.
+python3 - <<'PY'
+from pathlib import Path
+s = Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
+p = s[s.index('@MainActor struct TextTranslationPage:'):s.index('@MainActor struct InterpreterView:')]
+assert 'Binding(get: { selection == 0 && !showScreenTranslation }' in s
+assert 'visible && !showOffline && !showMediaTranslation && comparison == nil' in p
+assert 'captured.canAutomaticallySubmit(current: requestContext' in p and p.count('captured.canAutomaticallySubmit(current: requestContext') == 2
+assert 'guard accepts(captured, id: id), phase == .active else { return }' in p
+assert 'guard accepts(captured, id: id) else { return }\n        result = translated' in p
+assert 'if accepts(captured, id: id) && streamPreview != value' in p
+assert 'if accepts(captured, id: id) { progress' in p
+assert 'if accepts(captured, id: id) { self.error' in p
+assert 'guard let captured = confirmationContext, captured.permits(current: requestContext' in p
+assert '.onChange(of: pageAvailable)' in p and '.onChange(of: store.current)' in p
+assert 'cancelAutomatic(); focused = false; speech.stopPlayback()' in p
+print('PASS Stage14E: 11 static view wiring checks (not runtime UI)')
+PY
+
+===== END FILE: Tests/run-stage14e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage15c-smoke.sh | SHA256: 75bdcb7e67282ba641dc863085975775cf65258c5941389fb850d8ac3296af84 | BYTES: 3167 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage15CSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s = Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
+a = s[s.index('@MainActor struct InterpreterView:'):s.index('struct TextInputView:')]
+p = Path('LinguaBridge/ScreenshotTools.swift').read_text()
+p = p[p.index('@MainActor struct ScreenshotView:'):p.index('struct ShortcutGuideView:')]
+checks = {
+ 'photo tab excludes root screen modal': 'selection == 1 && !showScreenTranslation' in s,
+ 'interpreter tab excludes root screen modal': 'selection == 2 && !showScreenTranslation' in s,
+ 'manual inbox not selected during root modal': 'else if !showScreenTranslation && ScreenshotInbox.hasImage' in s,
+ 'manual inbox recovered on dismiss': 'onDismiss: {\n        if ScreenshotInbox.hasImage { selection = 1 }' in s,
+ 'interpreter explicit visibility shutdown': '.onChange(of: visible) { _, available in if !available { leaveInterpreter() } }' in a,
+ 'interpreter disappear shutdown': '.onDisappear { leaveInterpreter() }' in a,
+ 'interpreter visible draft preserved': 'if !continuous && speech.recording' in a and 'preserveDraft(); stopContinuous(); speech.stopPlayback()' in a,
+ 'interpreter auto-submit gated': a.count('active: visible && scenePhase == .active && sheet == nil') == 2,
+ 'interpreter final and preview gated': 'guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id' in a and 'guard visible, scenePhase != .background, requestID == id, offline == appleOffline, !Task.isCancelled' in a,
+ 'photo inbox active visibility guard': 'guard available, scenePhase == .active, !busy, photo == nil,' in p and '!showCamera, !showLiveCamera, !showOffline, !shareOverlay, !fullPreview else { return }' in p and 'try ScreenshotInbox.peek()' in p and 'try ScreenshotInbox.acknowledge(ticket)' in p,
+ 'photo foreground retry': 'else if phase == .active && visible { receive() }' in p,
+ 'photo visibility cancel': '.onChange(of: visible) { _, value in if value { receive() } else { cancel() } }' in p,
+ 'photo provider and language cancel': '.onChange(of: languagePair) { _, _ in cancel()' in p and '.onChange(of: store.current) { _, _ in cancel()' in p,
+ 'photo result request check before publish': 'context.permits(current: translationContext(positioned: context.positioned), available: available)' in p and 'guard acceptsTranslation(context, id: id) else { return }\n        guard KeyStore.matches(key, provider: p)' in p and p.index('guard KeyStore.matches(key, provider: p)') < p.index('let t: String'),
+ 'positioned input checked': 'source == lines.map(\\.text).joined(separator: "\\n") else' in p,
+ 'positioned output checked': 'guard source == captured.map(\\.text).joined(separator: "\\n") else { return }' in p,
+}
+for label, ok in checks.items():
+    assert ok, label
+print(f'PASS Stage15C: {len(checks)} static UI wiring checks (not runtime UI)')
+PY
+
+===== END FILE: Tests/run-stage15c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16b-smoke.sh | SHA256: ea405aecaac709a8ddd8e27f3ab2c88a28d90dcf6c4f8f7dff49832223b64804 | BYTES: 225 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/Build110Stage16BSmoke.swift -o "$work/stage16b"
+"$work/stage16b"
+
+===== END FILE: Tests/run-stage16b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16b2-smoke.sh | SHA256: a778f4518a7db16aa6ead0482c745060bd69d1f01aaa1b20537d2883576700fc | BYTES: 228 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/Build110Stage16B2Smoke.swift -o "$work/stage16b2"
+"$work/stage16b2"
+
+===== END FILE: Tests/run-stage16b2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16b3-smoke.sh | SHA256: 46b4da261def20a587c52fff204291048c80ed0b9fa4737a28de6c93d4eef02b | BYTES: 228 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift Tests/Build110Stage16B3Smoke.swift -o "$work/stage16b3"
+"$work/stage16b3"
+
+===== END FILE: Tests/run-stage16b3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16c1-smoke.sh | SHA256: 0c0290e50587e171a1410bc1b5c96e14c6b69e1ea484d40903757d3b1f65bcd0 | BYTES: 285 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PhraseTools.swift LinguaBridge/Backup.swift Tests/Build110Stage16C1Smoke.swift -o "$work/stage16c1"
+"$work/stage16c1"
+
+===== END FILE: Tests/run-stage16c1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16c2-smoke.sh | SHA256: c315ee21992ed72044b5f50c95894b10161e7f7e74e216717a1e425cac4b8630 | BYTES: 317 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PhraseTools.swift LinguaBridge/Backup.swift LinguaBridge/HistoryTools.swift Tests/Build110Stage16C2Smoke.swift -o "$work/stage16c2"
+"$work/stage16c2"
+
+===== END FILE: Tests/run-stage16c2-smoke.sh =====

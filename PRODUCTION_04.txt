@@ -1,0 +1,2017 @@
+
+===== BEGIN FILE: LinguaBridge/LinguaBridgeApp.swift | SHA256: f9b9f1e7ea3fc4dc63f2a12501d6341e3a7da981f7519d40a40ab7886e0f6b2f | BYTES: 107079 =====
+import AVFoundation
+import Combine
+import PhotosUI
+import NaturalLanguage
+import SwiftUI
+import UIKit
+
+struct Language: Identifiable, Hashable {
+  let id: String
+  let name: String
+  let english: String
+  static let all: [Language] = [
+    .init(id: "zh-CN", name: "简体中文", english: "Simplified Chinese"),
+    .init(id: "it-IT", name: "意大利语", english: "Italian"),
+    .init(id: "en-US", name: "英语", english: "English"),
+    .init(id: "zh-TW", name: "繁體中文", english: "Traditional Chinese"),
+    .init(id: "fr-FR", name: "法语", english: "French"),
+    .init(id: "de-DE", name: "德语", english: "German"),
+    .init(id: "es-ES", name: "西班牙语", english: "Spanish"),
+    .init(id: "pt-PT", name: "葡萄牙语", english: "Portuguese"),
+    .init(id: "ja-JP", name: "日语", english: "Japanese"),
+    .init(id: "ko-KR", name: "韩语", english: "Korean"),
+    .init(id: "ar-SA", name: "阿拉伯语", english: "Arabic"),
+    .init(id: "ur-PK", name: "乌尔都语", english: "Urdu"),
+    .init(id: "ru-RU", name: "俄语", english: "Russian"),
+  ]
+}
+// Heuristic only: proper names, mixed-language text and localized numeric forms can differ.
+enum TranslationReview {
+  static func warning(source: String, translation: String, target: Language) -> String {
+    var notices: [String] = []
+    if translation.count >= 20 {
+      let recognizer = NLLanguageRecognizer()
+      recognizer.processString(String(translation.prefix(500)))
+      if let found = recognizer.dominantLanguage,
+        recognizer.languageHypotheses(withMaximum: 1)[found, default: 0] >= 0.9 {
+        let expected = target.id.split(separator: "-").first
+        let actual = found.rawValue.split(separator: "-").first
+        if let expected, let actual, expected != actual { notices.append("译文语言可能不符") }
+      }
+    }
+    // Compare complete numeric runs without reformatting or changing the output.
+    func digitRuns(_ text: String) -> [String] {
+      text.split(whereSeparator: { character in
+        guard let value = character.asciiValue else { return true }
+        return !(48...57).contains(value)
+      }).map(String.init).sorted()
+    }
+    let originalNumbers = digitRuns(source)
+    let translatedNumbers = digitRuns(translation)
+    if !originalNumbers.isEmpty && originalNumbers != translatedNumbers {
+      notices.append("数字或数字格式可能变化")
+    }
+    return notices.isEmpty ? "" : notices.joined(separator: "；") + "，请核对（仅提示，不代表一定有误）。"
+  }
+}
+@MainActor final class Store: ObservableObject {
+  // Transient only: drafts survive tab reconstruction but are not written to disk or backups.
+  var interpreterDrafts: [String: String] = [:]
+  @Published private var configuration: ConfigurationSnapshot
+  @Published private(set) var credentialRevision = UUID()
+  var phrases: [SavedPhrase] {
+    get { configuration.phrases }
+    set { _ = applyConfiguration(providers: providers, favorites: favorites, phrases: newValue) }
+  }
+  func savePhrase(_ draft: SavedPhrase, expected: SavedPhrase?) -> Result<Void, PhraseBookMutation.Failure> {
+    PhraseBookMutation.save(draft, expected: expected, current: phrases) {
+      applyConfiguration(providers: providers, favorites: favorites, phrases: $0)
+    }
+  }
+  func deletePhrase(_ expected: SavedPhrase) -> Result<Void, PhraseBookMutation.Failure> {
+    PhraseBookMutation.delete(expected, current: phrases) {
+      applyConfiguration(providers: providers, favorites: favorites, phrases: $0)
+    }
+  }
+  var favorites: [String: [String]] {
+    get { configuration.favorites }
+    set { _ = applyConfiguration(providers: providers, favorites: newValue, phrases: phrases) }
+  }
+  @Published private(set) var configurationError = ""
+  @Published private(set) var configurationCheckpointWarning = ""
+  @Published private(set) var modelMigrationNotices: [String] = []
+  private var unreadableKeys = Set<String>()
+  var configurationWritable: Bool { unreadableKeys.isEmpty }
+  func toggleFavorite(_ model: String, provider: UUID) {
+    guard configurationWritable else { return }
+    let m = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !m.isEmpty, m.count <= 250 else { return }
+    let k = provider.uuidString
+    var list = favorites[k] ?? []
+    if list.contains(m) { list.removeAll { $0 == m } } else if list.count < 200 { list.append(m) }
+    favorites[k] = list
+  }
+  var providers: [Provider] {
+    get { configuration.providers }
+    set { _ = applyConfiguration(providers: newValue, favorites: favorites, phrases: phrases) }
+  }
+  @Published var active: UUID {
+    didSet { if configurationWritable { UserDefaults.standard.set(active.uuidString, forKey: "active") } }
+  }
+  @Published var storageError = ""
+  // Fail closed until the initial load succeeds; never overwrite unreadable history.
+  private var historyReadable = false
+  @Published private(set) var history: [Entry]
+  @Published private(set) var historyFailureID = UUID()
+  @Published private(set) var historyFailureMessage = ""
+  private func historyFailure(_ message: String) {
+    storageError = message
+    historyFailureMessage = message
+    historyFailureID = UUID()
+  }
+  @Published private(set) var pendingHistoryWrites = 0
+  private var historyTail: Task<Bool, Never>?
+  // Queue mutations, not stale snapshots. Each transformation sees the last
+  // confirmed committed state; a failed write cannot publish speculative data.
+  @discardableResult private func enqueueHistory(_ change: @escaping @MainActor ([Entry]) throws -> [Entry]) -> Task<Bool, Never> {
+    guard pendingHistoryWrites < 32 else {
+      historyFailure("历史保存队列已满，本次未保存。请等待现有写入完成后重试或手动导出。")
+      return Task { false }
+    }
+    let previousTask = historyTail
+    pendingHistoryWrites += 1
+    let task = Task { @MainActor in
+      _ = await previousTask?.value
+      defer {
+        pendingHistoryWrites -= 1
+        if pendingHistoryWrites == 0 { historyTail = nil }
+      }
+      do { return await commitHistory(try change(history)) }
+      catch {
+        historyFailure("历史未保存，原有记录已保留。\(error.localizedDescription)")
+        return false
+      }
+    }
+    historyTail = task
+    return task
+  }
+  // Publish only after the atomic disk write succeeds. Never erase unreadable data.
+  @discardableResult private func commitHistory(_ next: [Entry]) async -> Bool {
+    guard historyReadable else {
+      historyFailure("历史文件不可读，本次操作未保存，旧数据未删除；请解锁后重启再试。")
+      return false
+    }
+    do {
+      history = try await HistoryIO.shared.commit(next, previous: history)
+      storageError = ""
+      return true
+    } catch is HistoryConflictError {
+      historyReadable = false
+      historyFailure("历史文件已变化或无法读取，本次操作未保存；请在设置中重新读取历史。")
+      return false
+    } catch {
+      historyFailure("历史未保存，原有记录已保留。\((error is AppError || error is HistoryValidationError) ? error.localizedDescription : "请检查储存空间或解锁后重试。")")
+      return false
+    }
+  }
+  @Published var autoSpeak: Bool {
+    didSet { UserDefaults.standard.set(autoSpeak, forKey: "autoSpeak") }
+  }
+  @Published var keepHistory: Bool {
+    didSet { UserDefaults.standard.set(keepHistory, forKey: "keepHistory") }
+  }
+  init() {
+    let loadedConfiguration = Result { try Self.loadConfiguration() }
+    let original = (try? loadedConfiguration.get()) ?? .starter
+    let p = original.providers
+    let initial = (p.isEmpty ? Provider.presets : p).map { $0.migratingRetiredModel() }
+    configuration = original
+    let savedID = UUID(uuidString: UserDefaults.standard.string(forKey: "active") ?? "")
+    active = initial.first(where: { $0.id == savedID })?.id ?? initial[0].id
+    let loaded = Result {
+      try HistoryTools.load(in: .shared)
+    }
+    history = (try? loaded.get()) ?? []
+    autoSpeak = UserDefaults.standard.object(forKey: "autoSpeak") as? Bool ?? true
+    keepHistory = UserDefaults.standard.object(forKey: "keepHistory") as? Bool ?? true
+    modelMigrationNotices = Array(Set(p.compactMap { $0.modelMigrationNotice })).sorted()
+    if case .failure = loaded {
+      historyReadable = false
+      historyFailure("历史文件读取或迁移失败，旧数据未删除；本次不会覆盖历史文件。")
+    } else {
+      historyReadable = true
+    }
+    if case .failure = loadedConfiguration {
+      unreadableKeys.insert(ConfigurationSnapshot.key)
+      configurationError = "配置无法读取或迁移，原始数据已保留。本次配置修改不会保存，请检查储存空间或解锁后重新启动。"
+    } else {
+      var migrated = original.favorites
+      for p in initial {
+        if let ids = migrated[p.id.uuidString] { migrated[p.id.uuidString] = p.migratedFavorites(ids) }
+      }
+      _ = applyConfiguration(providers: initial, favorites: migrated, phrases: original.phrases)
+      UserDefaults.standard.set(active.uuidString, forKey: "active")
+    }
+  }
+  private static func loadConfiguration() throws -> ConfigurationSnapshot {
+    try ConfigurationCredentialTransaction.recover(in: .shared, applied: { intent in
+      try KeyStore.transactionApplied(providerID: intent.providerID, transactionID: intent.id, clears: intent.clears)
+    }) ?? ConfigurationSnapshot.load(from: .shared)
+  }
+  func refreshConfigurationCheckpoint() {
+    guard configurationWritable else { return }
+    do { try ConfigurationRecovery.checkpoint(configuration, in: .shared); configurationCheckpointWarning = "" }
+    catch { configurationCheckpointWarning = "本地配置恢复副本未更新，当前正式配置未因此回滚；请检查储存空间后重试更新副本。" }
+  }
+  func configurationRecoveryCandidate() -> ConfigurationSnapshot? {
+    guard !configurationWritable else { return nil }
+    return try? ConfigurationRecovery.candidate(in: .shared)
+  }
+  var configurationRecoveryArchives: [URL] {
+    LocalJSONStorage.shared.recoveryArchives(key: ConfigurationSnapshot.key) +
+      LocalJSONStorage.shared.recoveryArchives(key: ConfigurationSnapshot.recoveryKey)
+  }
+  var credentialRecoveryArchives: [URL] {
+    LocalJSONStorage.shared.recoveryArchives(key: ConfigurationCredentialIntent.storageKey) +
+      LocalJSONStorage.shared.recoveryArchives(key: ConfigurationCredentialIntent.mirrorKey)
+  }
+  func credentialResetCandidate() -> ConfigurationSnapshot? {
+    guard !configurationWritable else { return nil }
+    return try? ConfigurationCredentialTransaction.unrecoverableCandidate(in: .shared)
+  }
+  @discardableResult func resetDamagedCredentialIdentity(_ expected: ConfigurationSnapshot) -> Bool {
+    guard !configurationWritable else { return false }
+    do {
+      _ = try ConfigurationCredentialTransaction.resetUnrecoverable(expected, in: .shared)
+      retryUnreadableConfiguration()
+      return configurationWritable
+    } catch { configurationError = "密钥身份恢复未完成：请核对设备解锁及储存空间；原始文件已尽可能保留，请勿卸载 App。"; return false }
+  }
+  @discardableResult func restoreConfigurationCheckpoint(_ expected: ConfigurationSnapshot) -> Bool {
+    guard !configurationWritable else { return false }
+    do {
+      _ = try ConfigurationRecovery.restore(expected, in: .shared)
+      retryUnreadableConfiguration()
+      return configurationWritable
+    } catch { configurationError = "恢复未完成：请确认副本有效、正式文件确实损坏且不存在密钥事务。原始文件未被直接删除。"; return false }
+  }
+  @discardableResult func restoreConfigurationExport(_ backup: ConfigurationBackup) -> Bool {
+    guard !configurationWritable else { return false }
+    do {
+      _ = try ConfigurationRecovery.restoreFromExport(backup, in: .shared)
+      retryUnreadableConfiguration()
+      return configurationWritable
+    } catch { configurationError = "备份恢复未完成：请核对文件、设备解锁及密钥事务状态，原始数据未被直接删除。"; return false }
+  }
+  var needsHistoryRecovery: Bool { !historyReadable }
+  var historyRecoveryArchives: [URL] { LocalJSONStorage.shared.recoveryArchives(key: "history") }
+  func deleteHistoryRecoveryArchives() -> Bool {
+    do { try LocalJSONStorage.shared.deleteRecoveryArchives(key: "history"); return true }
+    catch { return false }
+  }
+  @discardableResult func archiveDamagedHistory() -> Bool {
+    guard pendingHistoryWrites == 0, !historyReadable else { return false }
+    do {
+      _ = try HistoryTools.archiveInvalidCanonical(in: .shared)
+      historyReadable = true; history = []; storageError = ""
+      return true
+    } catch {
+      historyFailure("未能确认并隔离损坏历史，原始数据未覆盖。请解锁设备、检查储存空间或先重新读取。")
+      return false
+    }
+  }
+
+  // Retry only unreadable stores. Never reset, overwrite or silently use stale data.
+  func retryUnreadableConfiguration() {
+    guard !configurationWritable else { return }
+    do {
+      let original = try Self.loadConfiguration()
+      let migrated = original.providers.map { $0.migratingRetiredModel() }
+      var favorites = original.favorites
+      for p in migrated {
+        if let models = favorites[p.id.uuidString] { favorites[p.id.uuidString] = p.migratedFavorites(models) }
+      }
+      let next = ConfigurationSnapshot(providers: migrated, favorites: favorites, phrases: original.phrases)
+      if next != original { _ = try next.persisted(in: .shared) }
+      let previous = UUID(uuidString: UserDefaults.standard.string(forKey: "active") ?? "")
+      unreadableKeys.remove(ConfigurationSnapshot.key)
+      configuration = next
+      credentialRevision = UUID()
+      if let first = migrated.first { active = migrated.first(where: { $0.id == previous })?.id ?? first.id }
+      modelMigrationNotices = Array(Set(original.providers.compactMap { $0.modelMigrationNotice })).sorted()
+      configurationError = ""
+      refreshConfigurationCheckpoint()
+    } catch { configurationError = "配置仍无法读取，原始数据未覆盖。请检查设备解锁及储存空间；不要卸载 App。" }
+  }
+  func retryUnreadableHistory() {
+    guard pendingHistoryWrites == 0, !historyReadable else { return }
+    do {
+      let recovered = try HistoryTools.load(in: .shared)
+      historyReadable = true; history = recovered; storageError = ""
+    } catch { historyFailure("历史仍无法读取，原始记录未覆盖。请检查设备解锁及储存空间；不要卸载 App。") }
+  }
+  var current: Provider { providers.first { $0.id == active } ?? providers.first ?? Provider.presets[0] }
+  // Publish one snapshot only after its atomic write succeeds. No partial UI changes.
+  @discardableResult func applyConfiguration(providers: [Provider], favorites: [String: [String]], phrases: [SavedPhrase], credentialEdit: ConfigurationCredentialEdit? = nil) -> Bool {
+    guard configurationWritable else { return false }
+    let next = ConfigurationSnapshot(providers: providers, favorites: favorites, phrases: phrases)
+    if let edit = credentialEdit {
+      // A failed attempt can also leave the vault uncertain; invalidate old requests.
+      defer { credentialRevision = UUID() }
+      var vaultMutationAttempted = false
+      do {
+        let committed = try ConfigurationCredentialTransaction.commit(previous: configuration, next: next, edit: edit, in: .shared,
+          mutate: { edit, id in
+            vaultMutationAttempted = true
+            try KeyStore.set(edit.value, edit.provider, transactionID: id)
+          },
+          applied: { intent in try KeyStore.transactionApplied(providerID: intent.providerID, transactionID: intent.id, clears: intent.clears) })
+        if committed { configuration = next; configurationError = ""; refreshConfigurationCheckpoint(); return true }
+        configurationError = "钥匙串操作未完成，旧配置已保留。请解锁设备后重试。"
+      } catch {
+        // Do not publish a guessed result or permit another edit to overtake it.
+        if ConfigurationCredentialTransaction.canRetryWithoutRecovery(previous: configuration,
+          in: .shared, vaultMutationAttempted: vaultMutationAttempted) {
+          configurationError = "密钥或配置未能保存，原配置未变更。请检查输入、设备解锁及储存空间后重试。"
+        } else {
+          unreadableKeys.insert(ConfigurationSnapshot.key)
+          configurationError = "密钥事务或正式配置无法确认，已暂停配置修改及密钥使用。请解锁设备后在设置中重新读取配置。"
+        }
+      }
+      return false
+    }
+    do {
+      configuration = try LocalJSONStorage.shared.withTransaction {
+        // A thrown read error must also enter the recovery state, not just a mismatch.
+        do {
+          guard !(try LocalJSONStorage.shared.hasPendingCredentialIntent()),
+            try LocalJSONStorage.shared.existing(ConfigurationSnapshot.self, key: ConfigurationSnapshot.key,
+              maximumBytes: ConfigurationSnapshot.maximumBytes) == configuration
+          else { throw AppError(message: "配置已变化，请重新读取") }
+        } catch {
+          unreadableKeys.insert(ConfigurationSnapshot.key)
+          throw error
+        }
+        return try next.persisted(in: .shared)
+      }
+      configurationError = ""; refreshConfigurationCheckpoint(); return true
+    } catch {
+      configurationError = configurationWritable ? "配置保存失败，原有配置及密钥未变更；请检查储存空间或解锁后重试。" : "配置已变化，请在设置中重新读取配置。"
+      return false
+    }
+  }
+  @discardableResult func update(_ raw: Provider, activate: Bool = false, credentialEdit: ConfigurationCredentialEdit? = nil) -> Bool {
+    guard configurationWritable else { return false }
+    let p = raw.migratingRetiredModel()
+    var nextFavorites = favorites
+    if let ids = nextFavorites[p.id.uuidString] { nextFavorites[p.id.uuidString] = p.migratedFavorites(ids) }
+    var nextProviders = providers
+    if let i = nextProviders.firstIndex(where: { $0.id == p.id }) { nextProviders[i] = p }
+    else { nextProviders.append(p) }
+    guard applyConfiguration(providers: nextProviders, favorites: nextFavorites, phrases: phrases, credentialEdit: credentialEdit) else { return false }
+    if let notice = raw.modelMigrationNotice, !modelMigrationNotices.contains(notice) {
+      modelMigrationNotices.append(notice)
+      modelMigrationNotices = Array(modelMigrationNotices.suffix(50))
+    }
+    if activate { active = p.id }
+    return true
+  }
+  func record(_ e: Entry) {
+    if keepHistory { _ = enqueueHistory { try HistoryTools.mergingNew([e], into: $0) } }
+  }
+  // Persist the whole live history batch atomically; failed saves leave the pending entries available.
+  func recordBatch(_ entries: [Entry]) async -> Bool {
+    guard keepHistory else { return false }
+    return await enqueueHistory { try HistoryTools.mergingNew(entries, into: $0) }.value
+  }
+  func recordMediaEntry(_ entry: Entry) async -> Bool {
+    guard keepHistory else { return false }
+    return await enqueueHistory { current in
+      if let index = current.firstIndex(where: { $0.id == entry.id }) {
+        var updated = current, replacement = entry
+        replacement.date = current[index].date; replacement.starred = current[index].starred
+        updated[index] = replacement
+        return updated
+      }
+      return try HistoryTools.mergingNew([entry], into: current)
+    }.value
+  }
+  func toggleEntry(_ id: UUID) {
+    _ = enqueueHistory { current in
+      guard let i = current.firstIndex(where: { $0.id == id }) else { return current }
+      var updated = current
+      updated[i].starred = updated[i].starred != true
+      return HistoryTools.retaining(updated)
+    }
+  }
+  @discardableResult func removeEntries(_ ids: Set<UUID>) async -> Bool {
+    guard !ids.isEmpty else { return true }
+    return await enqueueHistory { HistoryTools.deleting($0, ids: ids) }.value
+  }
+  @discardableResult func clearHistory() async -> Bool { await enqueueHistory { _ in [] }.value }
+  private func protectedCredentialIDs() throws -> Set<UUID> {
+    let storage = LocalJSONStorage.shared
+    guard configurationWritable, !(try storage.hasPendingCredentialIntent()),
+      let current = try storage.existing(ConfigurationSnapshot.self, key: ConfigurationSnapshot.key,
+        maximumBytes: ConfigurationSnapshot.maximumBytes), current == configuration else {
+      throw AppError(message: "正式配置尚未确认，请先恢复配置")
+    }
+    try current.validateFields()
+    var ids = Set(current.providers.map(\.id))
+    if try storage.filePresent(key: ConfigurationSnapshot.recoveryKey) {
+      let checkpoint = try ConfigurationRecovery.candidate(in: storage)
+      ids.formUnion(checkpoint.providers.map(\.id))
+    }
+    return ids
+  }
+  func orphanCredentialIDs() throws -> Set<UUID> {
+    try LocalJSONStorage.shared.withTransaction { try KeyStore.orphanIDs(protecting: protectedCredentialIDs()) }
+  }
+  func deleteOrphanCredentials(_ expected: Set<UUID>) throws -> Int {
+    try LocalJSONStorage.shared.withTransaction { try KeyStore.deleteOrphans(expected, protecting: protectedCredentialIDs()) }
+  }
+
+}
+@main @MainActor struct LinguaBridgeApp: App {
+  @StateObject private var store = Store()
+  init() { AutoTranslatePreference.migrate() }
+  var body: some Scene { WindowGroup { MainTabs().environmentObject(store) } }
+}
+// Independent tabs share the same provider configuration, history and Keychain.
+@MainActor struct MainTabs: View {
+  @EnvironmentObject private var store: Store
+  @State private var startupError = ""
+  @AppStorage("appearanceV092") private var appearance = "system"
+  @AppStorage("fontSize") private var fontSize = 23.0
+  @AppStorage("localLanguage") private var localID = "zh-CN"
+  @AppStorage("remoteLanguage") private var remoteID = "it-IT"
+  @Environment(\.scenePhase) private var phase
+  @State private var selection = 0
+  @State private var showScreenTranslation = false
+  private var local: Language { Language.all.first { $0.id == localID } ?? Language.all[0] }
+  private var remote: Language { Language.all.first { $0.id == remoteID } ?? Language.all[1] }
+  private var scheme: ColorScheme? { appearance == "dark" ? .dark : (appearance == "system" ? nil : .light) }
+  var body: some View {
+    TabView(selection: $selection) {
+      TextTranslationPage(visible: Binding(get: { selection == 0 && !showScreenTranslation }, set: { _ in }), openScreen: { showScreenTranslation = true }).tabItem { Label("翻译", systemImage: "character.bubble") }.tag(0)
+      ScreenshotView(local: local, remote: remote, embedded: true, visible: Binding(get: { selection == 1 && !showScreenTranslation }, set: { _ in }))
+        .tabItem { Label("拍照", systemImage: "camera.fill") }.tag(1)
+      InterpreterView(visible: Binding(get: { selection == 2 && !showScreenTranslation }, set: { _ in })).tabItem { Label("同传", systemImage: "waveform") }.tag(2)
+      HistoryView(embedded: true).tabItem { Label("历史", systemImage: "clock.fill") }.tag(3)
+      SettingsView(fontSize: $fontSize, embedded: true).tabItem { Label("设置", systemImage: "gearshape.fill") }.tag(4)
+    }.tint(.indigo).preferredColorScheme(scheme)
+      .sheet(isPresented: $showScreenTranslation, onDismiss: {
+        if ScreenshotInbox.hasImage { selection = 1 }
+      }) { ScreenTranslationView().environmentObject(store) }
+      .onAppear { openScreenshotIfNeeded() }
+      .onChange(of: phase) { _, value in if value == .active { openScreenshotIfNeeded() } }
+      .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in openScreenshotIfNeeded() }
+      .onOpenURL { url in if url.scheme == "linguabridge", url.host == "screenshot" { selection = 1 } }
+      .onChange(of: store.historyFailureID, initial: true) { _, _ in if !store.historyFailureMessage.isEmpty { startupError = store.historyFailureMessage } }
+      .onChange(of: store.configurationError, initial: true) { _, value in if !value.isEmpty { startupError = value } }
+      .alert("数据保存提示", isPresented: Binding(get: { !startupError.isEmpty }, set: { if !$0 { startupError = "" } })) {
+        Button("好", role: .cancel) { startupError = "" }
+      } message: { Text(startupError) }
+  }
+  private func openScreenshotIfNeeded() {
+    if ScreenshotInbox.hasAutomaticImage { showScreenTranslation = true }
+    else if !showScreenTranslation && ScreenshotInbox.hasImage { selection = 1 }
+  }
+}
+
+@MainActor struct TextTranslationPage: View {
+  // Read through the parent state even inside an older asynchronous view closure.
+  @Binding private var visible: Bool
+  let openScreen: () -> Void
+  init(visible: Binding<Bool> = .constant(true), openScreen: @escaping () -> Void = {}) { self._visible = visible; self.openScreen = openScreen }
+  @EnvironmentObject private var store: Store
+  @Environment(\.scenePhase) private var phase
+  @StateObject private var speech = SpeechController()
+  @StateObject private var appleTranslator = AppleFeatureTranslator()
+  @AppStorage("textAppleOfflineV110") private var appleOffline = false
+  @State private var resultEngine = ""
+  @AppStorage("textSourceV092") private var sourceID = "auto"
+  @AppStorage("textTargetV092") private var targetID = "zh-CN"
+  @AppStorage("textStyleV092") private var style = "natural"
+  @AppStorage("translationPrompt") private var globalPrompt = ""
+  @AppStorage(TranslationPreferences.sceneKey) private var translationScene = "general"
+  @AppStorage(TranslationPreferences.glossaryKey) private var translationGlossary = ""
+  @AppStorage(AutoTranslatePreference.text) private var autoTranslate = true
+  @State private var autoTask: Task<Void, Never>?
+  @State private var autoID = UUID()
+  @State private var swapAutoSnapshot: TextTranslationSnapshot?
+  @FocusState private var focused: Bool
+  @State private var source = ""
+  @State private var result = ""
+  @State private var error = ""
+  @State private var progress = ""
+  @AppStorage("streamTranslationV103") private var streamTranslation = false
+  @State private var streamPreview = ""
+  @State private var qualityWarning = ""
+  @State private var sameLanguageConfirmation = false
+  @State private var confirmationContext: TextPageRequestContext?
+  @State private var operation = UUID()
+  @State private var task: Task<Void, Never>?
+  private struct ComparisonRequest: Identifiable {
+    let id = UUID()
+    let input: String
+    let sourceID: String
+    let from: Language
+    let to: Language
+  }
+  @State private var comparison: ComparisonRequest?
+  @State private var showOffline = false
+  @State private var showMediaTranslation = false
+  private var busy: Bool { task != nil }
+  private var from: Language? { Language.all.first { $0.id == sourceID } }
+  private var target: Language { Language.all.first { $0.id == targetID } ?? Language.all[0] }
+  private var snapshot: TextTranslationSnapshot { .init(input: source, sourceID: sourceID, targetID: targetID) }
+  private var cloudSettings: CloudTextSettings? {
+    appleOffline ? nil : .init(prompt: globalPrompt, style: style, scene: translationScene,
+      glossary: translationGlossary, credentialRevision: store.credentialRevision)
+  }
+  private var requestContext: TextPageRequestContext {
+    .init(snapshot: snapshot, provider: store.current, style: style, streaming: streamTranslation,
+      appleOffline: appleOffline, cloudSettings: cloudSettings)
+  }
+  private var pageAvailable: Bool { visible && !showOffline && !showMediaTranslation && comparison == nil }
+  private var canSend: Bool { pageAvailable && phase == .active && !busy && snapshot.hasText && (appleOffline || store.configurationWritable) }
+  private func accepts(_ captured: TextPageRequestContext, id: UUID) -> Bool {
+    operation == id && !Task.isCancelled && (captured.appleOffline || store.configurationWritable) && captured.permits(current: requestContext, available: pageAvailable && phase != .background)
+  }
+  @State private var detected: Language?
+  @State private var detectedInput = ""
+  private func detect(_ input: String) -> Language? {
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(String(input.prefix(500)))
+    guard let lang = recognizer.dominantLanguage else { return nil }
+    guard recognizer.languageHypotheses(withMaximum: 1)[lang, default: 0] >= 0.75 else { return nil }
+    if lang == .traditionalChinese { return Language.all.first { $0.id == "zh-TW" } }
+    if lang == .simplifiedChinese { return Language.all.first { $0.id == "zh-CN" } }
+    let code = lang.rawValue.split(separator: "-").first
+    return Language.all.first { $0.id.split(separator: "-").first == code }
+  }
+  private var resolvedSource: Language? { from ?? (detectedInput == source ? detected : nil) }
+  // Use the debounced result only for the exact text that was detected.
+  // If the user acts before detection completes, resolve once in the action, not in body.
+  private func openComparison() {
+    guard !busy, !result.isEmpty, !source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    let input = source
+    guard let lang = resolvedSource ?? detect(input) else {
+      error = "无法可靠识别原文语言，请手动选择原文语言后再进行多模型对比。"
+      return
+    }
+    guard lang.id != targetID else { error = "原文和目标语言相同，请选择其他语言后再对比。"; return }
+    cancelAutomatic(); focused = false; speech.stopPlayback()
+    comparison = ComparisonRequest(input: input, sourceID: sourceID, from: lang, to: target)
+  }
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 14) {
+        HStack {
+          Text("翻译").font(.largeTitle.bold())
+          Spacer()
+          Picker("翻译风格", selection: $style) {
+            Text("自然").tag("natural"); Text("正式").tag("formal"); Text("口语").tag("spoken")
+          }.pickerStyle(.menu).disabled(busy || appleOffline)
+        }.padding(.top, 8)
+        Picker("翻译引擎", selection: $appleOffline) {
+          Text("当前 AI 模型").tag(false)
+          Text("Apple 离线翻译").tag(true)
+        }.pickerStyle(.segmented).disabled(busy)
+        if appleOffline {
+          Text("使用已安装的 Apple 语言包；不使用云端提示词、流式输出或收费 API。未安装请打开下方语言包页面。")
+            .font(.caption).foregroundStyle(.secondary)
+        }
+        HStack {
+          Picker("原文语言", selection: $sourceID) {
+            Text("自动检测").tag("auto")
+            ForEach(Language.all.filter { $0.id != targetID }) { Text($0.name).tag($0.id) }
+          }.labelsHidden().frame(maxWidth: .infinity)
+          Button {
+            guard let actual = resolvedSource, actual.id != targetID else { return }
+            let previousTranslation = result
+            cancel(); speech.stopPlayback()
+            sourceID = targetID; targetID = actual.id
+            if !previousTranslation.isEmpty { source = previousTranslation; swapAutoSnapshot = snapshot }
+            else { swapAutoSnapshot = nil }
+            result = ""; resultEngine = ""
+          } label: { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
+            .disabled(resolvedSource == nil || resolvedSource?.id == targetID)
+          Picker("译文语言", selection: $targetID) {
+            ForEach(Language.all.filter { $0.id != sourceID }) { Text($0.name).tag($0.id) }
+          }.labelsHidden().frame(maxWidth: .infinity)
+        }.disabled(busy).padding(.vertical, 12).background(card, in: RoundedRectangle(cornerRadius: 16))
+        VStack(alignment: .leading, spacing: 10) {
+          Text("原文").font(.caption).foregroundStyle(.secondary)
+          ZStack(alignment: .topLeading) {
+            if source.isEmpty { Text("输入或粘贴要翻译的文字").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) }
+            TextEditor(text: $source).scrollContentBackground(.hidden).frame(minHeight: 140).focused($focused)
+          }
+          HStack {
+            PasteButton(payloadType: String.self) { values in
+              guard let value = values.first, !value.isEmpty else { return }
+              if source == value { if autoTranslate && result.isEmpty && !busy { scheduleAutomatic() } }
+              else { source = value }
+            }.labelStyle(.iconOnly).accessibilityLabel("粘贴")
+            Button { speakOriginal() } label: { Image(systemName: "speaker.wave.2").frame(minWidth: 44, minHeight: 44) }
+              .accessibilityLabel("朗读原文").disabled(source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button { cancel(); speech.stopPlayback(); source = ""; result = "" } label: { Image(systemName: "xmark").foregroundStyle(.secondary).frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("清空").disabled(source.isEmpty)
+            Spacer()
+            if busy { Button("取消") { cancel() }.buttonStyle(.bordered) }
+            else { Button("翻译") { submit() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(!canSend) }
+          }
+          Toggle("粘贴或输入后自动翻译", isOn: $autoTranslate).font(.footnote)
+          Toggle("流式文字翻译（实验）", isOn: $streamTranslation).font(.footnote).disabled(busy || appleOffline)
+          if streamTranslation && !appleOffline { Text("部分服务不支持流式接口；失败不自动重试。临时译文不会保存或朗读。") .font(.caption2).foregroundStyle(.secondary) }
+          if autoTranslate { Text(appleOffline ? "停止输入后自动使用 Apple 离线翻译。关闭后可手动翻译。" : "停止输入后自动提交，可能产生 API 费用。关闭后可手动翻译。")
+            .font(.caption2).foregroundStyle(.secondary) }
+        }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
+        if busy { ProgressView(progress.isEmpty ? "正在翻译…" : progress).font(.footnote) }
+        else if !progress.isEmpty { Text(progress).font(.caption).foregroundStyle(.orange) }
+        if busy && !streamPreview.isEmpty {
+          VStack(alignment: .leading, spacing: 6) {
+            Text("正在生成 · 未确认译文").font(.caption).foregroundStyle(.secondary)
+            Text(streamPreview).foregroundStyle(.secondary)
+          }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
+        }
+        if !result.isEmpty {
+          VStack(alignment: .leading, spacing: 12) {
+            Text(target.name + (resultEngine.isEmpty ? "" : " · " + resultEngine)).font(.caption).foregroundStyle(.secondary)
+            if !qualityWarning.isEmpty { Text(qualityWarning).font(.caption).foregroundStyle(.orange) }
+            Text(result).font(.title3).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+              Button { speech.error = ""; speech.speak(result, locale: target.id) } label: { Image(systemName: "speaker.wave.2").frame(minWidth: 44, minHeight: 44) }.accessibilityLabel("朗读译文")
+              Button { UIPasteboard.general.string = result } label: { Image(systemName: "doc.on.doc") }.accessibilityLabel("复制")
+              ShareLink(item: result) { Image(systemName: "square.and.arrow.up") }
+              Spacer()
+              Button("多模型对比") { openComparison() }.disabled(busy || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || resolvedSource?.id == targetID)
+            }.foregroundStyle(Color.indigo)
+          }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
+        }
+        Button { cancel(); speech.stopPlayback(); focused = false; showOffline = true } label: {
+          Label("Apple 语言包 / 独立离线翻译", systemImage: "iphone")
+        }.buttonStyle(.bordered).disabled(busy)
+        Button { cancel(); speech.stopPlayback(); focused = false; openScreen() } label: {
+          Label("屏幕翻译", systemImage: "viewfinder")
+        }.buttonStyle(.bordered).disabled(busy)
+        Button { cancel(); speech.stopPlayback(); focused = false; showMediaTranslation = true } label: {
+          Label("音视频翻译", systemImage: "film")
+        }.buttonStyle(.bordered).disabled(busy)
+        Menu {
+          ForEach(store.providers) { provider in
+            Section(provider.name) {
+              Button(provider.model.isEmpty ? "未配置模型" : provider.model) { store.active = provider.id; appleOffline = false }
+                .disabled(provider.model.isEmpty || provider.textModelIssue != nil)
+              ForEach((store.favorites[provider.id.uuidString] ?? []).filter { provider.mode != .gemini || Provider.geminiTextModelIssue($0) == nil }, id: \.self) { model in
+                Button(model) { var p = provider; p.model = model; store.update(p, activate: true); appleOffline = false }
+              }
+            }
+          }
+        } label: {
+          Label(appleOffline ? "切换到云端模型" : "\(store.current.name) · \(store.current.model.isEmpty ? "请在设置中选择模型" : store.current.model)", systemImage: "chevron.down.circle").font(.caption)
+        }.disabled(busy)
+        if !appleOffline, let issue = store.current.textModelIssue { Text(issue).font(.footnote).foregroundStyle(.orange) }
+      }.padding(16).frame(maxWidth: 850).frame(maxWidth: .infinity)
+    }.background { AppleFeatureTranslationHost(translator: appleTranslator) }.scrollDismissesKeyboard(.interactively)
+      .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+      .onChange(of: snapshot) { old, next in
+        let shouldTranslate = TextSnapshotTransition.shouldSchedule(old: old, next: next, confirmedSwap: swapAutoSnapshot)
+        swapAutoSnapshot = nil
+        cancel(); speech.stopPlayback(); result = ""; resultEngine = ""; qualityWarning = ""
+        if old.input != next.input { detected = nil; detectedInput = "" }
+        if shouldTranslate { scheduleAutomatic() }
+      }
+      .onChange(of: autoTranslate) { _, enabled in
+        if !enabled { cancelAutomatic() }
+        else if !busy && result.isEmpty { scheduleAutomatic() }
+      }
+      .onChange(of: speech.error) { _, message in if !message.isEmpty { error = message } }
+      .onChange(of: result) { _, value in qualityWarning = value.isEmpty ? "" : TranslationReview.warning(source: source, translation: value, target: target) }
+      .task(id: source) {
+        let input = source
+        do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+        if !Task.isCancelled && source == input { detected = detect(input); detectedInput = input }
+      }
+      .onChange(of: store.current) { _, _ in cancel(); speech.stopPlayback() }
+      .onChange(of: store.configurationWritable) { _, available in if !available && !appleOffline { cancel() } }
+      .onChange(of: appleOffline) { _, _ in cancel(); speech.stopPlayback() }
+      .onChange(of: style) { _, _ in cancel(); speech.stopPlayback() }
+      .onChange(of: cloudSettings) { _, _ in cancel(); speech.stopPlayback() }
+      .onChange(of: streamTranslation) { _, _ in cancel() }
+      .onChange(of: pageAvailable) { _, available in
+        if !available { focused = false; cancel(); speech.stopPlayback() }
+      }
+      .onChange(of: phase) { _, value in
+        if value == .background { focused = false; cancel(); speech.stopPlayback() }
+        else if value != .active { cancelAutomatic(); clearConfirmation() }
+      }
+      .onDisappear { focused = false; cancel(); speech.stopPlayback() }
+      .sheet(isPresented: $showMediaTranslation) { MediaTranslationView().environmentObject(store) }
+      .sheet(isPresented: $showOffline) {
+        OfflineTranslationView(initial: source, fromID: resolvedSource?.id ?? sourceID, toID: targetID).environmentObject(store)
+      }
+      .sheet(item: $comparison) { request in
+        CompareView(initial: request.input, from: request.from, to: request.to) { original, translated in
+          // Reject stale adoption after a source edit or a language change.
+          guard visible, phase == .active, source == request.input, sourceID == request.sourceID, targetID == request.to.id,
+            original.trimmingCharacters(in: .whitespacesAndNewlines) == request.input.trimmingCharacters(in: .whitespacesAndNewlines)
+          else { return false }
+          resultEngine = "对比选用译文"; result = translated
+          return true
+        }.environmentObject(store)
+      }
+      .confirmationDialog("检测到原文可能与目标语言相同。", isPresented: $sameLanguageConfirmation, titleVisibility: .visible) {
+        Button("仍然翻译") {
+          guard let captured = confirmationContext, captured.permits(current: requestContext, available: pageAvailable && phase == .active) else { clearConfirmation(); return }
+          clearConfirmation(); submit(allowSameLanguage: true)
+        }
+        Button("取消并修改语言", role: .cancel) { clearConfirmation() }
+      }
+      .alert("翻译提示", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+        Button("好", role: .cancel) { error = "" }
+      } message: { Text(error) }
+  }
+  private var card: Color { Color(uiColor: .secondarySystemGroupedBackground) }
+  private func cancelAutomatic() { autoID = UUID(); autoTask?.cancel(); autoTask = nil }
+  private func clearConfirmation() { sameLanguageConfirmation = false; confirmationContext = nil }
+  private func cancel() { cancelAutomatic(); clearConfirmation(); operation = UUID(); task?.cancel(); appleTranslator.cancel(); task = nil; progress = ""; streamPreview = "" }
+  private func scheduleAutomatic() {
+    cancelAutomatic()
+    let captured = requestContext, id = UUID()
+    guard captured.canAutomaticallySubmit(current: requestContext, available: pageAvailable, active: phase == .active,
+      enabled: autoTranslate, busy: busy, blocked: sameLanguageConfirmation || !error.isEmpty) else { return }
+    autoID = id
+    autoTask = Task { @MainActor in
+      defer { if autoID == id { autoTask = nil } }
+      do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
+      guard !Task.isCancelled, autoID == id,
+        captured.canAutomaticallySubmit(current: requestContext, available: pageAvailable, active: phase == .active,
+          enabled: autoTranslate, busy: busy, blocked: sameLanguageConfirmation || !error.isEmpty)
+      else { return }
+      submit(automatic: true)
+    }
+  }
+  private func speakOriginal() {
+    let input = source.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !input.isEmpty else { return }
+    guard let lang = resolvedSource ?? detect(input) else {
+      error = "无法可靠识别原文语言，请手动选择原文语言后朗读。"; return
+    }
+    speech.error = ""
+    speech.speak(input, locale: lang.id)
+  }
+  private func submit(allowSameLanguage: Bool = false, automatic: Bool = false) {
+    guard canSend else { return }
+    cancelAutomatic()
+    if !automatic { focused = false }
+    speech.stopPlayback(); result = ""
+    let input = source, p = store.current, to = target
+    let captured = requestContext
+    let actual = from ?? detect(input)
+    if captured.appleOffline, let issue = AppleTextRoutePolicy.issue(text: input, from: actual?.id, to: to.id) {
+      if !automatic { error = issue } else { progress = issue }
+      return
+    }
+    if actual?.id == to.id && !allowSameLanguage {
+      if !automatic { confirmationContext = captured; sameLanguageConfirmation = true }
+      return
+    }
+    let src = actual?.english ?? "the automatically detected source language"
+    let srcName = actual?.name ?? "自动检测"
+    let extra = style == "formal" ? "Use a formal register when faithful to the source." : (style == "spoken" ? "Prefer natural spoken language when faithful to the source." : "")
+    let custom = [captured.cloudSettings?.prompt ?? "", extra].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    let id = UUID(); operation = id
+    streamPreview = ""
+    let update: (@MainActor @Sendable (String) -> Void)?
+    if streamTranslation && !captured.appleOffline { update = { @MainActor value in
+      if accepts(captured, id: id) && streamPreview != value { streamPreview = value }
+    } } else { update = nil }
+    task = Task {
+      defer { if operation == id { task = nil; progress = ""; streamPreview = "" } }
+      guard accepts(captured, id: id), phase == .active else { return }
+      do {
+        let translated: String
+        let model: String
+        if captured.appleOffline {
+          guard let actual else { throw AppError(message: "请手动选择原文语言") }
+          translated = try await appleTranslator.translate(input, from: actual.id, to: to.id)
+          model = "Apple 离线翻译"
+        } else {
+          let key = try KeyStore.requireAvailableKey(p)
+          translated = try await TranslationAPI(provider: p, key: key).translate(input, from: src, to: to.english,
+            custom: custom, preferenceSnapshot: captured.cloudSettings?.preferences, authorizePart: {
+            accepts(captured, id: id) && KeyStore.matches(key, provider: p)
+          }, progress: { n, total in
+            if accepts(captured, id: id) { progress = "正在翻译第 \(n)/\(total) 段" }
+          }, preview: update)
+          guard KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+          model = p.model
+        }
+        guard accepts(captured, id: id) else { return }
+        result = translated
+        resultEngine = captured.appleOffline ? model : "\(p.name) · \(model)"
+        store.record(.init(original: input, translated: translated, from: srcName, to: to.name, model: model))
+        if store.autoSpeak { speech.speak(translated, locale: to.id) }
+      } catch { if accepts(captured, id: id) { self.error = error.localizedDescription } }
+    }
+  }
+}
+
+@MainActor struct InterpreterView: View {
+  @Binding var visible: Bool
+  init(visible: Binding<Bool> = .constant(true)) { self._visible = visible }
+  @Environment(\.scenePhase) private var scenePhase
+  @AppStorage("autoSegment") private var autoSegment = false
+  @AppStorage("textStyleV092") private var interpreterStyle = "natural"
+  @AppStorage("translationPrompt") private var interpreterPrompt = ""
+  @AppStorage(TranslationPreferences.sceneKey) private var interpreterScene = "general"
+  @AppStorage(TranslationPreferences.glossaryKey) private var interpreterGlossary = ""
+  @AppStorage("segmentSilence") private var segmentSilence = 1.5
+  @AppStorage("autoSpeechTextDirection") private var autoSpeechTextDirection = false
+  @AppStorage("autoTextDirection") private var autoTextDirection = true
+  @AppStorage(AutoTranslatePreference.interpreter) private var interpreterAutoTranslate = true
+  @State private var draftBaseline = ""
+  @State private var draftComposing = false
+  @State private var draftPreview: TextTranslationSnapshot?
+  @State private var draftPreviewRoute: InterpreterRequestRoute?
+  @State private var draftPreviewCredential: Data?
+  @State private var editingSide: EditSide?
+  @State private var draft = ""
+  @State private var draftWarning = ""
+  private func draftKey(_ side: EditSide) -> String {
+    (side == .local ? "local:" + localID : "remote:" + remoteID)
+  }
+  private enum EditSide: Hashable { case local, remote }
+  private var typing: Bool { editingSide != nil }
+  @State private var captureRoute: InterpreterRequestRoute?
+  private var interpreterRoute: InterpreterRequestRoute {
+    .init(provider: store.current, localID: local.id, remoteID: remote.id,
+      offline: appleOffline, configurationAvailable: store.configurationWritable,
+      cloudSettings: .init(prompt: interpreterPrompt, style: interpreterStyle, scene: interpreterScene,
+        glossary: interpreterGlossary, credentialRevision: store.credentialRevision))
+  }
+  @State private var segmentContext = InterpreterSegmentContext()
+  @State private var continuous = false
+  @State private var captureClosing = false
+  @State private var captureTask: Task<Void, Never>?
+  @State private var segments = SegmentQueue()
+  @State private var queueWarning = ""
+  @State private var recoveryText = ""
+  @State private var ocrOriginal = RetainedOCROriginal()
+  @State private var refusedSegment: SegmentQueue.Segment?
+  @State private var requestID = UUID()
+  @State private var translationProgress = ""
+  @AppStorage("streamTranslationV103") private var streamTranslation = false
+  @State private var streamPreview = ""
+  @State private var interpreterQualityWarning = ""
+  @State private var loopID = UUID()
+  @State private var pending: Task<Void, Never>?
+  @State private var originalForCompare = ""
+  @State private var compareLanguages: TextTranslationSnapshot?
+  @State private var compareUp = true
+  private var accent: Color { .indigo }
+  var locked: Bool { busy || speech.recording || starting || continuous || pending != nil }
+  @EnvironmentObject var store: Store
+  @StateObject private var speech = SpeechController()
+  @StateObject private var appleTranslator = AppleFeatureTranslator()
+  @AppStorage("interpreterAppleOfflineV110") private var appleOffline = false
+  @AppStorage("localLanguage") private var localID = "zh-CN"
+  @AppStorage("remoteLanguage") private var remoteID = "it-IT"
+  @AppStorage("flipRemote") private var flip = true
+  @State private var bottom = ""
+  @State private var top = ""
+  @State private var directionUp = true
+  @State private var busy = false
+  @State private var starting = false
+  @State private var error = ""
+  @State private var sheet: Sheet?
+  @State private var photo: PhotosPickerItem?
+  @State private var showCamera = false
+  @State private var showPhotoPicker = false
+  @AppStorage("fontSize") private var fontSize = 23.0
+  enum Sheet: String, Identifiable {
+    case settings, history, compare, live, screenshot, phrases, recovery, ocrRecovery, offline
+    var id: String { rawValue }
+  }
+  var local: Language { Language.all.first { $0.id == localID } ?? Language.all[0] }
+  var remote: Language { Language.all.first { $0.id == remoteID } ?? Language.all[1] }
+  var body: some View {
+    GeometryReader { geo in
+      VStack(spacing: typing ? 5 : 10) {
+        HStack {
+          circle("clock.arrow.circlepath", label: "翻译历史") { sheet = .history }
+          Spacer()
+          mic(up: false, large: true)
+          Spacer()
+          circle(
+            "arrow.trianglehead.clockwise.rotate.90", label: "翻转对方屏幕", fallback: "arrow.clockwise"
+          ) { flip.toggle() }
+        }.padding(.horizontal, 4)
+        panel(text: top, up: false, light: false).rotationEffect(.degrees(flip && editingSide != .remote ? 180 : 0)).frame(
+          maxHeight: editingSide == .local ? 70 : .infinity).layoutPriority(editingSide == .remote ? 1 : 0)
+        HStack(spacing: 12) {
+          languageMenu($localID, excluding: remote.id)
+          Button {
+            speech.stopPlayback()
+            let old = localID
+            localID = remoteID
+            remoteID = old
+            let t = top
+            top = bottom
+            bottom = t
+          } label: {
+            Image(systemName: "arrow.left.arrow.right").font(.system(size: 18, weight: .bold))
+              .padding(11).background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle()).foregroundColor(accent)
+          }.disabled(locked || typing).accessibilityLabel("互换双方语言")
+          languageMenu($remoteID, excluding: local.id)
+          Button { clearInterpreterScreen() } label: {
+            VStack(spacing: 2) {
+              Image(systemName: "trash").font(.system(size: 18, weight: .semibold))
+              Text("清屏").font(.caption2)
+            }.frame(width: 44, height: 44)
+          }.buttonStyle(.plain).foregroundStyle(accent).accessibilityLabel("清屏")
+        }.padding(.vertical, 4)
+        panel(text: bottom, up: true, light: true).frame(maxHeight: editingSide == .remote ? 70 : .infinity).layoutPriority(editingSide == .local ? 1 : 0)
+        HStack {
+          circle("gearshape.fill", label: "设置") { sheet = .settings }
+          Spacer()
+          mic(up: true, large: true)
+          Spacer()
+          Menu {
+            Button {
+              originalForCompare = bottom
+              compareLanguages = .init(input: bottom, sourceID: local.id, targetID: remote.id)
+              compareUp = true
+              sheet = .compare
+            } label: {
+              Label("多模型对比：自己 → 对方", systemImage: "square.split.2x1")
+            }
+            Button {
+              originalForCompare = top
+              compareLanguages = .init(input: top, sourceID: remote.id, targetID: local.id)
+              compareUp = false
+              sheet = .compare
+            } label: {
+              Label("多模型对比：对方 → 自己", systemImage: "square.split.2x1")
+            }
+            Button {
+              sheet = .phrases
+            } label: {
+              Label("常用短语", systemImage: "text.book.closed")
+            }
+            Button {
+              sheet = .screenshot
+            } label: {
+              Label("截图 / WhatsApp 翻译", systemImage: "viewfinder")
+            }
+            Button {
+              showCamera = true
+            } label: {
+              Label("拍照翻译", systemImage: "camera")
+            }
+            Button {
+              showPhotoPicker = true
+            } label: {
+              Label("相册翻译", systemImage: "photo")
+            }
+            Button {
+              beginEditing(up: true)
+            } label: {
+              Label("输入文字", systemImage: "keyboard")
+            }
+            Button {
+              clearInterpreterScreen()
+            } label: {
+              Label("清空", systemImage: "trash")
+            }
+          } label: {
+            Image(systemName: "ellipsis.circle.fill").font(.system(size: 28)).frame(
+              width: typing ? 35 : 46, height: typing ? 35 : 46
+            ).background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle()).foregroundStyle(Color.primary)
+          }.accessibilityLabel("更多翻译功能").disabled(locked || typing)
+        }.padding(.horizontal, 4)
+        if !typing {
+        if !interpreterQualityWarning.isEmpty { Text(interpreterQualityWarning).font(.caption2).foregroundStyle(.orange).lineLimit(2) }
+        HStack(spacing: 8) {
+          Button {
+            sheet = .phrases
+          } label: {
+            Image(systemName: "text.book.closed").font(.body).padding(7).background(
+              Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
+          }.disabled(locked).accessibilityLabel("常用短语")
+          Button {
+            speech.stopPlayback()
+            sheet = .live
+          } label: {
+            Label(appleOffline ? "云端实时同传" : "实时同传", systemImage: "waveform.circle").font(.caption.bold()).padding(
+              .horizontal, 10
+            ).padding(.vertical, 7).background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          }.disabled(locked)
+          Button {
+            if continuous { finishCapture() } else { autoSegment.toggle() }
+          } label: {
+            Label(
+              continuous ? (captureClosing ? "正在完成译文" : "停止录音") : (autoSegment ? "连续听译已启用" : "单次口译"),
+              systemImage: continuous ? "stop.circle.fill" : (autoSegment ? "waveform" : "mic")
+            )
+            .font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 7)
+            .background(continuous ? Color.red : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+          }.disabled(captureClosing || (!continuous && locked))
+          Spacer()
+          if continuous {
+            Text("待译 \(segments.count) 段").font(.caption2).monospacedDigit()
+          }
+        }.foregroundStyle(Color.primary)
+        HStack(spacing: 6) {
+          Menu {
+            Button { appleOffline = true } label: { Label("Apple 离线口译", systemImage: appleOffline ? "checkmark.circle.fill" : "iphone") }
+            Button { appleOffline = false } label: { Label("当前云端模型", systemImage: appleOffline ? "cloud" : "checkmark.circle.fill") }
+            Button("检查 / 下载 Apple 语言包") { sheet = .offline }
+            ForEach(store.providers) { p in
+              if !(store.favorites[p.id.uuidString] ?? []).isEmpty {
+                Section(p.name) {
+                  ForEach((store.favorites[p.id.uuidString] ?? []).filter { p.mode != .gemini || Provider.geminiTextModelIssue($0) == nil }, id: \.self) { m in
+                    Button(m) {
+                      var selected = p
+                      selected.model = m
+                      store.update(selected, activate: true)
+                      appleOffline = false
+                    }
+                  }
+                }
+              }
+            }
+            Button("管理常用模型") { sheet = .settings }
+          } label: {
+            Image(systemName: "star.circle").font(.title3)
+          }.disabled(locked)
+          Circle().fill(!appleOffline && (store.current.model.isEmpty || store.current.textModelIssue != nil) ? .orange : .green).frame(width: 7, height: 7)
+          Text(
+            busy
+              ? (translationProgress.isEmpty ? "AI 正在翻译…" : translationProgress)
+              : (speech.recording
+                ? (continuous ? "正在聆听，停顿后自动分段" : "正在聆听，点击麦克风结束")
+                : (appleOffline ? "Apple 离线口译" : "\(store.current.name) · \(store.current.model.isEmpty ? "请设置模型":store.current.model)"))
+          ).lineLimit(1)
+          if busy || continuous || pending != nil {
+            ProgressView().tint(accent).scaleEffect(0.75)
+            Button("取消全部") { cancelFromUser() }.font(.caption.bold())
+          }
+        }.font(.caption2).foregroundStyle(Color.secondary)
+        if appleOffline { Text("本机语音识别 + Apple 分段离线翻译；请按双方麦克风选定方向，语言包须预先安装。").font(.caption2).foregroundStyle(.secondary) }
+        if busy && !streamPreview.isEmpty {
+          Text("未确认译文：\(streamPreview)").font(.caption2).foregroundStyle(.secondary).lineLimit(4)
+        }
+        if !continuous && !recoveryText.isEmpty {
+          Button { sheet = .recovery } label: {
+            Label("查看未完成的原文", systemImage: "exclamationmark.bubble").font(.caption.bold()).foregroundStyle(Color.primary)
+          }.disabled(locked)
+        }
+        if !continuous && !typing && !ocrOriginal.text.isEmpty {
+          Button { sheet = .ocrRecovery } label: {
+            Label("查看最近截图原文", systemImage: "doc.text.viewfinder").font(.caption)
+          }.disabled(locked)
+        }
+        if !speech.warning.isEmpty && (!continuous || speech.warning != queueWarning) {
+          Text(speech.warning).font(.caption2).foregroundStyle(.secondary).lineLimit(3)
+        }
+        if continuous && !queueWarning.isEmpty {
+          Text(queueWarning).font(.caption2).foregroundStyle(Color.primary).lineLimit(3)
+        } else if continuous && speech.recording && !speech.text.isEmpty {
+          Text("正在识别：\(speech.text)").font(.caption2).foregroundStyle(Color.secondary).lineLimit(1)
+        }
+        }
+      }.padding(.horizontal, geo.size.width > 600 ? 26 : 15).padding(
+        .vertical, geo.size.height < 650 ? 2 : 5
+      ).frame(maxWidth: 900, maxHeight: .infinity).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+      .background { AppleFeatureTranslationHost(translator: appleTranslator) }
+      .onChange(of: interpreterRoute) { _, _ in
+        let interrupted = locked
+        if !continuous && speech.recording && !speech.text.isEmpty {
+          if directionUp { bottom = speech.text; top = "" } else { top = speech.text; bottom = "" }
+        }
+        stopContinuous(); speech.stopPlayback(); draftPreview = nil; draftBaseline = draft
+        if interrupted { error = "翻译配置或语言已变化，旧任务已取消；请手动重新提交。" }
+      }
+      .toolbar(typing ? .hidden : .visible, for: .tabBar)
+      .onChange(of: interpreterAutoTranslate) { _, enabled in
+        if !enabled && typing && pending != nil { stopContinuous() }
+      }
+      .onChange(of: visible) { _, available in if !available { leaveInterpreter() } }
+      .onDisappear { leaveInterpreter() }
+      .sheet(item: $sheet) { s in
+        switch s {
+        case .phrases:
+          PhraseBookView(
+            local: local, remote: remote,
+            initial: bottom.isEmpty || top.isEmpty
+              ? nil
+              : SavedPhrase(
+                title: "", original: bottom, translated: top, from: local.id, to: remote.id)
+          ) { p in
+            if p.from == local.id {
+              bottom = p.original
+              top = p.translated
+            } else {
+              top = p.original
+              bottom = p.translated
+            }
+          }.environmentObject(store)
+        case .screenshot: ScreenshotView(local: local, remote: remote).environmentObject(store)
+        case .live: LiveView().environmentObject(store)
+        case .compare:
+          CompareView(
+            initial: originalForCompare, from: compareUp ? local : remote,
+            to: compareUp ? remote : local
+          ) { source, result in
+            let current = TextTranslationSnapshot(input: compareUp ? bottom : top,
+              sourceID: compareUp ? local.id : remote.id, targetID: compareUp ? remote.id : local.id)
+            guard visible, scenePhase == .active, !locked, compareLanguages == current else { return false }
+            if compareUp {
+              bottom = source
+              top = result
+            } else {
+              top = source
+              bottom = result
+            }
+            return true
+          }.environmentObject(store)
+        case .recovery:
+          NavigationStack {
+            ScrollView { Text(recoveryText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+              .navigationTitle("未完成原文")
+              .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { sheet = nil } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                  Button("复制") { UIPasteboard.general.string = recoveryText }
+                  Button("清除", role: .destructive) { recoveryText = ""; sheet = nil }
+                }
+              }
+          }
+        case .ocrRecovery:
+          NavigationStack {
+            ScrollView { Text(ocrOriginal.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding() }
+              .navigationTitle("最近识别原文")
+              .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { sheet = nil } }
+                ToolbarItemGroup(placement: .primaryAction) {
+                  Button("复制") { UIPasteboard.general.string = ocrOriginal.text }
+                  Button("清除", role: .destructive) { ocrOriginal.clear(); sheet = nil }
+                }
+              }
+          }
+        case .offline: OfflineTranslationView(initial: "", fromID: local.id, toID: remote.id).environmentObject(store)
+        case .settings: SettingsView(fontSize: $fontSize).environmentObject(store)
+        case .history: HistoryView().environmentObject(store)
+
+        }
+      }
+      .sheet(isPresented: $showCamera) {
+        CameraView { image in
+          showCamera = false
+          if visible, let image = image { startOCR { image } }
+        }
+      }
+      .photosPicker(isPresented: $showPhotoPicker, selection: $photo, matching: .images)
+      .onChange(of: photo) { _, item in
+        guard let item = item else { return }
+        guard visible else { photo = nil; return }
+        startOCR {
+          try await ImageOCR.photo(item)
+        }
+      }
+      .onChange(of: sheet) { _, s in if s != nil { speech.stopPlayback() } }
+      .onChange(of: speech.text) { _, t in
+        if speech.recording && !continuous && !t.isEmpty {
+          if directionUp {
+            bottom = t
+            top = ""
+          } else {
+            top = t
+            bottom = ""
+          }
+        }
+      }
+      .onChange(of: speech.error) { _, t in
+        if !t.isEmpty {
+          if continuous {
+            let remaining = continuous ? segments.unfinished.count + (refusedSegment == nil ? 0 : 1) : (busy || pending != nil ? 1 : 0)
+            stopContinuous()
+            error = t + (remaining > 0 ? "；另有 \(remaining) 段未完成，原文已保留。" : "")
+          } else {
+            let partial = speech.takeInterruptedText()
+            if !partial.isEmpty {
+              if directionUp { bottom = partial; top = "" } else { top = partial; bottom = "" }
+            }
+            error = t
+          }
+        }
+      }
+      .onChange(of: scenePhase) { _, phase in
+        if phase == .background {
+          preserveDraft()
+          let remaining = continuous ? segments.unfinished.count + (refusedSegment == nil ? 0 : 1) : (busy || pending != nil ? 1 : 0)
+          stopContinuous()
+          if remaining > 0 { error = "切换后台已取消 \(remaining) 段未完成任务，请返回后手动重试。" + (appleOffline ? "" : "服务商可能已计费。") }
+          speech.stopPlayback()
+          requestID = UUID()
+          busy = false
+        }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification).receive(on: DispatchQueue.main))
+    { note in
+      if let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        AVAudioSession.InterruptionType(rawValue: raw) == .began,
+        !speech.recording && (starting || continuous)
+      {
+        let remaining = continuous ? segments.unfinished.count + (refusedSegment == nil ? 0 : 1) : (busy || pending != nil ? 1 : 0)
+        stopContinuous()
+        speech.stopPlayback()
+        error = "录音被系统或电话中断，请重新点击麦克风" + (remaining > 0 ? "；有 \(remaining) 段翻译未完成。" : "")
+      }
+    }
+      .onAppear {
+        if local.id == remote.id {
+          remoteID = Language.all.first(where: { $0.id != local.id })?.id ?? "it-IT"
+          top = ""
+          bottom = ""
+        }
+      }
+      .alert("提示", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } })) {
+        Button("好", role: .cancel) { error = "" }
+      } message: {
+        Text(error)
+      }
+  }
+  func circle(_ icon: String, label: String, fallback: String? = nil, action: @escaping () -> Void)
+    -> some View
+  {
+    Button(action: action) {
+      Image(systemName: UIImage(systemName: icon) != nil ? icon : (fallback ?? icon)).font(.system(size: 23, weight: .medium)).frame(
+        width: typing ? 35 : 46, height: typing ? 35 : 46
+      ).background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle()).overlay(
+        Circle().strokeBorder(Color.secondary.opacity(0.18), lineWidth: 1)
+      ).foregroundStyle(Color.primary)
+    }.accessibilityLabel(label).disabled(locked || typing)
+  }
+  func mic(up: Bool, large: Bool) -> some View {
+    let active = (speech.recording || continuous) && directionUp == up
+    let sends = editingSide == (up ? EditSide.local : EditSide.remote)
+    return Button {
+      guard visible, scenePhase == .active else { return }
+      if sends { sendDraft(up: up); return }
+      guard !typing else { return }
+      if continuous {
+        finishCapture()
+        return
+      }
+      if speech.recording {
+        speech.stop()
+        return
+      }
+      guard !locked else { return }
+      if !appleOffline, let issue = store.current.textModelIssue { error = issue; return }
+      if autoSegment && !recoveryText.isEmpty {
+        error = "请先查看并清除上次未完成的原文，再开始新的连续听译。"
+        return
+      }
+      guard interpreterRoute.permits(current: interpreterRoute) else { error = "翻译配置不可用，请检查设置。"; return }
+      captureRoute = interpreterRoute
+      directionUp = up
+      top = ""
+      bottom = ""
+      if autoSegment {
+        pending?.cancel()
+        pending = nil
+        continuous = true
+        segmentContext.reset()
+        captureClosing = false
+        segments.removeAll()
+        refusedSegment = nil
+        queueWarning = ""
+        loopID = UUID()
+        let id = loopID
+        bottom = ""
+        top = ""
+        startContinuous(up: up, id: id)
+      } else {
+        starting = true
+        let id = UUID()
+        loopID = id
+        let offline = appleOffline
+        captureTask = Task {
+          guard await prepareSpeechRoute(up: up, id: id, offline: offline) else { return }
+          await speech.start(locale: (up ? local : remote).id, requireOnDevice: offline) { text in
+            guard loopID == id, offline == appleOffline, !text.isEmpty else { return }
+            starting = false
+            captureTask = nil
+            guard let route = captureRoute, route.permits(current: interpreterRoute) else {
+              if up { bottom = text; top = "" } else { top = text; bottom = "" }
+              error = "翻译配置已变化，原文已保留，请手动重新提交。"; return
+            }
+            submitText(text, up: voiceDirection(text, fallback: up), recognizedSpeech: true)
+          }
+          guard loopID == id, !Task.isCancelled else { return }
+          starting = false
+          captureTask = nil
+        }
+      }
+    } label: {
+      Image(systemName: sends ? "paperplane.fill" : (active ? "stop.fill" : "mic.fill"))
+        .font(.system(size: typing ? 23 : 27, weight: .medium))
+        .frame(width: typing ? 48 : 62, height: typing ? 48 : 62).foregroundColor(.white)
+        .background(active ? Color.red : accent, in: Circle())
+        .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 2))
+        .rotationEffect(.degrees(!up && flip && !sends ? 180 : 0))
+    }.disabled(
+      typing ? (!sends || locked || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) :
+        (continuous ? (captureClosing || directionUp != up) : (busy || starting || pending != nil || (speech.recording && directionUp != up)))
+    )
+    .accessibilityLabel(sends ? "发送翻译" : (active ? "结束录音" : "录制\(up ? local.name:remote.name)"))
+  }
+  func voiceDirection(_ text: String, fallback: Bool) -> Bool {
+    InterpreterOfflinePolicy.speechDirection(appleOffline: appleOffline,
+      detected: autoSpeechTextDirection ? TextDirection.up(text, local: local, remote: remote, fallback: fallback) : fallback,
+      requested: fallback)
+  }
+  private func prepareSpeechRoute(up: Bool, id: UUID, offline: Bool) async -> Bool {
+    do {
+      try Task.checkCancellation()
+      guard loopID == id, offline == appleOffline, let route = captureRoute, route.permits(current: interpreterRoute) else { return false }
+      if offline { try await appleTranslator.requireInstalled(from: (up ? local : remote).id, to: (up ? remote : local).id) }
+      try Task.checkCancellation()
+      guard loopID == id, route.permits(current: interpreterRoute) else { return false }
+      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline,
+        active: visible && scenePhase == .active) else { stopContinuous(); return false }
+      return true
+    } catch {
+      if loopID == id && !Task.isCancelled { stopContinuous(); self.error = error.localizedDescription }
+      return false
+    }
+  }
+  // Capture and translation run in separate tasks. Only one translation request is active at a time.
+  func startContinuous(up: Bool, id: UUID) {
+    guard continuous, !captureClosing, loopID == id else { return }
+    starting = true
+    let offline = appleOffline
+    captureTask = Task {
+      guard await prepareSpeechRoute(up: up, id: id, offline: offline) else { return }
+      await speech.start(
+        locale: (up ? local : remote).id, autoSegment: true, silence: SafeNumericPreference.bounded(segmentSilence, in: 1...3, fallback: 1.5), requireOnDevice: offline
+      ) { text in
+        guard continuous, loopID == id, offline == appleOffline else { return }
+        if !speech.warning.isEmpty { queueWarning = speech.warning }
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+          if !captureClosing { queueWarning = "暂未识别到新语音，已停止录音。" }
+          captureClosing = true
+        } else if !segments.enqueue(.init(text: text, up: voiceDirection(text, fallback: up), committedAt: ProcessInfo.processInfo.systemUptime)) {
+          // Preserve existing queued speech; explicitly tell the user that the newest segment was refused.
+          captureClosing = true
+          refusedSegment = .init(text: text, up: voiceDirection(text, fallback: up))
+          queueWarning = "待译队列已满，最后一段未提交；原文将在结束后保留供复制。"
+        }
+        // The controller rotates recognition requests without restarting capture.
+        if !speech.recording { captureClosing = true }
+        else if captureClosing { speech.stop() }
+        drainSegments(id: id)
+        finishContinuousIfIdle(id: id)
+      }
+      guard loopID == id, !Task.isCancelled else { return }
+      starting = false
+      if !speech.recording && !captureClosing {
+        let message = speech.error.isEmpty ? "无法重新启动语音识别" : speech.error
+        let remaining = continuous ? segments.unfinished.count + (refusedSegment == nil ? 0 : 1) : (busy || pending != nil ? 1 : 0)
+        stopContinuous()
+        error = message + (remaining > 0 ? "；另有 \(remaining) 段未完成。" : "")
+      }
+    }
+  }
+  func drainSegments(id: UUID) {
+    guard continuous, loopID == id, !busy, pending == nil else { return }
+    guard let route = captureRoute, route.permits(current: interpreterRoute) else {
+      stopContinuous(); error = "翻译配置已变化，未完成原文已保留。"; return
+    }
+    guard let segment = segments.beginNext() else { return }
+    pending = Task {
+      let succeeded = await translate(segment.text, up: segment.up, loop: id, expectedRoute: route, committedAt: segment.committedAt)
+      guard continuous, loopID == id, !Task.isCancelled else { return }
+      pending = nil
+      if !succeeded {
+        let remaining = segments.count
+        let message = error.isEmpty ? "该段翻译未完成" : error
+        stopContinuous()
+        error = message + (remaining > 0 ? "；另有 \(remaining) 段未提交，原文已保留。" : "")
+        return
+      }
+      segments.completeCurrent()
+      drainSegments(id: id)
+      finishContinuousIfIdle(id: id)
+    }
+  }
+  // User's stop button ends capture but allows the final segment and queued translations to finish.
+  func finishCapture() {
+    guard continuous, !captureClosing else { return }
+    captureClosing = true
+    if speech.recording { speech.stop() }
+    else {
+      captureTask?.cancel()
+      speech.cancel()
+      starting = false
+    }
+    finishContinuousIfIdle(id: loopID)
+  }
+  func finishContinuousIfIdle(id: UUID) {
+    guard continuous, loopID == id, captureClosing, !speech.recording, !starting,
+      !busy, pending == nil, segments.isEmpty else { return }
+    let warning = queueWarning
+    stopContinuous()
+    if !warning.isEmpty { error = warning }
+  }
+  func cancelFromUser() {
+    let remaining = continuous ? segments.unfinished.count + (refusedSegment == nil ? 0 : 1) : (busy || pending != nil ? 1 : 0)
+    stopContinuous()
+    if remaining > 0 { error = "已取消 \(remaining) 段未完成翻译。" + (appleOffline ? "" : "已提交请求可能产生费用。") }
+  }
+  private func leaveInterpreter() {
+    // Preserve the last visible single-utterance draft when navigation interrupts capture.
+    if !continuous && speech.recording {
+      let partial = speech.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !partial.isEmpty {
+        if directionUp { bottom = partial; top = "" } else { top = partial; bottom = "" }
+      }
+    }
+    preserveDraft(); stopContinuous(); speech.stopPlayback()
+  }
+  func stopContinuous() {
+    if continuous {
+      var unfinished = segments.unfinished
+      if let refusedSegment { unfinished.append(refusedSegment) }
+      let interrupted = speech.takeInterruptedText()
+      let partial = interrupted.isEmpty && speech.recording ? speech.text.trimmingCharacters(in: .whitespacesAndNewlines) : interrupted
+      if !partial.isEmpty {
+        unfinished.append(.init(text: "[未确认转写，请核对] " + partial, up: directionUp))
+      }
+      if !unfinished.isEmpty {
+        let capturedLocal = Language.all.first { $0.id == captureRoute?.localID } ?? local
+        let capturedRemote = Language.all.first { $0.id == captureRoute?.remoteID } ?? remote
+        recoveryText = unfinished.map { segment in
+          "[\(segment.up ? capturedLocal.name : capturedRemote.name) → \(segment.up ? capturedRemote.name : capturedLocal.name)]\n\(segment.text)"
+        }.joined(separator: "\n\n")
+      }
+    }
+    refusedSegment = nil
+    segmentContext.reset()
+    captureRoute = nil
+    requestID = UUID()
+    translationProgress = ""; streamPreview = ""
+    busy = false
+    continuous = false
+    captureClosing = false
+    loopID = UUID()
+    captureTask?.cancel()
+    captureTask = nil
+    pending?.cancel()
+    appleTranslator.cancel()
+    pending = nil
+    segments.removeAll()
+    queueWarning = ""
+    photo = nil
+    starting = false
+    speech.cancel()
+  }
+  func languageMenu(_ selection: Binding<String>, excluding: String) -> some View {
+    Menu {
+      ForEach(Language.all.filter { $0.id != excluding }) { lang in
+        Button(lang.name) {
+          if selection.wrappedValue != lang.id {
+            speech.stopPlayback()
+            selection.wrappedValue = lang.id
+            top = ""
+            bottom = ""
+          }
+        }
+      }
+    } label: {
+      HStack {
+        Spacer(minLength: 0)
+        Text(Language.all.first { $0.id == selection.wrappedValue }?.name ?? "语言").font(
+          .subheadline.bold()
+        ).lineLimit(1)
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.down").font(.caption.bold())
+      }.padding(.horizontal, 12).padding(.vertical, 12).foregroundStyle(Color.primary).background(
+        Color(uiColor: .secondarySystemGroupedBackground), in: Capsule()
+      )
+    }.disabled(locked || typing)
+  }
+  private func clearInterpreterScreen() {
+    speech.clearWarning()
+    stopContinuous()
+    speech.stopPlayback()
+    editingSide = nil; draft = ""; draftBaseline = ""; draftWarning = ""; draftComposing = false; draftPreview = nil
+    store.interpreterDrafts.removeValue(forKey: draftKey(.local))
+    store.interpreterDrafts.removeValue(forKey: draftKey(.remote))
+    bottom = ""; top = ""; interpreterQualityWarning = ""
+  }
+  private func draftSnapshot(up: Bool) -> TextTranslationSnapshot {
+    .init(input: draft, sourceID: (up ? local : remote).id, targetID: (up ? remote : local).id)
+  }
+  func beginEditing(up: Bool) {
+    guard visible, scenePhase == .active, !locked, !typing else { return }
+    speech.stopPlayback()
+    let side: EditSide = up ? .local : .remote
+    draft = store.interpreterDrafts[draftKey(side)] ?? (up ? bottom : top)
+    draftBaseline = draft
+    draftWarning = ""; draftComposing = false; draftPreview = nil
+    editingSide = side
+  }
+  func preserveDraft() {
+    if let side = editingSide {
+      store.interpreterDrafts[draftKey(side)] = draft
+      if pending != nil { stopContinuous() }
+    }
+    editingSide = nil; draftWarning = ""; draftComposing = false; draftPreview = nil
+  }
+  private func changeDraft(_ text: String, composing: Bool, up: Bool) {
+    guard editingSide == (up ? .local : .remote), text != draft || composing != draftComposing else { return }
+    if pending != nil { stopContinuous() }
+    if text != draft {
+      draftPreview = nil; draftBaseline = ""
+      if up { bottom = text; top = "" } else { top = text; bottom = "" }
+      interpreterQualityWarning = ""
+    }
+    draft = text; draftComposing = composing
+    draftWarning = !composing && TextDirection.likelyMismatch(text, expected: draftSnapshot(up: up).sourceID)
+      ? "文字语言可能不符，已暂停自动翻译；可手动发送。" : ""
+  }
+  private func autoKey(up: Bool) -> DraftAutoKey {
+    .init(snapshot: draftSnapshot(up: up), enabled: interpreterAutoTranslate,
+      active: visible && scenePhase == .active && sheet == nil && interpreterRoute.configurationAvailable,
+      composing: draftComposing, route: interpreterRoute)
+  }
+  func sendDraft(up: Bool, automatic: Bool = false) {
+    guard visible, scenePhase == .active, !locked, !draftComposing, editingSide == (up ? .local : .remote) else { return }
+    let captured = draftSnapshot(up: up)
+    guard captured.hasText else { return }
+    let route = interpreterRoute
+    guard route.permits(current: interpreterRoute) else { error = "翻译配置不可用，请检查设置。"; return }
+    if automatic {
+      guard InterpreterDraftPolicy.shouldSubmit(captured, current: draftSnapshot(up: up), baseline: draftBaseline,
+        enabled: interpreterAutoTranslate, active: visible && scenePhase == .active && sheet == nil, busy: locked,
+        composing: draftComposing, mismatch: !draftWarning.isEmpty) else { return }
+      // Claim the automatic attempt before dispatch, including cancellation/failure.
+      // Only a changed draft or an explicit manual send may submit it again.
+      draftBaseline = captured.input
+      let id = UUID(); requestID = id
+      pending = Task { @MainActor in
+        defer { if requestID == id { pending = nil } }
+        if await translate(captured.input, up: up, operationID: id, editorSnapshot: captured, expectedRoute: route),
+          requestID == id, route.permits(current: interpreterRoute), draftSnapshot(up: up) == captured {
+          draftPreview = captured; draftPreviewRoute = route; draftBaseline = captured.input
+        }
+      }
+      return
+    }
+    let alreadyTranslated = draftPreview == captured && draftPreviewRoute == route &&
+      (appleOffline || KeyStore.matchesFingerprint(draftPreviewCredential, provider: store.current))
+    if let side = editingSide { store.interpreterDrafts.removeValue(forKey: draftKey(side)) }
+    editingSide = nil; draft = ""; draftWarning = ""; draftComposing = false; draftPreview = nil
+    if !alreadyTranslated {
+      // Preserve the submitted original even if the request is cancelled before its task starts.
+      if up { bottom = captured.input; top = "" } else { top = captured.input; bottom = "" }
+      submitText(captured.input, up: up)
+    }
+    else if store.autoSpeak { speech.speak(up ? top : bottom, locale: (up ? remote : local).id) }
+  }
+  func panel(text: String, up: Bool, light: Bool) -> some View {
+    let side: EditSide = up ? .local : .remote
+    let editing = editingSide == side
+    return VStack(spacing: 5) {
+      HStack(spacing: 14) {
+        Text(up ? local.name : remote.name).font(.caption.bold()).foregroundStyle(.secondary)
+        Spacer()
+        if editing {
+          Button("取消") { preserveDraft() }.font(.caption)
+          Button { sendDraft(up: up) } label: { Image(systemName: "paperplane.fill") }.accessibilityLabel("发送翻译").disabled(locked || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          PasteButton(payloadType: String.self) { values in if let text = values.first { changeDraft(text, composing: false, up: up) } }.labelStyle(.iconOnly).accessibilityLabel("粘贴文字").disabled(draftComposing)
+          Button { changeDraft("", composing: false, up: up) } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("清空输入").disabled(draftComposing)
+        } else {
+          Button { speech.speak(text, locale: (up ? local : remote).id) } label: { Image(systemName: "speaker.wave.2") }
+            .accessibilityLabel("朗读").disabled(locked || typing || text.isEmpty)
+          Button { UIPasteboard.general.string = text } label: { Image(systemName: "doc.on.doc") }
+            .accessibilityLabel("复制").disabled(text.isEmpty)
+          Button { beginEditing(up: up) } label: { Image(systemName: "pencil") }
+            .accessibilityLabel("编辑").disabled(locked || typing)
+        }
+      }.font(.system(size: 17)).foregroundStyle(accent).buttonStyle(.borderless)
+      if editing {
+        InterpreterInput(value: draft, fontSize: SafeNumericPreference.font(fontSize), label: "输入\(up ? local.name : remote.name)") { text, composing in
+          changeDraft(text, composing: composing, up: up)
+        }.frame(maxHeight: .infinity)
+          .modifier(InterpreterAutoSubmit(key: autoKey(up: up)) { key in
+            guard key == autoKey(up: up) else { return }
+            sendDraft(up: up, automatic: true)
+          })
+        if busy { ProgressView("正在翻译…").font(.caption2) }
+        Toggle("同传自动翻译", isOn: $interpreterAutoTranslate).font(.caption2)
+        if interpreterAutoTranslate { Text(appleOffline ? "停顿后自动离线翻译。发送可结束输入。" : "停顿后自动翻译，可能产生 API 费用。发送可结束输入。").font(.caption2).foregroundStyle(.secondary) }
+        if !draftWarning.isEmpty { Text(draftWarning).font(.caption2).foregroundStyle(.orange) }
+      } else if text.isEmpty {
+        Button { beginEditing(up: up) } label: {
+          VStack(spacing: 5) {
+            Image(systemName: "mic").font(.system(size: typing ? 20 : 37, weight: .light))
+            if !typing { Text("说话或点击输入").font(.subheadline) }
+          }.foregroundStyle(Color.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.disabled(locked || typing)
+      } else {
+        ScrollView {
+          Text(text).font(.system(size: SafeNumericPreference.font(fontSize), weight: .medium)).foregroundStyle(Color.primary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+            .onTapGesture { beginEditing(up: up) }
+        }.frame(maxHeight: .infinity)
+      }
+    }.padding(typing ? 8 : 13)
+      .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
+  }
+  func submitText(_ text: String, up: Bool, recognizedSpeech: Bool = false) {
+    guard visible, scenePhase != .background, !locked, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    let route = interpreterRoute
+    guard route.permits(current: interpreterRoute) else { error = "翻译配置不可用，请检查设置。"; return }
+    let id = UUID()
+    requestID = id
+    pending = Task {
+      defer { if requestID == id { pending = nil } }
+      _ = await translate(text, up: up, operationID: id, recognizedSpeech: recognizedSpeech, expectedRoute: route)
+    }
+  }
+  @discardableResult
+  func translate(_ text: String, up: Bool, loop: UUID? = nil, operationID: UUID? = nil, recognizedSpeech: Bool = false, editorSnapshot: TextTranslationSnapshot? = nil, expectedRoute: InterpreterRequestRoute? = nil, committedAt: TimeInterval? = nil) async -> Bool {
+    guard visible, scenePhase != .background, !busy, !Task.isCancelled, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    else { return false }
+    let route = expectedRoute ?? interpreterRoute
+    guard route.permits(current: interpreterRoute) else { return false }
+    let from = up ? local : remote
+    let to = up ? remote : local
+    let p = store.current
+    let offline = appleOffline
+    let id = operationID ?? UUID()
+    if operationID != nil && requestID != id { return false }
+    requestID = id
+    busy = true
+    translationProgress = ""; streamPreview = ""
+    interpreterQualityWarning = ""
+    defer {
+      if requestID == id {
+        busy = false
+        translationProgress = ""; streamPreview = ""
+      }
+    }
+    if up {
+      bottom = text
+      top = ""
+    } else {
+      top = text
+      bottom = ""
+    }
+    do {
+      let speechHint = recognizedSpeech || loop != nil ? "Source may contain speech recognition errors. Preserve uncertain words and never invent missing information." : ""
+      let style = route.cloudSettings?.style ?? "natural"
+      let register = style == "formal" ? "Use respectful address when faithful (Italian Lei, Chinese 您)." : (style == "spoken" ? "Prefer natural spoken language without changing register or facts." : "Preserve the source register, including formal and informal address.")
+      let preferences = [speechHint, register, route.cloudSettings?.prompt ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+      // At most two complete adjacent pairs, scoped to this listening session,
+      // route, direction and capture time. Never reuse independently clipped text.
+      let context = loop != nil && !offline
+        ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil
+      let update: (@MainActor @Sendable (String) -> Void)?
+      if streamTranslation && !offline { update = { @MainActor value in
+        guard visible, scenePhase != .background, requestID == id, offline == appleOffline, !Task.isCancelled, loop == nil || loop == loopID,
+          route.permits(current: interpreterRoute),
+          editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)) else { return }
+        let preview = String(value.suffix(4000))
+        if streamPreview != preview { streamPreview = preview }
+      } } else { update = nil }
+      let result: String
+      let key = offline ? "" : try KeyStore.requireAvailableKey(p)
+      if offline {
+        if let issue = AppleTextRoutePolicy.issue(text: text, from: from.id, to: to.id) { throw AppError(message: issue) }
+        result = try await appleTranslator.translate(text, from: from.id, to: to.id)
+      } else {
+        result = try await TranslationAPI(provider: p, key: key).translate(
+        text, from: from.english, to: to.english,
+        custom: preferences, contextSource: context?.source ?? "", contextTranslation: context?.target ?? "",
+        preferenceSnapshot: route.cloudSettings?.preferences,
+        earlierContext: context?.earlier, spokenSegment: context != nil, authorizePart: {
+          visible && scenePhase != .background && requestID == id && route.permits(current: interpreterRoute) && !Task.isCancelled && KeyStore.matches(key, provider: p) &&
+            (loop == nil || loop == loopID) && (editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)))
+        }, progress: { part, total in
+          if visible, scenePhase != .background, requestID == id, offline == appleOffline, route.permits(current: interpreterRoute), !Task.isCancelled { translationProgress = "正在翻译第 \(part)/\(total) 段" }
+        }, preview: update)
+      }
+      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id, loop == nil || loop == loopID,
+        route.permits(current: interpreterRoute),
+        editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)) else { return false }
+      guard offline || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+      if editorSnapshot != nil { draftPreviewCredential = offline ? nil : KeyStore.fingerprint(key) }
+      if up { top = result } else { bottom = result }
+      interpreterQualityWarning = TranslationReview.warning(source: text, translation: result, target: to)
+      if let context {
+        segmentContext.record(work: context.work, target: result, warning: interpreterQualityWarning)
+      }
+      store.record(
+        .init(original: text, translated: result, from: from.name, to: to.name, model: offline ? "Apple 离线翻译" : p.model))
+      // Avoid feeding synthesized speech back into the microphone between automatic segments.
+      if loop == nil && editorSnapshot == nil && store.autoSpeak { speech.speak(result, locale: to.id) }
+      return true
+    } catch {
+      if visible, scenePhase != .background, !Task.isCancelled, requestID == id, loop == nil || loop == loopID, route.permits(current: interpreterRoute) {
+        self.error = error.localizedDescription
+      }
+      return false
+    }
+  }
+  func startOCR(_ load: @escaping @MainActor () async throws -> UIImage) {
+    guard visible, scenePhase == .active, !locked else {
+      photo = nil
+      return
+    }
+    let route = interpreterRoute
+    guard route.permits(current: interpreterRoute) else { photo = nil; error = "翻译配置不可用，请检查设置。"; return }
+    pending?.cancel()
+    speech.stopPlayback()
+    let id = UUID()
+    requestID = id
+    busy = true
+    pending = Task {
+      defer {
+        if requestID == id {
+          busy = false
+          photo = nil
+          pending = nil
+        }
+      }
+      do {
+        let image = try await load()
+        try Task.checkCancellation()
+        guard requestID == id else { return }
+        let text = try await ImageOCR.read(image, languages: [remote.id, local.id])
+        try Task.checkCancellation()
+        guard requestID == id else { return }
+        guard ocrOriginal.record(text) else { throw AppError(message: "没有识别到文字；保留上次原文") }
+        photo = nil
+        busy = false
+        guard route.permits(current: interpreterRoute) else { error = "翻译配置已变化，识别原文已保留。"; return }
+        _ = await translate(
+          text,
+          up: autoTextDirection
+            ? TextDirection.up(text, local: local, remote: remote, fallback: false) : false,
+          operationID: id, expectedRoute: route)
+      } catch { if requestID == id, !Task.isCancelled { self.error = error.localizedDescription } }
+    }
+  }
+}
+struct TextInputView: View {
+  @Environment(\.dismiss) var dismiss
+  @State var text: String
+  let title: String
+  let done: (String) -> Void
+  init(initial: String, title: String, done: @escaping (String) -> Void) {
+    _text = State(initialValue: initial)
+    self.title = title
+    self.done = done
+  }
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading) {
+        TextEditor(text: $text).padding()
+        if text.utf8.count > 4000 {
+          Text("长文将分段调用 API，各段可能单独计费；取消或失败不保证退款。").font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal)
+        }
+      }.navigationTitle(title).navigationBarTitleDisplayMode(
+        .inline
+      ).toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("翻译") {
+            let t = text
+            dismiss()
+            done(t)
+          }.disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+      }
+    }
+  }
+}
+@MainActor struct HistoryView: View {
+  var embedded = false
+  init(embedded: Bool = false) { self.embedded = embedded }
+  @EnvironmentObject var store: Store
+  @Environment(\.dismiss) var dismiss
+  @State private var confirm = false
+  @State private var search = ""
+  @State private var onlyStarred = false
+  @State private var selecting = false
+  @State private var selected = Set<UUID>()
+  @State private var pendingDeletion = Set<UUID>()
+  @State private var confirmSelected = false
+  var visible: [Entry] {
+    HistoryTools.filtered(store.history, query: search, starred: onlyStarred)
+  }
+  func exportText(_ entries: [Entry]) -> String {
+    entries.map { e in
+      "[\(e.date.formatted(date:.abbreviated,time:.shortened))] \(e.from) → \(e.to) · \(e.model)\n\(e.original)\n\(e.translated)"
+    }.joined(separator: "\n\n——\n\n")
+  }
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          Picker("记录类型", selection: $onlyStarred) {
+            Text("全部记录").tag(false)
+            Text("我的收藏").tag(true)
+          }.pickerStyle(.segmented)
+          if store.pendingHistoryWrites > 0 { ProgressView("正在保存历史…") }
+          if !store.storageError.isEmpty {
+            Text(store.storageError).foregroundStyle(.red).font(.caption)
+          } else if !store.historyFailureMessage.isEmpty {
+            Text("本次运行中曾有历史保存失败：" + store.historyFailureMessage).foregroundStyle(.orange).font(.caption)
+          }
+          if selecting {
+            HStack {
+              Button("全选当前结果") { selected.formUnion(visible.map(\.id)) }.buttonStyle(.borderless)
+              Spacer()
+              Button("取消全选") { selected.removeAll() }.buttonStyle(.borderless)
+            }
+            Text("已选择 \(selected.count) 条（含其他筛选结果）").font(.caption)
+            Button("删除所选 \(selected.count) 条", role: .destructive) {
+              pendingDeletion = selected.intersection(Set(store.history.map(\.id)))
+              confirmSelected = !pendingDeletion.isEmpty
+            }.disabled(selected.isEmpty)
+          }
+          Text("显示 \(visible.count) 条 · 总计 \(store.history.count) 条").font(.caption)
+            .foregroundColor(.secondary)
+          Text("普通历史最多500条，新增收藏最多500条，文件最多16 MiB；旧收藏不会自动删除。达到容量上限时请先导出或清理。取消收藏后按普通历史上限保留。").font(.caption)
+            .foregroundColor(.secondary)
+        }
+        if visible.isEmpty { Text("没有符合条件的翻译记录").foregroundColor(.secondary) }
+        ForEach(visible) { e in
+          VStack(alignment: .leading, spacing: 8) {
+            HStack {
+              if selecting {
+                Button {
+                  if selected.contains(e.id) { selected.remove(e.id) } else { selected.insert(e.id) }
+                } label: { Image(systemName: selected.contains(e.id) ? "checkmark.circle.fill" : "circle").frame(minWidth: 44, minHeight: 44) }
+                .buttonStyle(.borderless).accessibilityLabel(selected.contains(e.id) ? "取消选择" : "选择记录")
+              }
+              Text("\(e.from) → \(e.to) · \(e.model)").font(.caption).foregroundColor(.secondary)
+              Spacer()
+              Button {
+                store.toggleEntry(e.id)
+              } label: {
+                Image(systemName: e.starred == true ? "star.fill" : "star").foregroundColor(.orange)
+              }.buttonStyle(.borderless).accessibilityLabel(e.starred == true ? "取消收藏" : "收藏")
+            }
+            Text(e.original).textSelection(.enabled)
+            Text(e.translated).foregroundColor(.blue).textSelection(.enabled)
+            HStack {
+              Text(e.date.formatted(date: .abbreviated, time: .shortened)).font(.caption2)
+              Spacer()
+              Button("复制译文") { UIPasteboard.general.string = e.translated }.buttonStyle(.borderless)
+              ShareLink(item: exportText([e])) { Image(systemName: "square.and.arrow.up") }
+                .buttonStyle(.borderless).accessibilityLabel("分享记录")
+            }
+          }.padding(.vertical, 5).deleteDisabled(selecting)
+        }.onDelete { offsets in
+          guard !selecting else { return }
+          let snapshot = visible
+          let ids = Set(offsets.compactMap { snapshot.indices.contains($0) ? snapshot[$0].id : nil })
+          Task { _ = await store.removeEntries(ids) }
+        }
+      }.searchable(text: $search, prompt: "搜索原文、译文、模型或语言")
+        .navigationTitle("翻译历史")
+        .onChange(of: store.history.map(\.id)) { _, ids in selected.formIntersection(Set(ids)) }
+        .toolbar {
+          ToolbarItem(placement: .primaryAction) {
+            Button(selecting ? "退出选择" : "选择") {
+              selecting.toggle(); selected.removeAll()
+            }.disabled(store.history.isEmpty && !selecting)
+          }
+          ToolbarItem(placement: .cancellationAction) { if !embedded { Button("完成") { dismiss() } } }
+          ToolbarItem(placement: .primaryAction) {
+            Menu {
+              ShareLink(item: exportText(visible)) {
+                Label("导出当前结果", systemImage: "square.and.arrow.up")
+              }.disabled(visible.isEmpty)
+              Button("清空当前历史", role: .destructive) { confirm = true }.disabled(store.history.isEmpty || selecting)
+            } label: {
+              Image(systemName: "ellipsis.circle")
+            }
+          }
+        }.confirmationDialog("删除当前翻译历史和收藏？隔离文件请在设置中另行管理。", isPresented: $confirm) {
+          Button("删除全部", role: .destructive) { Task { _ = await store.clearHistory() } }
+        }.confirmationDialog("删除选中的 \(pendingDeletion.count) 条历史（包括选中的收藏）？", isPresented: $confirmSelected, titleVisibility: .visible) {
+          Button("删除所选", role: .destructive) {
+            let ids = pendingDeletion; pendingDeletion.removeAll()
+            Task {
+              if await store.removeEntries(ids) { selected.subtract(ids); if selected.isEmpty { selecting = false } }
+            }
+          }
+          Button("取消", role: .cancel) { pendingDeletion.removeAll() }
+        }
+    }
+  }
+}
+// Permission is checked before constructing a UIKit camera. The fallback uses
+// the same bounded PhotosPicker import rather than a full-resolution UIImage.
+@MainActor struct CameraView: View {
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.openURL) private var openURL
+  @State private var status: AVAuthorizationStatus = .notDetermined
+  @State private var hardware = false
+  @State private var appeared = false
+  @State private var finished = false
+  @State private var photo: PhotosPickerItem?
+  @State private var failure = ""
+  @State private var pendingImage: UIImage?
+  let done: (UIImage?) -> Void
+  init(done: @escaping (UIImage?) -> Void) { self.done = done }
+  var body: some View {
+    Group {
+      if hardware && status == .authorized && phase != .background && photo == nil && !finished {
+        AuthorizedCameraPicker(done: finish, unavailable: { hardware = false })
+      } else {
+        VStack(spacing: 18) {
+          if photo != nil { ProgressView("正在读取图片…") }
+          else {
+            Text(!hardware ? "相机不可用" : status == .restricted ? "相机受到系统限制" : status == .denied ? "相机权限未开启" : "正在检查相机权限")
+              .font(.headline)
+            if status == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+              Button("前往系统设置") { openURL(url) }
+            }
+            PhotosPicker(selection: $photo, matching: .images) { Label("从相册选择", systemImage: "photo") }
+          }
+          if !failure.isEmpty { Text(failure).font(.footnote).foregroundStyle(.secondary) }
+          Button("取消") { finish(nil) }
+        }.padding()
+      }
+    }
+    .onAppear { appeared = true; refresh() }
+    .onDisappear { appeared = false; finished = true; pendingImage = nil; photo = nil }
+    .onChange(of: phase) { _, value in
+      if value == .background { pendingImage = nil; photo = nil }
+      if value == .active {
+        refresh()
+        if let image = pendingImage { pendingImage = nil; finish(image) }
+      }
+    }
+    .task {
+      refresh()
+      guard hardware, status == .notDetermined else { return }
+      _ = await AVCaptureDevice.requestAccess(for: .video)
+      guard !Task.isCancelled, appeared, !finished else { return }
+      refresh()
+    }
+    .task(id: photo) {
+      guard let item = photo else { return }
+      do {
+        let image = try await ImageOCR.photo(item)
+        guard !Task.isCancelled, appeared, !finished, photo == item, phase != .background else { return }
+        if phase == .active { finish(image) } else { pendingImage = image }
+      } catch {
+        guard !Task.isCancelled, appeared, !finished, photo == item else { return }
+        failure = error.localizedDescription; photo = nil
+      }
+    }
+  }
+  private func refresh() {
+    hardware = UIImagePickerController.isSourceTypeAvailable(.camera)
+    status = AVCaptureDevice.authorizationStatus(for: .video)
+  }
+  private func finish(_ image: UIImage?) {
+    guard appeared, !finished else { return }
+    if let image, phase != .active {
+      if phase != .background { pendingImage = image }
+      return
+    }
+    finished = true; pendingImage = nil; done(image)
+  }
+}
+@MainActor private struct AuthorizedCameraPicker: UIViewControllerRepresentable {
+  let done: (UIImage?) -> Void
+  let unavailable: () -> Void
+  func makeCoordinator() -> Coordinator { Coordinator(done) }
+  func makeUIViewController(context: Context) -> UIViewController {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized,
+          UIImagePickerController.isSourceTypeAvailable(.camera) else {
+      DispatchQueue.main.async { unavailable() }
+      return UIViewController()
+    }
+    let p = UIImagePickerController()
+    p.sourceType = .camera; p.delegate = context.coordinator
+    return p
+  }
+  func updateUIViewController(_ uiViewController: UIViewController, context: Context) { context.coordinator.done = done }
+  static func dismantleUIViewController(_ uiViewController: UIViewController, coordinator: Coordinator) {
+    coordinator.delivered = true
+    (uiViewController as? UIImagePickerController)?.delegate = nil
+  }
+  @MainActor final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    var done: (UIImage?) -> Void
+    var delivered = false
+    init(_ d: @escaping (UIImage?) -> Void) { done = d }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
+    func imagePickerController(
+      _ picker: UIImagePickerController,
+      didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]
+    ) { finish(info[.originalImage] as? UIImage) }
+    private func finish(_ image: UIImage?) {
+      guard !delivered else { return }; delivered = true; done(image)
+    }
+  }
+}
+
+===== END FILE: LinguaBridge/LinguaBridgeApp.swift =====

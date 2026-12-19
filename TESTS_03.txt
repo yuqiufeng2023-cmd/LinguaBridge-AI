@@ -1,0 +1,2744 @@
+
+===== BEGIN FILE: Tests/Build110Stage16D4BSmoke.swift | SHA256: 7bea9e0fb86561c3a758381e8559e9dd88353acf26912f72e979d4206bcbfc67 | BYTES: 10378 =====
+// Appended to the production controller. Tagged PCM comes from simulated AVFAudio.
+extension LiveController {
+  @MainActor static func smokeParallelHandoff() async throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    let zh = Language(id: "zh-CN", name: "中文", english: "Chinese")
+    let it = Language(id: "it-IT", name: "Italiano", english: "Italian")
+    let provider = Provider(name: "fixture", base: "https://example.invalid/v1", model: "fixture", mode: .chat)
+    let speechKey = "fixture-voice-key", textKey = "fixture-text-key"
+    let model = LockedTranscriptionProtocol.model
+    func make(_ locked: Bool = true, playback: Bool = false) throws -> (LiveController, AsyncStream<Data>) {
+      let c = LiveController(); c.active = true; c.playback = playback
+      c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      c.configuration = .init(backend: .openAI, model: model, key: speechKey, from: zh, to: it,
+        playback: playback, custom: "fixture", noiseReduction: .off)
+      if locked { c.lockedPlan = .init(code: "zh", provider: provider, key: textKey, from: zh, to: it, custom: "fixture") }
+      let stream = try c.prepareAudio(id: c.generation); c.ready = true
+      return (c, stream)
+    }
+    func feed(_ tap: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?, _ tag: Int16, _ time: Int64) {
+      let b = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!, frameCapacity: 480)!
+      b.frameLength = 480; b.testTag = tag
+      tap?(b, AVAudioTime(isSampleTimeValid: true, sampleTime: time))
+    }
+    func bytes(_ tag: UInt8) -> Data { Data(Array(repeating: [tag,0], count: 240).flatMap { $0 }) }
+    func compatible(_ c: LiveController, from: Language = it, to: Language = zh, key: String = speechKey, p: Provider? = provider, tk: String = textKey) -> Bool {
+      guard let n = c.nextCapture else { return false }
+      return c.compatibleNextCapture(n, backend: .openAI, model: model, key: key, from: from, to: to,
+        playback: false, custom: "fixture", noiseReduction: .off, provider: p, translationKey: tk, automatic: false)
+    }
+    AVAudioConverter.simulatePCM = true
+    defer { AVAudioConverter.simulatePCM = false; AVAudioSession.outputPorts = [] }
+    for locked in [true, false] {
+      let (c, oldStream) = try make(locked)
+      let owner = c.resourceSafety.audioOwner!, oldEngine = c.engine, oldLoss = c.captureLoss, oldID = c.generation
+      let oldTap = c.engine.inputNode.testTap
+      feed(oldTap, 11, 0)
+      c.sourceCaption.append("confirmed original"); c.targetCaption.append("confirmed translation")
+      c.queueReverseCapture()
+      check(c.active && c.finishing && c.capturingNextTurn, "new capture while old generation drains")
+      check(c.engine === oldEngine && c.engine.isRunning && c.engine.inputNode.testInstalls == 1 && c.engine.inputNode.testRemovals == 0, "single engine and continuously installed tap")
+      check(c.generation == oldID && c.captureLoss === oldLoss && c.sendTask == nil, "old transport untouched; new stream has no consumer")
+      check(c.nextCapture?.pipe.loss !== oldLoss, "independent accounting")
+      let newTap = c.engine.inputNode.testTap
+      feed(newTap, 22, 480); feed(newTap, 23, 960)
+      var old = oldStream.makeAsyncIterator()
+      let oldFirst = await old.next(); let oldEnd = await old.next()
+      check(oldFirst == bytes(11) && oldEnd == nil, "only old input reached old stream")
+      check(oldLoss.accounting.captured == 480, "old byte accounting excludes next turn")
+      check(c.nextCapture?.pipe.loss.accounting.captured == 960, "new byte accounting excludes old turn")
+      if locked { check(c.nextCapture?.pipe.loss.accounting.inputFrames == 960, "new timestamp accounting") }
+      check(compatible(c, p: locked ? provider : nil, tk: locked ? textKey : ""), "opposite direction valid")
+      check(!compatible(c, from: zh, to: it, p: locked ? provider : nil, tk: locked ? textKey : ""), "same direction rejected")
+      check(!compatible(c, key: "other-key", p: locked ? provider : nil, tk: locked ? textKey : ""), "changed voice key rejected")
+      c.stop("normal", allowRestart: true)
+      check(!c.active && c.mayStartNext && c.capturingNextTurn && c.engine === oldEngine, "old stop retains new capture")
+      check(c.source == "confirmed original" && c.target == "confirmed translation", "old captions retained")
+      check(MediaWorkerGate.shared.owns(owner) && MediaWorkerGate.shared.acquire() == nil, "gate retained across inactive boundary")
+      feed(newTap, 24, 1440)
+      let n = c.nextCapture!
+      c.active = true; c.generation = UUID(); c.adoptNextCapture(n)
+      check(c.nextCapture == nil && c.bufferingHandoff && c.installed && c.captureLoss === n.pipe.loss && c.engine === oldEngine, "exactly one adoption without second tap")
+      check(c.engine.inputNode.testInstalls == 1 && c.engine.inputNode.testRemovals == 0, "no restart on adoption")
+      do { _ = try c.takeHandoffCapture(id: oldID); preconditionFailure("stale ready") } catch { checks += 1 }
+      let new = try c.takeHandoffCapture(id: c.generation)!
+      check(!c.bufferingHandoff && c.preparedCapture == nil, "ready consumes once")
+      let duplicate = try c.takeHandoffCapture(id: c.generation)
+      check(duplicate == nil, "no duplicate stream transfer")
+      feed(newTap, 25, 1920)
+      var itNew = new.makeAsyncIterator()
+      for tag: UInt8 in [22,23,24,25] {
+        let chunk = await itNew.next(); check(chunk == bytes(tag), "new stream retains original order")
+      }
+      check(c.captureLoss.accounting.captured == 1920, "no duplicate bytes")
+      check(!c.captureLoss.occurred, "continued tap does not poison new capture")
+      c.stop(); check(!MediaWorkerGate.shared.isBusy && !oldEngine.isRunning && oldEngine.inputNode.testTap == nil && oldEngine.inputNode.testRemovals == 1, "new stop releases owner and tap exactly once")
+      feed(oldTap, 100, 2400)
+      check(c.captureLoss.accounting.captured == 1920, "retired physical tap cannot route late callbacks")
+    }
+    for reason in ["cancel", "failure", "route", "expired", "mismatch", "sameDirection", "oldAbnormal", "reset"] {
+      let (c, old) = try make()
+      c.queueReverseCapture(); let n = c.nextCapture!, e = c.engine
+      var iterator = old.makeAsyncIterator(); _ = await iterator.next() // complete mocked converter drain
+      if reason == "cancel" { c.cancelQueuedCapture(); check(c.active && c.finishing, "cancel keeps old text drain") }
+      else if reason == "failure" { c.cancelQueuedCapture("fixture failed"); check(!c.queuedCaptureIssue.isEmpty, "failure reported") }
+      else if reason == "route" { check(c.audioRouteChanged(deviceLost: false, routeNotification: true), "route override closes pending") }
+      else if reason == "expired" { n.budget.cancel(); c.stop("normal", allowRestart: true); check(!c.mayStartNext, "expired cannot restart") }
+      else if reason == "oldAbnormal" { c.stop("broken", allowRestart: false); check(!c.mayStartNext, "old abnormal cannot upload staged audio") }
+      else if reason == "reset" { c.mediaServicesReset(); check(!c.mayStartNext, "reset cancels") }
+      else {
+        c.stop("normal", allowRestart: true)
+        let f = reason == "sameDirection" ? zh : it, t = reason == "sameDirection" ? it : zh
+        // The real start path rejects before creating any socket.
+        await c.start(backend: .openAI, model: model, key: reason == "mismatch" ? "changed-key" : speechKey,
+          from: f, to: t, playback: false, custom: "fixture", noiseReduction: .off,
+          lockedTranslationProvider: provider, translationKey: textKey, earlyHandoff: true, authorize: { true })
+        check(c.socket == nil && !c.active && !c.mayStartNext, "mismatch before network")
+      }
+      check(c.nextCapture == nil && !c.capturingNextTurn && n.pipe.loss.inputCancelled && n.budget.remaining() == 0, "pending discarded")
+      check(!e.isRunning && e.inputNode.testTap == nil, "pending mic released")
+      c.stop(); check(!MediaWorkerGate.shared.isBusy, "owner not leaked")
+    }
+    let (pending, old) = try make()
+    pending.queueReverseCapture(); var iter = old.makeAsyncIterator(); _ = await iter.next()
+    pending.stop("normal", allowRestart: true)
+    pending.cancelQueuedCapture("expired before launch")
+    check(!pending.active && !pending.mayStartNext && !MediaWorkerGate.shared.isBusy, "inactive gap cancellation")
+    await pending.start(backend: .openAI, model: model, key: speechKey, from: it, to: zh, playback: false,
+      custom: "fixture", noiseReduction: .off, lockedTranslationProvider: provider, translationKey: textKey, earlyHandoff: true, authorize: { true })
+    check(!pending.active && pending.socket == nil && !MediaWorkerGate.shared.isBusy, "expired launch cannot create new socket")
+    AVAudioSession.outputPorts = [.bluetoothA2DP]
+    let (audio, legacyOld) = try make(false, playback: true)
+    audio.queueReverseCapture(); check(audio.finishing && audio.nextCapture == nil && !audio.capturingNextTurn, "non-duplex playback route retains conservative handoff")
+    var legacyIterator = legacyOld.makeAsyncIterator(); _ = await legacyIterator.next(); audio.stop()
+    for rate in [16_000.0,24_000.0] {
+      let b = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(b.maximumChunks == 6_000 && b.isParallel && b.remaining(now: 100) == 60, "parallel limits")
+      check(b.admit(Int(rate*120), now: 159.9), "60 seconds exact bytes")
+      check(!b.admit(2, now: 159.9) && !b.open(now: 159.9), "overflow fail closed")
+      let d = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      check(d.remaining(now: 159) == 1 && !d.open(now: 160), "inclusive deadline")
+      let chunks = LiveHandoffBudget(sampleRate: rate, now: 100, parallel: true)!
+      for _ in 0..<LiveHandoffBudget.parallelChunks { check(chunks.admit(2, now: 101), "bounded fragments") }
+      check(!chunks.admit(2, now: 101), "fragment overflow")
+    }
+    print("PASS Stage16D4B: \(checks) assertions (production controller / tagged simulated PCM)")
+  }
+}
+@main struct ParallelHandoffSmoke { @MainActor static func main() async throws { try await LiveController.smokeParallelHandoff() } }
+
+===== END FILE: Tests/Build110Stage16D4BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D4Smoke.swift | SHA256: ef0d6d09ea4debd38b4abe71bc8ac12f7265677204eebf59f18d3feb7cf7d1ec | BYTES: 4482 =====
+// Appended to production controller; AVFAudio and routing are simulated.
+extension LiveController {
+  @MainActor static func smokeEchoRoute() throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    func controller(playback: Bool) -> LiveController {
+      let c = LiveController(); c.active = true; c.playback = playback
+      c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      return c
+    }
+    defer { AVAudioSession.outputPorts = []; AVAudioInputNode.failVoiceProcessing = false }
+    let privatePorts: [AVAudioSession.Port] = [.headphones, .bluetoothHFP, .bluetoothA2DP, .bluetoothLE, .usbAudio]
+    let unsafeRoutes: [[AVAudioSession.Port]] = [[], [.builtInSpeaker], [.builtInReceiver], [.headphones, .builtInSpeaker]]
+    for port in privatePorts {
+      AVAudioSession.outputPorts = [port]
+      let c = controller(playback: true)
+      _ = try c.prepareAudio(id: c.generation); c.ready = true
+      check(c.engine.inputNode.isVoiceProcessingEnabled, "AEC enabled before capture")
+      check(c.installed && c.engine.isRunning, "capture ready")
+      check(!c.audioRouteChanged(deviceLost: false) && c.active, "private route preserved")
+      c.targetCaption.append("confirmed")
+      AVAudioSession.outputPorts = [.builtInSpeaker]
+      check(c.audioRouteChanged(deviceLost: false), "override to speaker detected")
+      check(!c.active && !c.mayStartNext && c.target == "confirmed", "stop with confirmed captions")
+      check(!MediaWorkerGate.shared.isBusy, "owner released")
+    }
+    for ports in unsafeRoutes {
+      AVAudioSession.outputPorts = ports
+      let c = controller(playback: true)
+      do { _ = try c.prepareAudio(id: c.generation); preconditionFailure("unsafe initial route") }
+      catch { check(!c.installed && !c.engine.isRunning, "no capture with unsafe route") }
+      c.stop(); check(!MediaWorkerGate.shared.isBusy, "cleanup after unsafe route")
+    }
+    AVAudioSession.outputPorts = [.headphones]
+    AVAudioInputNode.failVoiceProcessing = true
+    let failed = controller(playback: true)
+    do { _ = try failed.prepareAudio(id: failed.generation); preconditionFailure("AEC fail open") }
+    catch { check(!failed.installed && !failed.engine.isRunning, "fail closed on AEC error") }
+    failed.stop(); check(!MediaWorkerGate.shared.isBusy, "AEC failure cleanup")
+    AVAudioInputNode.failVoiceProcessing = false
+    let c = controller(playback: true)
+    _ = try c.prepareAudio(id: c.generation); c.ready = true
+    c.engine.inputNode.isVoiceProcessingEnabled = false
+    check(c.audioRouteChanged(deviceLost: false) && !c.active, "lost AEC stops session")
+    let draining = controller(playback: true)
+    _ = try draining.prepareAudio(id: draining.generation); draining.ready = true
+    draining.queuedFrames = 24000
+    draining.finishPlayback(id: draining.generation)
+    check(draining.awaitingPlayback, "draining before route change")
+    AVAudioSession.outputPorts = [.builtInSpeaker]
+    check(draining.audioRouteChanged(deviceLost: false) && !draining.active && !draining.mayStartNext, "drain route failure")
+    check(draining.queuedFrames == 0 && !MediaWorkerGate.shared.isBusy, "queued audio discarded")
+    let text = controller(playback: false)
+    _ = try text.prepareAudio(id: text.generation); text.ready = true
+    check(!text.engine.inputNode.isVoiceProcessingEnabled, "text capture processing unchanged")
+    check(!text.audioRouteChanged(deviceLost: false) && text.active, "text-only speaker route permitted")
+    check(text.audioRouteChanged(deviceLost: true) && !text.active, "physical input loss stops text capture")
+    let early = controller(playback: true)
+    AVAudioSession.outputPorts = [.headphones]
+    try early.prepareHandoffCapture(id: early.generation)
+    AVAudioSession.outputPorts = [.builtInReceiver]
+    check(early.audioRouteChanged(deviceLost: false) && !early.active, "pre-ready route loss")
+    check(early.preparedCapture == nil && early.handoffBudget == nil, "no pre-ready replay")
+    let fresh = controller(playback: false)
+    check(!fresh.audioRouteChanged(deviceLost: true) && fresh.active, "unowned session notification ignored")
+    fresh.stop()
+    print("PASS Stage16D4: \(checks) assertions (production controller / simulated AVFAudio routing)")
+  }
+}
+@main struct EchoRouteSmoke { @MainActor static func main() throws { try LiveController.smokeEchoRoute() } }
+
+===== END FILE: Tests/Build110Stage16D4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D5Smoke.swift | SHA256: ee746da121063d05397272c3bd16482cdcd6d90a54340d31f5b6d1114bd0830b | BYTES: 8393 =====
+// Appended to the exact production controller. Platform services are simulated.
+extension LiveController {
+  @MainActor static func smokeInterruptions() async throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    let zh = Language(id: "zh-CN", name: "中文", english: "Chinese")
+    let it = Language(id: "it-IT", name: "Italiano", english: "Italian")
+    let provider = Provider(name: "fixture", base: "https://example.invalid/v1", model: "fixture", mode: .chat)
+    func make(locked: Bool = false, playback: Bool = false) throws -> LiveController {
+      let c = LiveController(); c.active = true; c.playback = playback
+      c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      c.configuration = .init(backend: .openAI, model: "fixture", key: "fixture-voice", from: zh, to: it,
+        playback: playback, custom: "", noiseReduction: .off)
+      if locked { c.lockedPlan = .init(code: "zh", provider: provider, key: "fixture-text", from: zh, to: it, custom: "") }
+      _ = try c.prepareAudio(id: c.generation); c.ready = true
+      c.sourceCaption.append("confirmed original"); c.targetCaption.append("confirmed translation")
+      return c
+    }
+    func start(_ c: LiveController, resuming: Bool = false, early: Bool = false) async {
+      await c.start(backend: .openAI, model: "fixture", key: "fixture-voice", from: zh, to: it,
+        playback: false, custom: "", resuming: resuming, earlyHandoff: early, authorize: { true })
+    }
+    defer { AVAudioApplication.deferPermission = false; AVAudioApplication.pendingPermission = nil
+      AVAudioApplication.granted = false; AVAudioSession.outputPorts = [] }
+    AVAudioSession.outputPorts = [.headphones]
+    for locked in [false, true] {
+      for event in ["call", "inactive", "background", "lost", "reset", "engine", "playback"] {
+        if locked && event == "playback" { continue }
+        let c = try make(locked: locked, playback: event == "playback")
+        let e = c.engine, generation = c.generation, loss = c.captureLoss
+        let owner = c.resourceSafety.audioOwner!
+        if event == "playback" { c.queuedFrames = 24000; c.finishPlayback(id: c.generation); check(c.awaitingPlayback, "playback drain") }
+        switch event {
+        case "inactive": check(c.foregroundChanged(false), "inactive stops capture")
+        case "background": check(c.foregroundChanged(false, background: true), "background stops capture")
+        case "lost": c.mediaServicesLost(); check(!c.manualAudioStartAllowed, "lost blocks start")
+        case "reset": c.mediaServicesReset()
+        case "engine": e.stop(); c.audioConfigurationChanged(e)
+        default: check(c.interruptAudio("call interrupted"), "call stops capture")
+        }
+        check(!c.active && !c.ready && !c.finishing && !c.mayStartNext, "retired session")
+        check(c.generation != generation && loss.inputCancelled && !e.isRunning && e.inputNode.testTap == nil, "old generation and input retired")
+        check(c.source == "confirmed original" && c.target == "confirmed translation", "confirmed captions retained")
+        check(c.socket == nil && c.retryTask == nil && c.sendTask == nil && c.queuedFrames == 0, "all work cancelled")
+        check(!MediaWorkerGate.shared.owns(owner) && !MediaWorkerGate.shared.isBusy, "owner released")
+        check(c.status.contains("未确认尾音"), "tail uncertainty visible")
+        let stopped = c.generation, changes = AVAudioSession.changes
+        if event == "lost" { await start(c); check(c.generation == stopped, "explicit start blocked while services lost"); c.mediaServicesReset() }
+        _ = c.foregroundChanged(true)
+        c.audioInterruptionEnded(shouldResume: true)
+        let endStatus = c.status
+        c.audioInterruptionEnded(shouldResume: false)
+        check(c.status == endStatus, "duplicate ended harmless")
+        c.audioConfigurationChanged(e)
+        await start(c, resuming: true); await start(c, early: true)
+        check(c.generation == stopped && !c.active && c.socket == nil && AVAudioSession.changes == changes, "no restart on ended/foreground/old engine/automatic retry")
+        check(c.manualAudioStartAllowed, "manual restart permitted after recovery")
+        AVAudioApplication.granted = false
+        await start(c)
+        check(c.generation != stopped && !c.active && c.socket == nil && !MediaWorkerGate.shared.isBusy, "explicit new start reaches permission gate")
+      }
+    }
+    for state in ["retry", "launch", "queued", "retained", "early"] {
+      let c: LiveController
+      if state == "queued" || state == "retained" { c = try make(); c.queueReverseCapture(); check(c.capturingNextTurn, "parallel capture staged") }
+      else { c = LiveController() }
+      if state == "retained" { c.stop("normal", allowRestart: true); check(!c.active && c.capturingNextTurn, "inactive owner retained") }
+      if state == "retry" { c.active = true; c.retryTask = Task { try? await Task.sleep(nanoseconds: 20_000_000_000) } }
+      if state == "early" { c.active = true; c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!; try c.prepareHandoffCapture(id: c.generation) }
+      let n = c.nextCapture, b = c.handoffBudget, r = c.retryTask, id = c.generation
+      check(c.interruptAudio("call interrupted", pendingLaunch: state == "launch"), "interrupt pending \(state)")
+      check(c.generation != id && !c.active && !c.mayStartNext && c.nextCapture == nil && c.preparedCapture == nil && c.retryTask == nil, "no pending handoff or retry")
+      if let n { check(n.budget.remaining() == 0 && n.pipe.loss.inputCancelled, "parallel data discarded") }
+      if let b { check(b.remaining() == 0, "early capture discarded") }
+      if let r { check(r.isCancelled, "sleep cancelled") }
+      check(!MediaWorkerGate.shared.isBusy, "pending owner released")
+    }
+    for event in ["background", "call", "inactiveGrant", "lost"] {
+      let c = LiveController(); AVAudioApplication.deferPermission = true
+      let task = Task { @MainActor in await start(c) }
+      for _ in 0..<1000 { if AVAudioApplication.pendingPermission != nil { break }; await Task.yield() }
+      check(AVAudioApplication.pendingPermission != nil, "permission requested")
+      check(c.active && !c.ready && c.socket == nil, "waiting permission")
+      check(!c.foregroundChanged(false) && c.active, "permission dialog exception")
+      if event == "background" { check(c.foregroundChanged(false, background: true), "background cancels permission launch") }
+      if event == "call" { check(c.interruptAudio("call interrupted"), "call cancels permission launch") }
+      if event == "lost" { c.mediaServicesLost() }
+      let callback = AVAudioApplication.pendingPermission!; AVAudioApplication.pendingPermission = nil
+      callback(true); await task.value
+      check(!c.active && c.socket == nil && !MediaWorkerGate.shared.isBusy, "late grant cannot capture")
+      AVAudioApplication.deferPermission = false
+    }
+    let failed = try make()
+    failed.captureLoss.mark("fixture capture failure")
+    _ = failed.interruptAudio("call interrupted")
+    check(failed.status.contains("call interrupted") && failed.status.contains("未确认尾音") && failed.status.contains("fixture capture failure"), "both capture and interruption reasons retained")
+    check(!MediaWorkerGate.shared.isBusy, "failed capture released")
+    let other = MediaWorkerGate.shared.acquire()!, idle = LiveController()
+    AVAudioSession.changes = []
+    check(!idle.interruptAudio("unrelated call"), "idle ignores unrelated call")
+    idle.mediaServicesLost(); idle.mediaServicesReset(); idle.audioInterruptionEnded(shouldResume: true)
+    check(MediaWorkerGate.shared.owns(other) && AVAudioSession.changes.isEmpty, "unrelated owner intact")
+    MediaWorkerGate.shared.release(other)
+    let normal = try make(locked: true)
+    normal.finish(); normal.audioConfigurationChanged(normal.engine)
+    check(normal.active && normal.finishing, "intentional locked finish is not a failure")
+    normal.stop(); check(!MediaWorkerGate.shared.isBusy, "cleanup")
+    print("PASS Stage16D5: \(checks) assertions (production controller / simulated audio lifecycle)")
+  }
+}
+@main struct InterruptionSmoke { @MainActor static func main() async throws { try await LiveController.smokeInterruptions() } }
+
+===== END FILE: Tests/Build110Stage16D5Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D6Smoke.swift | SHA256: 72ea06fe983fbfa5664da4028b797b2700b81d3ed03bdec6c4cdac4a5c5a13fb | BYTES: 11714 =====
+// Compiled beside the extracted exact controller with synthetic Apple API objects.
+extension SpeechController {
+  @MainActor static func runStage16D6() async throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    func wait(_ condition: @escaping @MainActor () -> Bool) async throws {
+      for _ in 0..<100 {
+        if condition() { return }
+        try await Task.sleep(nanoseconds: 2_000_000)
+      }
+      fatalError("callback not received")
+    }
+    AVAudioApplication.granted = true
+    let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false)!
+    func frame(_ count: UInt32, _ tag: Int16) -> AVAudioPCMBuffer {
+      let b = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: count)!
+      b.fillTestPCM(count, tag: tag); return b
+    }
+    for value: Int16 in [0, 1, -1, 32, -32, 33, -33, 100, -100, .min, .max] {
+      check(SpeechCaptureActivity.isQuiet(frame(1024, value), channels: 1) == (abs(Int(value)) <= 32), "PCM threshold \(value)")
+    }
+    let floatFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false)!
+    let floats = AVAudioPCMBuffer(pcmFormat: floatFormat, frameCapacity: 1024)!
+    for (sample, expected) in [(Float(0), true), (0.001, true), (-0.001, true), (0.0011, false), (-0.0011, false), (.nan, false), (.infinity, false)] {
+      var samples = Array(repeating: Float(0), count: 1024); samples[997] = sample
+      floats.fillTestFloatPCM(samples)
+      check(SpeechCaptureActivity.isQuiet(floats, channels: 1) == expected, "float PCM peak and nonfinite sample")
+    }
+    let unknown = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 1024)!
+    unknown.frameLength = 1024
+    check(!SpeechCaptureActivity.isQuiet(unknown, channels: 1), "unknown format not quiet")
+    check(!SpeechCaptureActivity.isQuiet(frame(1024, 0), channels: 0), "invalid channel count")
+    let activity = SpeechCaptureActivity()
+    for i in 1...100 {
+      activity.record(now: Double(i) * 0.02, duration: 0.02, quiet: true)
+      check(abs(activity.snapshot().quietDuration - Double(i)*0.02) < 0.00001, "quiet measured from captured duration")
+    }
+    activity.record(now: 2.02, duration: 0.02, quiet: false)
+    check(activity.snapshot().quietDuration == 0 && activity.snapshot().lastNonQuiet == 2.02, "active PCM resets quiet")
+    activity.record(now: 2.04, duration: 0.02, quiet: true)
+    activity.record(now: 3, duration: 0.02, quiet: true)
+    check(activity.snapshot().quietDuration == 0.02, "gap breaks quiet continuity")
+    activity.record(now: 2, duration: 0.02, quiet: true)
+    check(activity.snapshot().lastCapture == 3 && activity.snapshot().quietDuration == 0.02, "stale timestamp rejected")
+    activity.resetQuiet(); check(activity.snapshot().quietDuration == 0 && activity.snapshot().lastCapture == 3, "recognizer rotates without resetting capture clock")
+    activity.record(now: 4, duration: .nan, quiet: true)
+    check(activity.snapshot().lastCapture == 3, "invalid duration rejected")
+    let c = SpeechController(); var turns: [String] = []
+    await c.start(locale: "it-IT", autoSegment: true, silence: 1.5) { turns.append($0) }
+    let r = c.recognizer!, old = c.req!, start = c.captureStartedAt
+    r.emit(.init("Vorrei parlare")); try await wait { c.text == "Vorrei parlare" }
+    c.textProgressAt = start
+    for i in 1...100 {
+      let now = start + Double(i) * 0.1
+      c.activity.record(now: now, duration: 0.1, quiet: false)
+      c.checkCapture(now: now)
+      check(c.recording && !c.ending && old.endCalls == 0, "stagnant text but active mic cannot cut")
+    }
+    // Blank intermediate callback must not erase the existing partial.
+    r.emit(.init("  ")); try await Task.sleep(nanoseconds: 10_000_000)
+    check(c.text == "Vorrei parlare", "empty partial preserved")
+    for i in 1...14 { c.activity.record(now: start+10+Double(i)*0.1, duration: 0.1, quiet: true) }
+    c.checkCapture(now: start+11.4)
+    check(!c.ending, "less than configured actual silence")
+    c.activity.record(now: start+11.5, duration: 0.1, quiet: true)
+    c.checkCapture(now: start+11.5)
+    check(c.rotationPending && c.ending && old.endCalls == 1, "real quiet plus text pause rotates")
+    check(c.requestRouter.append(frame(100, 100)), "buffer next sentence")
+    r.emit(.init("Vorrei parlare", final: true)); try await wait { turns.count == 1 }
+    check(turns == ["Vorrei parlare"] && c.req !== old && c.req!.appended == [100], "ordered handoff")
+    check(c.activity.snapshot().quietDuration == 0, "new recognizer needs new quiet")
+    c.cancel(); check(!c.recording && c.captureWatchTask == nil, "watch cancelled")
+    // No PCM callbacks: both manual and continuous modes stop and preserve partial.
+    for auto in [false, true] {
+      let x = SpeechController(); var submitted = 0
+      await x.start(locale: "it-IT", autoSegment: auto) { _ in submitted += 1 }
+      x.recognizer!.emit(.init("Una frase")); try await wait { x.text == "Una frase" }
+      x.checkCapture(now: x.captureStartedAt + 3.99)
+      check(x.recording, "before capture deadline")
+      x.checkCapture(now: x.captureStartedAt + 4)
+      check(!x.recording && submitted == 0 && x.takeInterruptedText() == "Una frase" && x.error.contains("4秒"), "capture watchdog preserves draft, no paid submission")
+    }
+    // Actual tap fixture exercises energy monitor wiring, not just policy.
+    let tapped = SpeechController()
+    await tapped.start(locale: "it-IT") { _ in fatalError("unexpected completion") }
+    tapped.engine.inputNode.testTap!(frame(1024, 100), AVAudioTime())
+    check(tapped.activity.snapshot().lastCapture != nil && tapped.activity.snapshot().lastNonQuiet != nil, "tap observes PCM")
+    check(tapped.req!.appended == [1024], "quiet detector does not discard PCM")
+    tapped.cancel()
+    // A stagnant recognizer is advisory, not a cut; new text clears only this warning.
+    let stalled = SpeechController()
+    await stalled.start(locale: "it-IT", autoSegment: true) { _ in fatalError("unexpected submission") }
+    let t = stalled.captureStartedAt
+    stalled.activity.record(now: t+21, duration: 0.02, quiet: false)
+    stalled.textProgressAt = t
+    stalled.checkCapture(now: t+21)
+    check(stalled.recording && !stalled.ending && stalled.warning == Self.recognitionStallWarning, "no text progress warning only")
+    stalled.recognizer!.emit(.init("Finalmente")); try await wait { stalled.text == "Finalmente" }
+    check(stalled.warning.isEmpty, "new result clears stall warning")
+    stalled.cancel()
+    // Actual controller watchdog: one automatic rotation; next stall stops
+    // without auto-submitting a second unconfirmed manual/continuous draft.
+    let recovering = SpeechController(); var recoveredTurns: [String] = []
+    await recovering.start(locale: "it-IT", autoSegment: true) { recoveredTurns.append($0) }
+    let firstRec = recovering.recognizer!, firstReq = recovering.req!, began = recovering.captureStartedAt
+    for j in 0...40 { recovering.activity.record(now: began+31+Double(j)*0.1, duration: 0.1, quiet: false) }
+    recovering.textProgressAt = began
+    recovering.checkCapture(now: began+35)
+    check(recovering.recording && recovering.rotationPending && recovering.stallRecoveryUsed, "automatic stall recovery")
+    check(recovering.requestRouter.append(frame(106, 100)), "fresh PCM buffered during recovery")
+    recovering.finishOrSalvage(recovering.sessionID, failure: "timeout fixture")
+    check(recovering.recording && recovering.req !== firstReq && recovering.req!.appended == [106] && recoveredTurns.isEmpty, "only new PCM is replayed")
+    let nextStart = recovering.textProgressAt
+    let secondDeadline = max(began+40, nextStart+35)
+    for j in 0...40 { recovering.activity.record(now: secondDeadline-4+Double(j)*0.1, duration: 0.1, quiet: false) }
+    recovering.checkCapture(now: secondDeadline)
+    check(!recovering.recording && !recovering.error.isEmpty && recoveredTurns.isEmpty, "second stall stops without endless retry")
+    firstRec.emit(.init("obsolete", final: true))
+    try await Task.sleep(nanoseconds: 10_000_000)
+    check(recoveredTurns.isEmpty, "retired callback ignored")
+    let manualStall = SpeechController(); var manualOutputs = 0
+    await manualStall.start(locale: "it-IT") { _ in manualOutputs += 1 }
+    manualStall.recognizer!.emit(.init("Testo parziale")); try await wait { manualStall.text == "Testo parziale" }
+    let manualStart = manualStall.textProgressAt
+    manualStall.activity.record(now: manualStart+35, duration: 0.02, quiet: false)
+    manualStall.checkCapture(now: manualStart+35)
+    check(manualStall.recording, "single sound after quiet cannot stop recording")
+    for j in 1...40 { manualStall.activity.record(now: manualStart+35+Double(j)*0.1, duration: 0.1, quiet: false) }
+    manualStall.checkCapture(now: manualStart+39)
+    check(!manualStall.recording && manualStall.takeInterruptedText() == "Testo parziale" && manualOutputs == 0, "manual stall saves unconfirmed draft")
+    // Empty final on an unrequested service termination is not confirmed or translated.
+    let empty = SpeechController(); var emptySubmissions = 0
+    await empty.start(locale: "it-IT") { _ in emptySubmissions += 1 }
+    empty.recognizer!.emit(.init("Un testo")); try await wait { empty.text == "Un testo" }
+    empty.recognizer!.emit(.init("", final: true)); try await wait { !empty.recording }
+    check(emptySubmissions == 0 && empty.takeInterruptedText() == "Un testo" && !empty.error.isEmpty, "unexpected empty final preserves unconfirmed draft")
+    // Old segment finalization failure with no text must not erase unsent tail.
+    for stopDuringRotation in [false, true] {
+      let x = SpeechController(); var outputs: [String] = []
+      await x.start(locale: "it-IT", autoSegment: true) { outputs.append($0) }
+      let rec = x.recognizer!, oldRequest = x.req!
+      check(x.requestRouter.append(frame(101, 100)), "old PCM")
+      x.rotateSegment()
+      check(x.requestRouter.append(frame(102, 120)), "unsent tail")
+      if stopDuringRotation { x.stop() }
+      x.finishOrSalvage(x.sessionID, failure: "timeout fixture")
+      check(x.recording && x.req !== oldRequest && oldRequest.appended == [101] && x.req!.appended == [102], "timeout forwards only unsent PCM")
+      check(outputs.isEmpty && !x.warning.isEmpty, "old unconfirmed audio not translated")
+      if stopDuringRotation { check(x.req!.endCalls == 1, "tail request ended") }
+      rec.emit(.init("Ultima frase", final: true)); try await wait { outputs.count == 1 }
+      check(outputs == ["Ultima frase"], "tail recognized once")
+      x.cancel()
+    }
+    let ordinary = SpeechController(); var ordinaryTurns: [String] = []
+    await ordinary.start(locale: "it-IT") { ordinaryTurns.append($0) }
+    let o = ordinary.recognizer!, gate = ordinary.inputGate
+    o.emit(.init("Ciao")); try await wait { ordinary.text == "Ciao" }
+    check(gate.beginInput(), "in flight before stop")
+    ordinary.stop(); o.emit(.init("Ciao", final: true)); try await wait { ordinary.deferredFinal }
+    check(ordinary.recording && ordinaryTurns.isEmpty && !ordinary.warning.isEmpty, "ordinary final waits for admitted callback and warns")
+    gate.endInput(); try await wait { !ordinary.recording }
+    check(ordinaryTurns == ["Ciao"], "ordinary final delivered once after drain")
+    print("PASS Stage16D6: \(checks) assertions (exact controller; synthetic PCM and recognition callbacks)")
+  }
+}
+@main struct Build110Stage16D6Smoke {
+  @MainActor static func main() async throws { try await SpeechController.runStage16D6() }
+}
+
+===== END FILE: Tests/Build110Stage16D6Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D7Smoke.swift | SHA256: 6b2f1a754ee305630a15577f0a86c7b48ff38e879741b9646043dec910a9e8b6 | BYTES: 8620 =====
+// Appended to the production controller, with simulated AVFAudio and tagged PCM.
+extension LiveController {
+  @MainActor static func smokePlaybackHandoff() async throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    let zh = Language(id: "zh-CN", name: "中文", english: "Chinese")
+    let it = Language(id: "it-IT", name: "Italiano", english: "Italian")
+    let key = "fixture-voice-key", model = "fixture"
+    func make(_ backend: LiveBackend = .openAI) throws -> (LiveController, AsyncStream<Data>) {
+      let c = LiveController(); c.active = true; c.playback = true; c.backend = backend
+      c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      c.configuration = .init(backend: backend, model: model, key: key, from: zh, to: it,
+        playback: true, custom: "fixture", noiseReduction: .off)
+      let stream = try c.prepareAudio(id: c.generation); c.ready = true
+      return (c, stream)
+    }
+    func feed(_ tap: ((AVAudioPCMBuffer, AVAudioTime) -> Void)?, _ tag: Int16, _ time: Int64) {
+      let b = AVAudioPCMBuffer(pcmFormat: AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 48000, channels: 1, interleaved: false)!, frameCapacity: 480)!
+      b.frameLength = 480; b.testTag = tag
+      tap?(b, AVAudioTime(isSampleTimeValid: true, sampleTime: time))
+    }
+    func valid(_ c: LiveController, _ backend: LiveBackend, playback: Bool = true) -> Bool {
+      guard let n = c.nextCapture else { return false }
+      return c.compatibleNextCapture(n, backend: backend, model: model, key: key, from: it, to: zh,
+        playback: playback, custom: "fixture", noiseReduction: .off, provider: nil, translationKey: "", automatic: false)
+    }
+    func bytes(_ tag: UInt8, _ b: LiveBackend) -> Data { Data(Array(repeating: [tag,0], count: Int(b.rate / 100)).flatMap { $0 }) }
+    AVAudioConverter.simulatePCM = true
+    defer { AVAudioConverter.simulatePCM = false; AVAudioSession.outputPorts = [] }
+    for backend in [LiveBackend.openAI, .gemini] {
+      for port in [AVAudioSession.Port.headphones, .bluetoothHFP] {
+        for alreadyDraining in [false, true] {
+          AVAudioSession.outputPorts = [port]
+          let (c, stream) = try make(backend)
+          let old = c.engine.inputNode.testTap, oldID = c.generation, engine = c.engine, player = c.player
+          feed(old, 11, 0)
+          c.targetCaption.append("confirmed")
+          c.play(Data(repeating: 0, count: 480), id: oldID)
+          check(c.queuedFrames == 240 && player.isPlaying, "old audio queued")
+          let callback = player.testCompletions[0]
+          if alreadyDraining { c.finishPlayback(id: oldID) }
+          // In a real drain the old stream was consumed. Test direct drain's cancellation separately.
+          c.queueReverseCapture()
+          check(c.finishing && c.capturingNextTurn && c.nextCapture != nil, "explicit reverse tap during playback")
+          check(c.engine === engine && c.player === player && engine.isRunning && engine.inputNode.isVoiceProcessingEnabled, "single AEC engine and old player retained")
+          check(engine.inputNode.testInstalls == (alreadyDraining ? 2 : 1) && engine.inputNode.testRemovals == (alreadyDraining ? 1 : 0), "immediate handoff keeps tap; late request installs fresh tap")
+          let n = c.nextCapture!, new = engine.inputNode.testTap
+          check(valid(c, backend) && !valid(c, backend, playback: false), "next route and playback snapshot match")
+          if alreadyDraining { feed(old, 99, 480) } // removed physical tap must be retired
+          feed(new, 22, 480)
+          var oldIter = stream.makeAsyncIterator()
+          let first = await oldIter.next(); let end = await oldIter.next()
+          check(first == bytes(11, backend) && end == nil, "no new PCM sent to old stream")
+          if !alreadyDraining { c.finishPlayback(id: oldID) }
+          check(c.awaitingPlayback && c.nextCapture?.pipe.loss === n.pipe.loss && engine.inputNode.testTap != nil, "transport close does not remove staged tap")
+          feed(new, 23, 960)
+          callback(.dataPlayedBack)
+          for _ in 0..<100 where c.active { await Task.yield() }
+          check(!c.active && c.mayStartNext && c.nextCapture != nil && engine.isRunning, "playback completion keeps new capture")
+          check(c.target == "confirmed", "confirmed caption preserved")
+          c.active = true; c.generation = UUID(); c.adoptNextCapture(n)
+          check(c.player === player && c.engine === engine && c.installed && c.bufferingHandoff, "adopt player and mic without rebuild")
+          let adopted = try c.takeHandoffCapture(id: c.generation)!
+          let duplicate = try c.takeHandoffCapture(id: c.generation)
+          check(duplicate == nil, "single adoption")
+          c.play(Data(repeating: 0, count: 960), id: c.generation)
+          callback(.dataPlayedBack) // old completion must not decrement new queue
+          await Task.yield()
+          check(c.queuedFrames == 480, "stale playback completion ignored")
+          var nextIter = adopted.makeAsyncIterator()
+          let a = await nextIter.next(), b = await nextIter.next()
+          check(a == bytes(22, backend) && b == bytes(23, backend), "staged PCM retains order and direction")
+          c.stop(); check(!MediaWorkerGate.shared.isBusy && !engine.isRunning, "final release")
+        }
+      }
+    }
+    for port in [AVAudioSession.Port.bluetoothA2DP, .bluetoothLE, .usbAudio] {
+      AVAudioSession.outputPorts = [port]
+      let (c, _) = try make()
+      c.queueReverseCapture()
+      check(c.finishing && c.nextCapture == nil && c.engine.isRunning, "unverified duplex route serial fallback")
+      c.stop(); check(!MediaWorkerGate.shared.isBusy, "serial cleanup")
+    }
+    for reason in ["cancel", "skip", "route", "aec", "abnormal", "expiry", "beforeReady", "beforeAdopt", "interrupt"] {
+      AVAudioSession.outputPorts = [.headphones]
+      let (c, _) = try make(); let e = c.engine
+      c.play(Data(repeating: 0, count: 480), id: c.generation)
+      c.queueReverseCapture(); let n = c.nextCapture!
+      if reason == "cancel" {
+        c.cancelQueuedCapture(); check(c.active && c.finishing && e.isRunning && c.queuedFrames == 240 && e.inputNode.testTap == nil, "cancel keeps old player but removes staged mic")
+      } else if reason == "skip" {
+        c.finishPlayback(id: c.generation); c.skipEndingAudio()
+        check(!c.active && c.mayStartNext && c.nextCapture != nil && e.isRunning, "explicit skip retains next capture")
+      } else if reason == "route" || reason == "aec" {
+        if reason == "route" { AVAudioSession.outputPorts = [.bluetoothA2DP] }
+        else { e.inputNode.isVoiceProcessingEnabled = false }
+        check(c.audioRouteChanged(deviceLost: false) && !c.active && !c.mayStartNext, "lost duplex safety stops both")
+      } else if reason == "abnormal" {
+        c.finishPlayback(id: c.generation, message: "failure", allowRestart: false)
+        check(c.awaitingPlayback && c.nextCapture == nil && e.isRunning, "abnormal old close discards next immediately but drains confirmed playback")
+      } else if reason == "expiry" {
+        n.budget.cancel(); c.stop("normal", allowRestart: true)
+        check(!c.active && !c.mayStartNext, "expired next not retained")
+      } else if reason == "beforeReady" || reason == "beforeAdopt" {
+        c.finishPlayback(id: c.generation); c.skipEndingAudio()
+        check(c.nextCapture != nil, "pending retained before next handshake")
+        if reason == "beforeAdopt" {
+          e.inputNode.isVoiceProcessingEnabled = false
+          check(!valid(c, .openAI), "reject invalid route before adoption")
+          c.cancelQueuedCapture("unsafe")
+        } else {
+          c.active = true; c.generation = UUID(); c.adoptNextCapture(n)
+          AVAudioSession.outputPorts = [.usbAudio]
+          do { _ = try c.takeHandoffCapture(id: c.generation); preconditionFailure("unsafe upload") } catch { checks += 1 }
+        }
+      } else { _ = c.interruptAudio("fixture interruption"); check(!c.active && !c.mayStartNext, "interruption discards pending") }
+      c.stop(); c.cancelQueuedCapture()
+      check(n.pipe.loss.inputCancelled && n.budget.remaining() == 0 && !MediaWorkerGate.shared.isBusy && !e.isRunning, "no pending audio survives cancellation")
+    }
+    print("PASS Stage16D7: \(checks) assertions (production controller / simulated duplex routing and PCM)")
+  }
+}
+@main struct PlaybackHandoffSmoke { @MainActor static func main() async throws { try await LiveController.smokePlaybackHandoff() } }
+
+===== END FILE: Tests/Build110Stage16D7Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E1Smoke.swift | SHA256: 6049c3c55399e490643c3118560f48d505a7a7d023666308bd66bbb7c218f177 | BYTES: 3149 =====
+import Foundation
+@main struct Stage16E1Smoke {
+  static func main() throws {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, line: UInt = #line) { precondition(condition(), line: line); count += 1 }
+    let c = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    check(RegionBroadcastAuthorizationLease(config: c, wall: 221, uptime: 1) == nil)
+    check(RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: .nan) == nil)
+    check(RegionBroadcastAuthorizationLease(config: c, wall: 99, uptime: 1) == nil)
+    var lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 0)!
+    for i in 1...86400 { check(lease.validate(wall: 100 + Double(i), uptime: Double(i), video: true)) }
+    check(lease.validate(wall: 86620, uptime: 86520))
+    check(!lease.validate(wall: 86620.01, uptime: 86520.01, video: true))
+    check(lease.ended)
+    check(!lease.validate(wall: 86500, uptime: 86400, video: true))
+    lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 0)!
+    check(lease.validate(wall: 150, uptime: 50))
+    check(lease.validate(wall: 200, uptime: 100))
+    check(!lease.validate(wall: 221, uptime: 121)) // validation is not renewal
+    lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 10)!
+    check(lease.validate(wall: 101, uptime: 11, video: true))
+    check(!lease.validate(wall: 100, uptime: 12, video: true))
+    lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 10)!
+    check(!lease.validate(wall: 101, uptime: 9, video: true))
+    lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 10)!
+    check(!lease.validate(wall: .infinity, uptime: 11))
+    lease = RegionBroadcastAuthorizationLease(config: c, wall: 100, uptime: 10)!
+    check(!lease.validate(wall: 101, uptime: .nan))
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    try channel.arm(c); check(channel.claim(c, now: 100)); check(!channel.claim(c, now: 100))
+    let seg = UUID()
+    let old = RegionCaptureSnapshot(id: c.id, time: 101, state: .running, text: "Ciao", segmentID: seg)
+    try channel.publish(old); check(channel.latest(for: c, now: 101) == old)
+    check(channel.latest(for: c, now: 105.001) == nil)
+    let terminal = RegionCaptureSnapshot(id: c.id, time: 222, state: .stopped, text: "", segmentID: seg)
+    try channel.publish(terminal); check(channel.latest(for: c, now: 222) == terminal)
+    do { try channel.publish(.init(id: c.id, time: 223, state: .running, text: "no", segmentID: seg)); preconditionFailure("terminal revived") } catch { count += 1 }
+    try channel.stop(); check(channel.configurationIsAbsent); check(!FileManager.default.fileExists(atPath: channel.sessionDirectory(for: c.id).path))
+    print("PASS Stage16E1: \(count) assertions (including 86400 continuous callback renewals)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E2Smoke.swift | SHA256: f971b19b8a0b6b8ba9735eec9643b04ef7d380990a45679b70ef159b3fd8f788 | BYTES: 3111 =====
+import Foundation
+
+@main struct Build110Stage16E2Smoke {
+  @MainActor static func main() {
+    var count = 0
+    func check(_ value: Bool, _ label: String) { precondition(value, label); count += 1 }
+    var p = RegionPiPRetirementRecovery(now: 100)
+    check(p.poll(now: 102.99, active: true, suspended: false) == .wait, "first grace")
+    check(p.poll(now: 103, active: true, suspended: false) == .retryStop, "first retry")
+    check(p.poll(now: 103, active: true, suspended: false) == .wait, "duplicate tick")
+    check(p.poll(now: 107.99, active: true, suspended: false) == .wait, "second grace")
+    check(p.poll(now: 108, active: true, suspended: false) == .retryStop, "second retry")
+    check(p.poll(now: 114.99, active: true, suspended: false) == .wait, "bounded retries")
+    check(p.poll(now: 115, active: true, suspended: false) == .needsAttention, "deadline")
+    check(p.poll(now: 116, active: false, suspended: false) == .needsAttention, "sticky exhaustion")
+    for (began, now) in [(Double.nan, 0), (0, Double.infinity), (0, Double.nan), (-1, 0), (10, 9)] {
+      var invalid = RegionPiPRetirementRecovery(now: began)
+      check(invalid.poll(now: now, active: true, suspended: false) == .needsAttention, "invalid clock")
+    }
+    var delayed = RegionPiPRetirementRecovery(now: 0)
+    check(delayed.poll(now: 9, active: true, suspended: false) == .retryStop, "delayed poll")
+    check(delayed.poll(now: 9.5, active: true, suspended: false) == .wait, "no burst")
+    check(delayed.poll(now: 12, active: true, suspended: false) == .retryStop, "minimum retry spacing")
+    check(delayed.poll(now: 11, active: true, suspended: false) == .needsAttention, "regressed retry clock")
+    // Real media gate, simulated native status/callbacks. No timeout or inactive
+    // observation may release the renderer; parent can exit while it retires.
+    let gate = MediaWorkerGate()
+    for seed in 0..<100 {
+      for active in [false, true] {
+        for suspended in [false, true] {
+          let root = gate.acquire()!
+          let renderer = gate.acquireRenderer(of: root)!
+          gate.release(root)
+          var policy = RegionPiPRetirementRecovery(now: Double(seed))
+          var retryCount = 0
+          for step in 0...30 {
+            let action = policy.poll(now: Double(seed) + Double(step)/2, active: active, suspended: suspended)
+            if action == .retryStop { retryCount += 1 }
+            check(gate.holdsRenderer(renderer) && gate.acquire() == nil, "retain until callback")
+            if step == 30 { check(action == .needsAttention, "bounded recovery") }
+          }
+          check(retryCount == (active && !suspended ? 2 : 0), "safe retry count")
+          // Explicit native terminal acknowledgement, then stale release.
+          gate.release(renderer)
+          let next = gate.acquire()!
+          gate.release(renderer)
+          check(gate.owns(next), "stale release cannot affect next task")
+          gate.release(next)
+        }
+      }
+    }
+    print("PASS Stage16E2: \(count) retirement policy and media ownership assertions (native callbacks simulated)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E3Smoke.swift | SHA256: 90d517827fc61b34406fc741659c3dc94835bc63a36ed0cd67683e5225e4f083 | BYTES: 1220 =====
+import Foundation
+@main struct Build110Stage16E3Smoke {
+  static func main() {
+    typealias S = RegionPiPCaptionStyle
+    var count = 0
+    func check(_ ok: Bool) { precondition(ok); count += 1 }
+    let styles = S.Size.allCases.flatMap { size in S.Theme.allCases.map { S(size: size, theme: $0) } }
+    for first in styles { for second in styles { for hint in [20, 28, 36, 44, 48, 56] {
+      var state = first
+      var cache = RegionLiveRasterCache<String>()
+      _ = cache.select("Ciao 你好")
+      let before = cache.image { _ in "old" }
+      let expected = first.theme != second.theme || first.maximum(renderHint: hint) != second.maximum(renderHint: hint)
+      let changed = state.replace(with: second, renderHint: hint)
+      check(changed == expected)
+      check(state == second)
+      if changed { cache.invalidateImage() }
+      check(before == "old" && cache.image { text in text == "Ciao 你好" ? "new" : nil } == (changed ? "new" : "old"))
+      check(!state.replace(with: second, renderHint: hint))
+      _ = cache.select(nil)
+      check(cache.image { $0.isEmpty ? "blank" : nil } == "blank")
+    }}}
+    print("PASS Stage 16E3: \(count) style transition and raster invalidation assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E4Smoke.swift | SHA256: 5f469912de42b74a2edfc5d2e6e83b0a07213e8665299044cdc6062ed1f7c5a0 | BYTES: 4830 =====
+import Foundation
+@main struct Build110Stage16E4Smoke {
+  static func main() throws {
+    var count = 0
+    func check(_ ok: Bool) { precondition(ok, "assertion \(count + 1)"); count += 1 }
+    let openAI = Provider(name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-4.1-mini", mode: .responses)
+    let gemini = Provider(name: "Gemini", base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-4-hydrogen", mode: .gemini)
+    let deepSeek = Provider(name: "DeepSeek", base: "https://api.deepseek.com/v1", model: "deepseek-v4-flash", mode: .chat)
+    let local = Provider(name: "local", base: "https://192.168.1.1/v1", model: "local-model", mode: .localChat)
+    var nonText = openAI; nonText.id = UUID(); nonText.model = "gpt-realtime-translate"
+    var empty = gemini; empty.id = UUID(); empty.model = ""
+    let insecure = Provider(name: "insecure", base: "http://example.invalid/v1", model: "text", mode: .chat)
+    let all = [openAI, gemini, deepSeek, local, nonText, empty, insecure]
+    let eligible = [openAI, gemini, deepSeek]
+    let missing = UUID().uuidString
+    let ids = [FeatureTranslationEngine.appleID, FeatureTranslationEngine.currentID, missing, "invalid"] + all.map { $0.id.uuidString }
+    for first in ids { for second in ids { for follow in [true, false] {
+      let id = RegionEngineLink.selection(region: first, independent: second, followsRegion: follow)
+      check(id == (follow ? first : second))
+      let engine = try? FeatureTranslationEngine.resolve(id, providers: all, current: gemini)
+      let expected: FeatureTranslationEngine? = id == FeatureTranslationEngine.appleID ? .apple : id.isEmpty ? .cloud(gemini) : all.first { $0.id.uuidString == id }.map { .cloud($0) }
+      check(engine == expected)
+      for dynamicFollow in [true, false] {
+        let expectedProvider: Provider?
+        if dynamicFollow {
+          if case .cloud(let p)? = expected, eligible.contains(p) { expectedProvider = p } else { expectedProvider = nil }
+        } else { expectedProvider = eligible.first { $0.id.uuidString == second } }
+        check(RegionEngineLink.dynamicProvider(followsRegion: dynamicFollow, inherited: engine, independentID: second, providers: all) == expectedProvider)
+        check(RegionEngineLink.allowsDynamicApple(followsRegion: dynamicFollow, inherited: engine) == (!dynamicFollow || engine == .apple))
+      }
+    }}}
+    var edited = openAI; edited.model = "new-model"
+    check(RegionEngineLink.dynamicProvider(followsRegion: true, inherited: .cloud(openAI), independentID: gemini.id.uuidString, providers: [edited, gemini]) == nil)
+    check(RegionEngineLink.dynamicProvider(followsRegion: true, inherited: .cloud(openAI), independentID: gemini.id.uuidString, providers: [gemini]) == nil)
+    check(RegionEngineLink.dynamicProvider(followsRegion: true, inherited: .apple, independentID: gemini.id.uuidString, providers: all) == nil)
+    check(!RegionEngineLink.allowsDynamicApple(followsRegion: true, inherited: nil))
+    let languages = ["auto", "zh-CN", "it-IT", "en-US", "zh-TW", "fr-FR", "de-DE", "es-ES", "pt-PT", "ja-JP", "ko-KR", "ar-SA", "ur-PK", "ru-RU", "", "it"]
+    for source in languages { for target in languages {
+      let pair = RegionDynamicApplePair.resolve(source: source, target: target)
+      let expected = ["it-IT", "en-US", "fr-FR", "de-DE", "es-ES", "pt-PT"].contains(source) && ["zh-CN", "zh-TW"].contains(target)
+      check((pair != nil) == expected)
+      if let pair {
+        check(pair.source.rawValue == source && pair.target.rawValue == target)
+        let ticket = RegionDynamicPackTicket(pair: pair)
+        check(ticket.permits(current: ticket, selected: pair, foregroundReady: true))
+        check(!ticket.permits(current: ticket, selected: nil, foregroundReady: true))
+        check(!ticket.permits(current: ticket, selected: pair, foregroundReady: false))
+        check(!ticket.permits(current: .init(pair: pair), selected: pair, foregroundReady: true))
+        let key = "fixture-not-real-key"
+        let consent = try RegionDynamicCloudAuthorization(sessionID: UUID(), sourceID: source, targetID: target, provider: openAI, key: key)
+        check(consent.matches(sessionID: consent.sessionID, sourceID: source, targetID: target, provider: openAI, key: key))
+        check(!consent.matches(sessionID: consent.sessionID, sourceID: source, targetID: target == "zh-CN" ? "zh-TW" : "zh-CN", provider: openAI, key: key))
+        check(!consent.matches(sessionID: consent.sessionID, sourceID: source, targetID: target, provider: edited, key: key))
+        check(!consent.matches(sessionID: consent.sessionID, sourceID: source, targetID: target, provider: openAI, key: "other-key"))
+      }
+    }}
+    print("PASS Stage 16E4: \(count) engine selection, dynamic eligibility, language and consent assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E5Smoke.swift | SHA256: eedfd935a80b526fe86ba0422bf93377a195b5bedb64bee5e89577eb4aa5e4a4 | BYTES: 686 =====
+import Foundation
+@main struct Build110Stage16E5Smoke {
+  static func main() {
+    var count = 0
+    func enumerate(_ prefix: [RegionSceneCaptureEvidence], _ remaining: Int) {
+      if remaining == 0 {
+        let expected = !prefix.isEmpty && !prefix.contains(.active) && !prefix.contains(.unknown)
+        precondition(RegionSceneCapturePolicy.permitsIndependentCapture(prefix) == expected)
+        count += 1
+      } else {
+        for state in RegionSceneCaptureEvidence.allCases { enumerate(prefix + [state], remaining - 1) }
+      }
+    }
+    for size in 0...6 { enumerate([], size) }
+    print("PASS \(count) scene capture policy assertions (portable; not UIKit runtime)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E5Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E6Smoke.swift | SHA256: f40685b0a83aeeb8414d758e0b30a427c04a11271442d203633db4ddd701bc2b | BYTES: 2241 =====
+import Foundation
+
+@main struct Build110Stage16E6Smoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, line: UInt = #line) {
+      precondition(condition(), line: line); count += 1
+    }
+    let admission = OCRWorkAdmission()
+    for _ in 0..<1000 {
+      let first = admission.reserve()!
+      check(admission.reserve() == nil)
+      admission.abandon(first)
+      let second = admission.reserve()!
+      check(first != second); check(admission.lane(for: first) != admission.lane(for: second)); check(admission.reserve() == nil)
+      admission.release(UUID()); check(admission.reserve() == nil)
+      admission.release(first); admission.abandon(second)
+      let third = admission.reserve()!; check(third != first)
+      admission.release(first); check(admission.reserve() == nil)
+      admission.release(second); admission.release(third)
+    }
+    for _ in 0..<100 {
+      DispatchQueue.concurrentPerform(iterations: 32) { _ in
+        if let ticket = admission.reserve() {
+          Thread.sleep(forTimeInterval: 0.0001)
+          admission.release(ticket)
+        }
+      }
+      let a = admission.reserve()!
+      check(admission.reserve() == nil); admission.release(a)
+    }
+    let values = [Int.min, -1, 0, 1, 2, 1800, 1920, 2048, 2049, 2160, 3840, 4096, 4097, 8192, 8193, Int.max]
+    for w in values { for h in values {
+      let expected = w >= 2 && h >= 2 && w <= 8192 && h <= 8192 && Double(w)*Double(h) <= 16_777_216
+      for size in [-1, 0, 1, 96*1024*1024, 96*1024*1024+1, Int.max] {
+        check(RegionBroadcastRasterBudget.allows(width:w,height:h,dataSize:size) == (expected && size >= 0 && size <= 96*1024*1024))
+      }
+      check(OCRRasterBudget.positionedAllowed(width:w,height:h) == (w >= 1 && h >= 1 && w <= 2048 && h <= 2048))
+    }}
+    check(OCRRasterBudget.sourceAllowed(width:8064,height:6048))
+    check(!OCRRasterBudget.sourceAllowed(width:16384,height:16384))
+    check(!OCRRasterBudget.sourceAllowed(width:.nan,height:100))
+    check(!OCRRasterBudget.sourceAllowed(width:100,height:.infinity))
+    check(!OCRRasterBudget.sourceAllowed(width:0,height:100))
+    print("PASS Stage16E6: \(count) assertions (admission, concurrent drain, raster bounds)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E6Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7BSmoke.swift | SHA256: 37d3b7f7cb5f011817aeb322cc37693845e7c2b3df8a9def4b8d4d3a15f6e903 | BYTES: 3505 =====
+import Foundation
+@main struct Smoke {
+ static func main() {
+  var checks = 0
+  func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); checks += 1 }
+  let c = RegionCaptureConfig(id: UUID(), armedAt: 0, x: 0.1, y: 0.7, width: 0.8, height: 0.2, landscape: true, language: "it-IT", diagnosticsOnly: true, ocrDiagnostic: true)
+  let r = CGRect(x: 0, y: 0, width: 1280, height: 720)
+  let crop = RegionNativeOCRPolicy.crop(config: c, width: 1280, height: 720, bytes: 1280*720*4, contentRect: r, orientation: 1)
+  check(crop != nil, "landscape crop")
+  check(abs(crop!.minX - 128) < 0.001 && abs(crop!.minY - 72) < 0.001, "normalized crop coordinates")
+  for orientation in UInt32(0)...9 {
+   let result = RegionNativeOCRPolicy.crop(config: c, width: 1280, height: 720, bytes: 0, contentRect: r, orientation: orientation)
+   check((result != nil) == (1...4).contains(orientation), "orientation rejection")
+   let rotated = RegionNativeOCRPolicy.crop(config: c, width: 720, height: 1280, bytes: 0, contentRect: CGRect(x: 0, y: 0, width: 720, height: 1280), orientation: orientation)
+   check((rotated != nil) == (5...8).contains(orientation), "rotation crop")
+  }
+  for bad in [CGRect.zero, CGRect.null, CGRect.infinite, CGRect(x: 1,y: 0,width: 1279,height: 720), CGRect(x: 0,y: 0,width: 640,height: 360)] {
+   check(RegionNativeOCRPolicy.crop(config: c, width: 1280,height: 720,bytes: 0,contentRect: bad,orientation: 1) == nil,"reject ambiguous geometry")
+  }
+  check(RegionNativeOCRPolicy.crop(config: c,width: 1280,height: 720,bytes: Int.max,contentRect: r,orientation: 1) == nil,"byte budget")
+  check(RegionNativeOCRPolicy.crop(config: c,width: Int.max,height: 720,bytes: 0,contentRect: r,orientation: 1) == nil,"dimension budget")
+  for i in 0..<200 {
+   let t = Double(i)*100 + 1
+   var p = RegionNativeOCRPolicy()
+   check(p.reserve(now:t,pts:1) == nil,"no authorization")
+   p.activate()
+   let a = p.reserve(now:t,pts:1)!
+   check(p.reserve(now:t+1,pts:2) == nil,"one in flight")
+   p.finish(UUID(),text:"Ciao",now:t+0.1)
+   check(p.inFlight == a && p.completed == 0,"wrong ticket")
+   p.finish(a,text:"Ciao",now:t+0.1)
+   check(p.completed == 1 && !p.stable(now:t+0.1),"first frame")
+   check(p.reserve(now:t+0.2,pts:2) == nil,"throttle")
+   let b = p.reserve(now:t+1,pts:2)!
+   p.finish(b,text:"Ciao",now:t+1.1)
+   check(p.stable(now:t+1.1),"stable matching frame")
+   check(!p.stable(now:t+5.01),"expiry")
+   check(!p.stable(now:t),"clock rollback")
+   p.rejectFrame(); check(!p.stable(now:t+1.1),"bad metadata invalidates cue")
+   let d = p.reserve(now:t+2,pts:3)!
+   p.finish(d,text:"Ciao",now:t+7)
+   check(p.completed == 2 && !p.stable(now:t+7),"stale completion")
+   let e = p.reserve(now:t+8,pts:4)!
+   p.revoke(); check(p.inFlight == e && !p.stable(now:t+8),"retain work until drain")
+   p.finish(e,text:"Ciao",now:t+8.1)
+   check(p.inFlight == nil && p.completed == 2 && !p.stable(now:t+8.1),"discard revoked result")
+   check(p.reserve(now:t+9,pts:5) == nil,"revoked cannot restart")
+   var q = RegionNativeOCRPolicy(); q.activate()
+   let f = q.reserve(now:t,pts:1)!
+   q.finish(f,text:"LBPIP6E",now:t+0.1)
+   let g = q.reserve(now:t+1,pts:2)!
+   q.finish(g,text:"LBPIP6E",now:t+1.1)
+   check(!q.stable(now:t+1.1),"overlay marker never stable")
+   check(q.reserve(now:t+2,pts:2) == nil,"duplicate PTS")
+   check(q.reserve(now:Double.nan,pts:3) == nil,"nonfinite clock")
+  }
+  print("PASS \(checks) native OCR policy assertions (portable)")
+ }
+}
+
+===== END FILE: Tests/Build110Stage16E7BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7CSmoke.swift | SHA256: c6480a3d669e412950174bce274efa3fdfcf35f837b53a536234b2f6f9c98bc7 | BYTES: 4506 =====
+import Foundation
+@main struct Smoke {
+ static func main() {
+  var checks = 0
+  func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); checks += 1 }
+  let pair = RegionDynamicApplePair.resolve(source: "it-IT", target: "zh-CN")!
+  let sid = UUID()
+  func stable(_ enabled: Bool, text: String = "Buongiorno", at: Double = 10) -> RegionNativeOCRPolicy {
+   var p = RegionNativeOCRPolicy(translationAllowed: enabled); p.activate()
+   let a = p.reserve(now: at, pts: 1)!
+   p.finish(a, text: text, now: at+0.1)
+   let b = p.reserve(now: at+1, pts: 2)!
+   p.finish(b, text: text, now: at+1.1)
+   return p
+  }
+  var diag = stable(false)
+  check(diag.stable(now: 11.1), "status-only remains stable")
+  check(diag.takeTranslation(sessionID: sid, pair: pair, now: 11.1) == nil, "diagnostic cannot hand off")
+  for text in ["LBPIP6E", "中文", "12345", String(repeating: "a", count: 513), ""] {
+   var p = stable(true, text: text)
+   check(p.takeTranslation(sessionID: sid, pair: pair, now: 11.1) == nil, "unsafe source")
+  }
+  for i in 0..<120 {
+   let t = Double(i)*100 + 10
+   var p = stable(true, at: t)
+   let cue = p.takeTranslation(sessionID: sid, pair: pair, now: t+1.1)!
+   check(cue.source == "Buongiorno" && cue.sessionID == sid && cue.pair == pair, "frozen cue")
+   check(!p.active && !p.stable(now: t+1.1), "capture revoked")
+   check(p.takeTranslation(sessionID: sid, pair: pair, now: t+1.2) == nil, "single take")
+   check(p.reserve(now: t+2, pts: 3) == nil, "no more frames")
+   var g = RegionNativeTranslationGate()
+   check(!g.offer(cue, sessionID: UUID(), now: t+1.2), "wrong session")
+   check(!g.offer(cue, sessionID: sid, now: t+5.1), "expired cue")
+   check(g.offer(cue, sessionID: sid, now: t+1.2), "offer")
+   check(!g.offer(cue, sessionID: sid, now: t+1.2), "no replacement")
+   let work = g.begin(stopped: true, drained: true, foreground: true, now: t+1.3)!
+   check(g.pending == nil && g.running == work, "consumed")
+   check(g.begin(stopped: true, drained: true, foreground: true, now: t+1.4) == nil, "one work")
+   check(g.permits(work, foreground: true, now: t+1.4), "publication authorization")
+   check(!g.permits(work, foreground: false, now: t+1.4), "background deny")
+   check(!g.permits(work, foreground: true, now: t+1.2), "clock reversal")
+   check(!g.permits(work, foreground: true, now: t+11.4), "deadline")
+   check(g.finish(work, output: "早上好", foreground: true, now: t+2) == "早上好", "valid result")
+   check(g.finish(work, output: "早上好", foreground: true, now: t+2) == nil && g.running == nil, "no repeat")
+   check(!g.offer(cue, sessionID: sid, now: t+2), "no session replay")
+   for flags in [(false,true,true),(true,false,true),(true,true,false)] {
+    var a = RegionNativeTranslationGate()
+    check(a.offer(cue, sessionID: sid, now: t+1.2), "offer")
+    check(a.begin(stopped: flags.0, drained: flags.1, foreground: flags.2, now: t+1.3) == nil && a.pending == nil, "failed preconditions consume")
+   }
+   var c = RegionNativeTranslationGate()
+   check(c.offer(cue, sessionID: sid, now: t+1.2), "offer")
+   let w = c.begin(stopped: true, drained: true, foreground: true, now: t+1.3)!
+   c.cancel()
+   check(c.running == w && !c.permits(w, foreground: true, now: t+2), "cancel retains slot")
+   check(!c.offer(cue, sessionID: sid, now: t+2), "cancelled worker still owns slot")
+   check(c.finish(w, output: "早上好", foreground: true, now: t+2) == nil && c.running == nil, "drain cancelled worker")
+   var bad = stable(true, at: t)
+   bad.rejectFrame(); check(bad.takeTranslation(sessionID: sid, pair: pair, now: t+1.2) == nil, "bad frame revokes cue")
+   var busy = stable(true, at: t)
+   _ = busy.reserve(now: t+2, pts: 3)
+   check(busy.takeTranslation(sessionID: sid, pair: pair, now: t+2.1) == nil, "no stale take during OCR")
+   var expired = stable(true, at: t)
+   check(expired.takeTranslation(sessionID: sid, pair: pair, now: t+5.1) == nil, "expired take")
+  }
+  for result in ["", "hello", "中文 LBPIP6E", String(repeating: "中", count: 1366)] {
+   var p = stable(true); let cue = p.takeTranslation(sessionID: sid, pair: pair, now: 11.1)!
+   var g = RegionNativeTranslationGate(); check(g.offer(cue, sessionID: sid, now: 11.2), "offer")
+   let w = g.begin(stopped: true, drained: true, foreground: true, now: 11.3)!
+   check(g.finish(w, output: result, foreground: true, now: 12) == nil, "reject invalid result")
+  }
+  print("PASS \(checks) native one-shot handoff assertions (portable)")
+ }
+}
+
+===== END FILE: Tests/Build110Stage16E7CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7DSmoke.swift | SHA256: bc315d8a1e21081532bcbb0cbb1fe05e5b68edcdc284294a580b8d9776360749 | BYTES: 4404 =====
+import Foundation
+@main struct Smoke {
+ static func main() {
+  var count = 0
+  func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); count += 1 }
+  let pair = RegionDynamicApplePair.resolve(source: "it-IT", target: "zh-CN")!
+  for i in 0..<120 {
+   let sid = UUID(), time = Double(i)*100 + 10
+   var p = RegionNativeOCRPolicy(translationAllowed: true); p.activate()
+   let a = p.reserve(now: time, pts: 1)!
+   p.finish(a, text: "Buongiorno", now: time+0.1)
+   check(p.liveCue(sessionID: sid, pair: pair, now: time+0.2) == nil, "need two frames")
+   let b = p.reserve(now: time+1, pts: 2)!
+   p.finish(b, text: "Buongiorno", now: time+1.1)
+   let cue = p.liveCue(sessionID: sid, pair: pair, now: time+1.2)!
+   var g = RegionNativeLiveGate()
+   check(g.activate(sid), "activate")
+   check(!g.activate(UUID()), "cannot replace session")
+   check(g.begin(cue, foreground: false, now: time+1.2) == nil, "background denies")
+   check(g.begin(cue, foreground: true, now: time+5.1) == nil, "stale denies")
+   let w = g.begin(cue, foreground: true, now: time+1.2)!
+   check(g.begin(cue, foreground: true, now: time+1.3) == nil, "single worker")
+   let c = p.reserve(now: time+2, pts: 3)!
+   p.finish(c, text: "Buongiorno", now: time+2.1)
+   let refreshed = p.liveCue(sessionID: sid, pair: pair, now: time+2.2)!
+   check(refreshed.matches(cue) && refreshed.capturedAt > cue.capturedAt, "same cue refresh")
+   check(g.permits(w, current: refreshed, foreground: true, now: time+2.2), "still current")
+   check(g.finish(w, current: refreshed, output: "早上好", foreground: true, now: time+2.2) == "早上好", "publish")
+   check(g.caption?.text == "早上好", "caption")
+   check(g.begin(refreshed, foreground: true, now: time+2.3) == nil, "no repeat")
+   g.observe(refreshed, foreground: true, now: time+6.1)
+   check(g.caption == nil, "expired caption")
+   let d = p.reserve(now: time+3, pts: 4)!
+   p.finish(d, text: "Arrivederci", now: time+3.1)
+   check(p.liveCue(sessionID: sid, pair: pair, now: time+3.2) == nil, "new cue not stable")
+   let e = p.reserve(now: time+4, pts: 5)!
+   p.finish(e, text: "Arrivederci", now: time+4.1)
+   let next = p.liveCue(sessionID: sid, pair: pair, now: time+4.2)!
+   check(next.id != cue.id, "new identity")
+   let w2 = g.begin(next, foreground: true, now: time+4.2)!
+   g.observe(nil, foreground: true, now: time+4.3)
+   check(!g.permits(w2, current: next, foreground: true, now: time+4.4), "revocation sticky")
+   check(g.finish(w, current: next, output: "旧", foreground: true, now: time+4.4) == nil && g.running == w2, "old completion cannot release")
+   g.revoke()
+   check(!g.activate(UUID()) && g.running == w2, "cancel keeps slot")
+   check(g.finish(w2, current: next, output: "再见", foreground: true, now: time+4.5) == nil && g.running == nil, "no late output")
+   check(g.activate(UUID()), "new session after drain")
+   check(g.begin(next, foreground: true, now: time+4.6) == nil, "wrong session")
+  }
+  for output in ["", "hello", "中文 LBPIP6E", String(repeating: "中", count: 1400)] {
+   let sid = UUID(); let cue = RegionNativeLiveCue(id: UUID(), sessionID: sid, pair: pair, source: "Ciao", capturedAt: 1)
+   var g = RegionNativeLiveGate(); check(g.activate(sid), "activate")
+   let w = g.begin(cue, foreground: true, now: 1)!
+   check(g.finish(w, current: cue, output: output, foreground: true, now: 2) == nil, "unsafe result")
+   check(g.begin(cue, foreground: true, now: 2) == nil, "no automatic retry")
+  }
+  let sid = UUID(); var g = RegionNativeLiveGate(); check(g.activate(sid), "activate")
+  let cue = RegionNativeLiveCue(id: UUID(), sessionID: sid, pair: pair, source: "Ciao", capturedAt: 1)
+  let w = g.begin(cue, foreground: true, now: 1)!
+  let late = RegionNativeLiveCue(id: cue.id, sessionID: sid, pair: pair, source: cue.source, capturedAt: 11)
+  check(!g.permits(w, current: late, foreground: true, now: 11), "deadline independent of refresh")
+  check(g.finish(w, current: late, output: "你好", foreground: true, now: 11) == nil, "deadline denies publish")
+  var diag = RegionNativeOCRPolicy(); diag.activate()
+  for i in 1...2 { let t = diag.reserve(now: Double(i), pts: Double(i))!; diag.finish(t, text: "Ciao", now: Double(i)+0.1) }
+  check(diag.liveCue(sessionID: sid, pair: pair, now: 2.2) == nil, "diagnostic no text")
+  print("PASS \(count) continuous translation assertions")
+ }
+}
+
+===== END FILE: Tests/Build110Stage16E7DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7ESmoke.swift | SHA256: 833d17b783198a4ce9a079bee39f8af2f0491616a68f42c8790b4a54e5c4e953 | BYTES: 7444 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+private final class RequestCounter: @unchecked Sendable {
+  private let lock = NSLock(); private var value = 0
+  func reset() { lock.lock(); defer { lock.unlock() }; value = 0 }
+  func increment() { lock.lock(); defer { lock.unlock() }; value += 1 }
+  var count: Int { lock.lock(); defer { lock.unlock() }; return value }
+}
+private final class NativeCloudFixture: URLProtocol {
+  static let counter = RequestCounter()
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Self.counter.increment()
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client!.urlProtocol(self, didLoad: Data(#"{"choices":[{"message":{"content":"你好"}}],"status":"completed","output_text":"你好","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"你好"}]}}]}"#.utf8))
+    client!.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+@main struct Smoke {
+  @MainActor static func main() async throws {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); count += 1 }
+    let pair = RegionDynamicApplePair.resolve(source: "it-IT", target: "zh-CN")!
+    for i in 0..<120 {
+      let id = UUID(), start = Double(i)*100 + 10
+      var gate = RegionNativeLiveGate(); check(gate.activate(id), "activate")
+      let a = RegionNativeLiveCue(id: UUID(), sessionID: id, pair: pair, source: "Ciao", capturedAt: start)
+      let w = gate.begin(a, foreground: true, now: start, cloud: true)!
+      check(gate.begin(a, foreground: true, now: start+0.1, cloud: true) == nil, "one in flight")
+      check(gate.finish(w, current: a, output: "你好", foreground: true, now: start+0.1) == "你好", "first")
+      let b = RegionNativeLiveCue(id: UUID(), sessionID: id, pair: pair, source: "Buongiorno", capturedAt: start+0.2)
+      check(gate.begin(b, foreground: true, now: start+0.2, cloud: true) == nil, "rate limit")
+      check(gate.caption == nil, "new cue invalidates prior caption")
+      check(gate.begin(b, foreground: true, now: start+0.9, cloud: true) == nil, "no early start")
+      let next = gate.begin(b, foreground: true, now: start+1, cloud: true)!
+      check(!gate.permits(next, current: b, foreground: false, now: start+1.1), "foreground required")
+      gate.observe(nil, foreground: false, now: start+1.1)
+      check(!gate.permits(next, current: b, foreground: true, now: start+1.2), "sticky revoke")
+      check(gate.finish(next, current: b, output: "早上好", foreground: true, now: start+1.2) == nil, "no late publish")
+      check(gate.begin(b, foreground: true, now: start+2, cloud: true) == nil, "no replay")
+      let c = RegionNativeLiveCue(id: UUID(), sessionID: id, pair: pair, source: "Arrivederci", capturedAt: start+2)
+      let last = gate.begin(c, foreground: true, now: start+2, cloud: true)!
+      gate.revoke(); check(!gate.activate(UUID()), "held until drain")
+      check(gate.finish(last, current: c, output: "再见", foreground: true, now: start+2.1) == nil, "revoked output")
+      check(gate.activate(UUID()), "new session after drain")
+      check(gate.begin(c, foreground: true, now: start+2.2, cloud: true) == nil, "old cue cannot cross session")
+    }
+    let providers = [
+      Provider(name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-4.1-mini", mode: .responses),
+      Provider(name: "Gemini", base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-4-hydrogen", mode: .gemini),
+      Provider(name: "DeepSeek", base: "https://api.deepseek.com/v1", model: "deepseek-v4-flash", mode: .chat)]
+    let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [NativeCloudFixture.self]
+    let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+    let secret = "fixture-not-real-key"
+    for provider in providers {
+      let id = UUID()
+      let ticket = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: secret)
+      check(!String(reflecting: ticket).contains(secret), "redacted")
+      for wrong in [(UUID(), "it-IT", "zh-CN"), (id, "en-US", "zh-CN"), (id, "it-IT", "zh-TW")] {
+        NativeCloudFixture.counter.reset()
+        do { _ = try await ticket.translateBound("Ciao", sessionID: wrong.0, sourceID: wrong.1, targetID: wrong.2, session: session) { true }; fatalError("bad identity") }
+        catch let err as AppError { check(err.recovery == .pause, "bad identity rejected") }
+        check(NativeCloudFixture.counter.count == 0, "identity check before transport")
+      }
+      for deniedAt in [1,2,3] {
+        NativeCloudFixture.counter.reset(); var calls = 0
+        do { _ = try await ticket.translateBound("Ciao", sessionID: id, sourceID: "it-IT", targetID: "zh-CN", session: session) { calls += 1; return calls < deniedAt }; fatalError("revocation ignored") }
+        catch let err as AppError { check(err.recovery == .pause, "revocation rejected") }
+        check(NativeCloudFixture.counter.count == (deniedAt == 3 ? 1 : 0), "no extra request")
+      }
+      NativeCloudFixture.counter.reset()
+      let output = try await ticket.translateBound("Ciao", sessionID: id, sourceID: "it-IT", targetID: "zh-CN", session: session) { true }
+      check(output == "你好", "valid provider output")
+      check(NativeCloudFixture.counter.count == 1, "one transport request for short cue")
+      for source in RegionDynamicApplePair.Source.allCases { for target in RegionDynamicApplePair.Target.allCases {
+        let approved = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: source.rawValue, targetID: target.rawValue, provider: provider, key: secret)
+        NativeCloudFixture.counter.reset()
+        let result = try await approved.translateBound("Test", sessionID: id, sourceID: source.rawValue, targetID: target.rawValue, session: session) { true }
+        check(result == "你好" && NativeCloudFixture.counter.count == 1, "supported locale pair")
+      }}
+      let unsupported = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "ja-JP", targetID: "zh-CN", provider: provider, key: secret)
+      NativeCloudFixture.counter.reset()
+      do { _ = try await unsupported.translateBound("Test", sessionID: id, sourceID: "ja-JP", targetID: "zh-CN", session: session) { true }; fatalError("unsupported pair") }
+      catch let err as AppError { check(err.recovery == .pause, "unsupported pair rejected") }
+      check(NativeCloudFixture.counter.count == 0, "no unsupported request")
+      var changed = provider; changed.model = "changed"
+      check(!ticket.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: changed, key: secret), "model mismatch")
+      check(!ticket.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: "other-fixture-key"), "key mismatch")
+      check(!ticket.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: nil, key: secret), "removed provider")
+    }
+    print("PASS \(count) native cloud policy and mocked transport assertions (no real service)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E7ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7FSmoke.swift | SHA256: e1ae4f05a1e7efcd14276854c375b3724d630fb28392a28627e59a3e24de08a3 | BYTES: 4215 =====
+import Foundation
+@main struct Smoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); count += 1 }
+    typealias P = RegionNativeBackgroundPolicy
+    for mask in 0..<128 {
+      let b = (0..<7).map { (mask & (1 << $0)) != 0 }
+      let allowed = P.canContinue(requested: b[0], declared: b[1], continuous: b[2], running: b[3], protectedData: b[4], authorized: b[5], healthy: b[6])
+      check(allowed == (mask == 127), "all seven gates required")
+      for foreground in [false, true] {
+        check(P.permits(state: .active, foregroundAuthorized: foreground, backgroundAuthorized: allowed) == foreground, "active")
+        check(!P.permits(state: .inactive, foregroundAuthorized: foreground, backgroundAuthorized: allowed), "inactive denied")
+        check(P.permits(state: .background, foregroundAuthorized: foreground, backgroundAuthorized: allowed) == (foreground && allowed), "background authorization")
+      }
+    }
+    for i in 0..<300 {
+      let base = Double(i)*100 + 1
+      var p = P()
+      p.observeFrame(now: base); check(!p.healthy(now: base), "no activation")
+      p.activate(now: base); check(!p.healthy(now: base), "no frame")
+      p.observeFrame(now: base + 1); check(p.healthy(now: base + 16), "inclusive gap")
+      check(!p.healthy(now: base + 16.001), "expired gap")
+      p.observeFrame(now: base + 16.001); check(p.gapLost && !p.healthy(now: base + 16.001), "no revival after gap")
+      p.observeFrame(now: base + 17); check(!p.healthy(now: base + 17), "sticky failure")
+      var rollback = P(); rollback.activate(now: base); rollback.observeFrame(now: base + 1)
+      rollback.observeFrame(now: base); check(rollback.gapLost && !rollback.healthy(now: base + 1), "clock reversal")
+      var late = P(); late.activate(now: base); late.observeFrame(now: base + 15.001); check(late.gapLost, "late first frame")
+      var normal = P(); normal.activate(now: base)
+      for j in 1...8 { normal.observeFrame(now: base + Double(j)*2); check(normal.healthy(now: base + Double(j)*2), "ongoing frame renewal") }
+      let id = UUID(), pair = RegionDynamicApplePair.resolve(source: "it-IT", target: "zh-CN")!
+      let cue = RegionNativeLiveCue(id: UUID(), sessionID: id, pair: pair, source: "Ciao", capturedAt: base)
+      var g = RegionNativeLiveGate(); check(g.activate(id), "activate live")
+      check(g.begin(cue, foreground: P.permits(state: .background, foregroundAuthorized: true, backgroundAuthorized: false), now: base, cloud: true) == nil, "unauthorized no send")
+      let allow = P.permits(state: .background, foregroundAuthorized: true, backgroundAuthorized: true)
+      let w = g.begin(cue, foreground: allow, now: base, cloud: true)!
+      check(g.permits(w, current: cue, foreground: allow, now: base+1), "authorized background request")
+      g.observe(cue, foreground: false, now: base+1)
+      check(!g.permits(w, current: cue, foreground: allow, now: base+1.1), "revoked cannot revive")
+      check(g.begin(cue, foreground: allow, now: base+1.1, cloud: true) == nil, "drain before replacement")
+      check(g.finish(w, current: cue, output: "你好", foreground: allow, now: base+1.2) == nil && g.caption == nil, "no late output")
+      check(g.begin(cue, foreground: allow, now: base+1.3, cloud: true) == nil, "no replay")
+      let second = RegionNativeLiveCue(id: UUID(), sessionID: id, pair: pair, source: "Arrivederci", capturedAt: base+2)
+      let w2 = g.begin(second, foreground: allow, now: base+2, cloud: true)!
+      check(g.finish(w2, current: second, output: "再见", foreground: allow, now: base+2.1) == "再见", "new cue publishes")
+      g.observe(second, foreground: false, now: base+2.2); check(g.caption == nil, "revoke clears caption")
+    }
+    for bad in [Double.nan, Double.infinity, -1] {
+      var p = P(); p.activate(now: bad); check(p.gapLost, "invalid start")
+      var q = P(); q.activate(now: 0); q.observeFrame(now: bad); check(q.gapLost, "invalid frame")
+      var r = P(); r.activate(now: 0); r.observeFrame(now: 1); check(!r.healthy(now: bad), "invalid now")
+    }
+    print("PASS \(count) background policy and live gate assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E7FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7GSmoke.swift | SHA256: 7907ef705e9ec5410038b4881eca5a96b998134c29213cb9d42d99778b902115 | BYTES: 4498 =====
+import Foundation
+@main struct Smoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ why: String) { precondition(condition(), why); count += 1 }
+    for mask in 0..<16 {
+      let b = (0..<4).map { mask & (1 << $0) != 0 }
+      check(RegionNativePiPPolicy.canKeep(foreground: b[0], sessionAllowed: b[1], backgroundGranted: b[2], systemActive: b[3]) == (b[1] && (b[0] || (b[2] && b[3]))), "foreground and confirmed background")
+    }
+    let pair = RegionDynamicApplePair.resolve(source: "it-IT", target: "zh-CN")!
+    for i in 0..<100 {
+      let now = Double(i)*100 + 1, session = UUID(), renderer = UUID(), other = UUID()
+      let cue = RegionNativeLiveCue(id: UUID(), sessionID: session, pair: pair, source: "Ciao", capturedAt: now)
+      var gate = RegionNativeLiveGate(); check(gate.activate(session), "session")
+      check(gate.renderCue(current: cue, session: session, renderer: renderer, allowed: true, now: now) == nil, "no translation yet")
+      let work = gate.begin(cue, foreground: true, now: now)!
+      check(gate.finish(work, current: cue, output: "你好", foreground: true, now: now+0.1) == "你好", "translate once")
+      let fresh = gate.renderCue(current: cue, session: session, renderer: renderer, allowed: true, now: now+0.2)!
+      check(fresh.run.sessionID == session && fresh.generation == session && fresh.rendererID == renderer && fresh.cueID == cue.id && fresh.text == "你好", "identity")
+      check(gate.renderCue(current: cue, session: other, renderer: renderer, allowed: true, now: now+0.2) == nil, "wrong root session")
+      check(gate.renderCue(current: cue, session: session, renderer: renderer, allowed: false, now: now+0.2) == nil, "revoked authorization")
+      check(gate.renderCue(current: nil, session: session, renderer: renderer, allowed: true, now: now+0.2) == nil, "no current frame")
+      check(gate.renderCue(current: cue, session: session, renderer: renderer, allowed: true, now: now+4.001) == nil, "expired frame without polling")
+      check(gate.renderCue(current: cue, session: session, renderer: renderer, allowed: true, now: now-0.1) == nil, "clock rollback")
+      for bad in [Double.nan, Double.infinity] { check(gate.renderCue(current: cue, session: session, renderer: renderer, allowed: true, now: bad) == nil, "invalid clock") }
+      let changed = RegionNativeLiveCue(id: UUID(), sessionID: session, pair: pair, source: "Ciao", capturedAt: now+0.3)
+      check(gate.renderCue(current: changed, session: session, renderer: renderer, allowed: true, now: now+0.3) == nil, "same text new cue cannot reuse")
+      let refreshed = RegionNativeLiveCue(id: cue.id, sessionID: session, pair: pair, source: cue.source, capturedAt: now+3)
+      check(gate.renderCue(current: refreshed, session: session, renderer: renderer, allowed: true, now: now+4.5) == fresh, "same fresh cue identity")
+      let wrongSource = RegionNativeLiveCue(id: cue.id, sessionID: session, pair: pair, source: "Arrivederci", capturedAt: now+3)
+      check(gate.renderCue(current: wrongSource, session: session, renderer: renderer, allowed: true, now: now+3) == nil, "changed source")
+      let wrongSession = RegionNativeLiveCue(id: cue.id, sessionID: other, pair: pair, source: cue.source, capturedAt: now+3)
+      check(gate.renderCue(current: wrongSession, session: session, renderer: renderer, allowed: true, now: now+3) == nil, "wrong producer session")
+      var render = RegionLiveRenderGate(); check(render.select(fresh), "select")
+      check(render.permits(fresh, current: fresh, allowed: true), "enqueue current")
+      check(!render.permits(fresh, current: nil, allowed: true), "recheck changed producer")
+      check(!render.permits(fresh, current: fresh, allowed: false), "recheck revoked")
+      check(gate.begin(refreshed, foreground: true, now: now+3) == nil, "renderer never causes repeat translation")
+      gate.revoke(); check(gate.renderCue(current: refreshed, session: session, renderer: renderer, allowed: true, now: now+3) == nil, "cancel clears")
+      check(gate.activate(other), "new session")
+      check(gate.renderCue(current: refreshed, session: session, renderer: renderer, allowed: true, now: now+3) == nil, "old renderer no new session")
+      check(RegionDynamicAppleText.source("LBPIP6E Ciao") == nil && RegionDynamicAppleText.source("你好 Ciao") == nil, "marker/CJK rejection")
+    }
+    print("PASS \(count) native PiP authorization and current-caption assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E7GSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16E7Smoke.swift | SHA256: 9cf98ad30309bdc7e05da6f9a1892aa396d4f385f7920da5ee9820e53b61c1f1 | BYTES: 3233 =====
+import Foundation
+@main struct Smoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); count += 1
+    }
+    // Screen-only admission must reject every camera or microphone selection.
+    for microphone in [false, true] {
+      for camera in [false, true] {
+        check(RegionNativeCaptureAdmission.permits(microphoneEnabled: microphone, cameraEnabled: camera) == (!microphone && !camera),
+          "screen-only picker consent")
+      }
+    }
+    for _ in 0..<100 {
+      let id = UUID(), old = UUID()
+      var state = RegionNativeProbeLifecycle()
+      check(state.begin(id), "begin"); check(!state.begin(old), "no parallel picker")
+      check(!state.selected(old), "old selection"); state.pickerEnded(old); check(state.phase == .picking, "old cancel")
+      check(state.requestStop() == .dismissPicker, "cancel picker"); check(state.phase == .idle, "picker idle")
+      check(!state.selected(id), "late picker")
+      check(state.begin(id), "reopen"); check(state.selected(id), "select"); check(!state.selected(id), "duplicate selection")
+      check(state.requestStop() == .waitForStart, "stop during startup"); check(state.requestStop() == .waitForStart, "repeat stop")
+      check(state.startReturned(old, success: true) == .none, "old completion"); check(state.startReturned(id, success: true) == .stopStream, "drain start")
+      check(state.phase == .stopping && !state.begin(old), "stop owns stream"); state.systemEnded(id); check(state.phase == .stopping, "terminal callback must drain stop")
+      state.stopReturned(id, confirmed: false); check(state.phase == .idle, "terminal plus stop exit")
+      check(state.begin(id) && state.selected(id), "next start"); state.systemEnded(id); check(state.phase == .starting && state.stopPending, "terminal during startup")
+      check(state.startReturned(id, success: false) == .stopStream, "drain failed start"); state.stopReturned(id, confirmed: false); check(state.phase == .idle, "confirmed terminal")
+      check(state.begin(id) && state.selected(id), "normal start"); check(state.startReturned(id, success: true) == .none, "running"); check(state.phase == .running, "run")
+      state.systemEnded(old); check(state.phase == .running, "stale stream end"); check(state.requestStop() == .stopStream, "stop"); state.stopReturned(old, confirmed: true); check(state.phase == .stopping, "stale stop")
+      state.stopReturned(id, confirmed: false); check(state.phase == .quarantined && !state.begin(old), "quarantine"); check(state.requestStop() == .none, "no duplicate stop"); state.systemEnded(id); check(state.phase == .idle, "terminal releases quarantine")
+      check(state.begin(old) && state.selected(old), "new identity"); check(state.startReturned(old, success: true) == .none, "running again"); state.systemEnded(id); check(state.phase == .running, "old session cannot clear new"); state.systemEnded(old); check(state.phase == .idle, "system stop")
+      check(state.begin(id), "picker cancel"); state.pickerEnded(id); check(state.phase == .idle && state.ticket == nil, "reset")
+    }
+    print("PASS \(count) native probe lifecycle assertions (portable)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16E7Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16F1Smoke.swift | SHA256: 052d0413497a81fcaf19ce716d3c4d0c98d8f07a927e3af2e272e06f249f95be | BYTES: 7012 =====
+import Foundation
+
+@main struct Build110Stage16F1Smoke {
+  static var count = 0
+  static func check(_ condition: @autoclosure () throws -> Bool, _ label: String) throws {
+    guard try condition() else { fatalError(label) }; count += 1
+  }
+  static func expect(_ error: MediaCopyError, _ operation: () throws -> Void) {
+    do { try operation(); fatalError("expected \(error)") }
+    catch let actual as MediaCopyError { precondition(actual == error); count += 1 }
+    catch { fatalError("unexpected error: \(error)") }
+  }
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let max = MediaCopyPolicy.maximumBytes, reserve = MediaCopyPolicy.reserveBytes
+    let abundant: (URL) throws -> Int64? = { _ in max + reserve }
+    for size in [Int64(1), 1024, max-1, max] { try MediaCopyPolicy.validateSize(size); count += 1 }
+    for size in [max+1, Int64.max] { expect(.tooLarge) { try MediaCopyPolicy.validateSize(size) } }
+    for size in [Int64(0), -1, Int64.min] {
+      do { try MediaCopyPolicy.validateSize(size); fatalError("bad size accepted") } catch is CocoaError { count += 1 }
+    }
+    for remaining in [Int64(0), 1, 1024, max] {
+      try MediaCopyPolicy.checkSpace(remaining: remaining, available: reserve+remaining); count += 1
+      expect(.insufficientSpace) { try MediaCopyPolicy.checkSpace(remaining: remaining, available: reserve+remaining-1) }
+      expect(.spaceUnavailable) { try MediaCopyPolicy.checkSpace(remaining: remaining, available: nil) }
+      expect(.spaceUnavailable) { try MediaCopyPolicy.checkSpace(remaining: remaining, available: -1) }
+    }
+    expect(.insufficientSpace) { try MediaCopyPolicy.checkSpace(remaining: Int64.max, available: Int64.max) }
+    let source = root.appendingPathComponent("影片 中文 test.mp4")
+    let bytes = Data((0..<(3*MediaCopyPolicy.chunkBytes+17)).map { UInt8($0 % 251) })
+    try bytes.write(to: source)
+    func copies() throws -> [String] { try fm.contentsOfDirectory(atPath: root.path).filter { $0.hasPrefix("LinguaBridge-media-") } }
+    do {
+      let lease = try MediaImportLease.copy(from: source, root: root, availableBytes: abundant)
+      try check(Data(contentsOf: lease.url) == bytes, "multi-chunk copy exact")
+      try check(lease.url.lastPathComponent == source.lastPathComponent, "preserve name")
+      try check(copies().count == 1, "one copy")
+      withExtendedLifetime(lease) {}
+    }
+    try check(copies().isEmpty, "release deletes copy")
+    expect(.insufficientSpace) { _ = try MediaImportLease.copy(from: source, root: root, availableBytes: { _ in reserve }) }
+    try check(copies().isEmpty, "no copy on rejected preflight")
+    var freeCalls = 0
+    expect(.insufficientSpace) {
+      _ = try MediaImportLease.copy(from: source, root: root, availableBytes: { _ in freeCalls += 1; return freeCalls == 1 ? max+reserve : reserve-1 })
+    }
+    try check(freeCalls == 2, "final disk reserve check")
+    try check(copies().isEmpty, "low-space after copy removes incomplete lease")
+    // Sparse source, actual streamed writes, simulated exhaustion at the 64 MiB checkpoint.
+    let large = root.appendingPathComponent("large.mov")
+    try Data([0]).write(to: large)
+    let largeWriter = try FileHandle(forWritingTo: large)
+    try largeWriter.truncate(atOffset: UInt64(MediaCopyPolicy.capacityCheckInterval + 1))
+    try largeWriter.close()
+    var periodicCalls = 0
+    expect(.insufficientSpace) {
+      _ = try MediaImportLease.copy(from: large, root: root, availableBytes: { _ in
+        periodicCalls += 1; return periodicCalls == 1 ? max+reserve : reserve
+      })
+    }
+    try check(periodicCalls == 2, "periodic capacity check aborts before completion")
+    try check(copies().isEmpty, "periodic low-space cleanup")
+    try check((try fm.attributesOfItem(atPath: large.path)[.size] as? NSNumber)?.int64Value == MediaCopyPolicy.capacityCheckInterval + 1, "large source unchanged")
+    // Replace a selected source with a symlink between preflight and open.
+    let substituted = root.appendingPathComponent("substituted.mov")
+    try bytes.write(to: substituted)
+    do {
+      _ = try MediaImportLease.copy(from: substituted, root: root, availableBytes: { _ in
+        try fm.removeItem(at: substituted)
+        try fm.createSymbolicLink(at: substituted, withDestinationURL: source)
+        return max+reserve
+      })
+      fatalError("substituted symlink accepted")
+    } catch is CocoaError { count += 1 }
+    try check(copies().isEmpty, "substituted symlink cleanup")
+    // Cancel at every checkpoint, including after several successful writes.
+    var checkpoints = 0
+    do { let lease = try MediaImportLease.copy(from: source, root: root, availableBytes: abundant, checkpoint: { checkpoints += 1 }); withExtendedLifetime(lease) {} }
+    try check(checkpoints >= 10, "checkpoints cover chunks")
+    for stop in 1...checkpoints {
+      var calls = 0
+      let token = MediaCopyCancellation()
+      do {
+        _ = try MediaImportLease.copy(from: source, root: root, availableBytes: abundant, checkpoint: { calls += 1; if calls == stop { token.cancel() }; try token.check() })
+        fatalError("cancel ignored")
+      } catch is CancellationError { count += 1 }
+      try check(copies().isEmpty, "cancel cleanup")
+      try check(Data(contentsOf: source) == bytes, "cancel preserves source")
+    }
+    // Change the source during a copy; this is deliberately a separate fixture.
+    let mutable = root.appendingPathComponent("changing.mov")
+    try bytes.write(to: mutable)
+    var mutateCalls = 0
+    expect(.sourceChanged) {
+      _ = try MediaImportLease.copy(from: mutable, root: root, availableBytes: abundant, checkpoint: {
+        mutateCalls += 1
+        if mutateCalls == 5 {
+          let h = try FileHandle(forWritingTo: mutable); defer { try? h.close() }
+          try h.truncate(atOffset: 1)
+        }
+      })
+    }
+    try check(copies().isEmpty, "source truncation cleans copy")
+    try check((try fm.attributesOfItem(atPath: mutable.path)[.size] as? NSNumber)?.intValue == 1, "copy doesn't rewrite source")
+    // Simulate file growth; bytes beyond initial expected size must never be copied.
+    try bytes.write(to: mutable); mutateCalls = 0
+    expect(.sourceChanged) {
+      _ = try MediaImportLease.copy(from: mutable, root: root, availableBytes: abundant, checkpoint: {
+        mutateCalls += 1
+        if mutateCalls == 5 {
+          let h = try FileHandle(forWritingTo: mutable); defer { try? h.close() }
+          _ = try h.seekToEnd(); try h.write(contentsOf: Data([42]))
+        }
+      })
+    }
+    try check(copies().isEmpty, "source growth cleans copy")
+    try check(Data(contentsOf: source) == bytes, "original preserved")
+    print("PASS Stage16F1 \(count) assertions (real temporary-file I/O; injected capacity and cancellation)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16F1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16F2Smoke.swift | SHA256: 10d58c6ded489bdc6b18bf1dd3b50c65cc5aeffe5e7c46140ff623a925b7ad84 | BYTES: 3357 =====
+import Foundation
+@main struct Build110Stage16F2Smoke {
+  static func main() throws {
+    var count = 0
+    func check(_ value: Bool, line: UInt = #line) { precondition(value, line: line); count += 1 }
+    func rejects(_ work: () throws -> Void, line: UInt = #line) {
+      do { try work(); preconditionFailure("expected rejection", line: line) } catch { count += 1 }
+    }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let file = root.appendingPathComponent("photo")
+    let link = root.appendingPathComponent("symlink")
+    check(OCRPhotoImport.photoLimit == 50 * 1024 * 1024)
+    check(OCRPhotoImport.screenshotLimit == 25 * 1024 * 1024)
+    for size in [1, 2, 1023, 1024, 1025, 1_048_575, 1_048_576, 1_048_577, 3_145_729] {
+      let bytes = Data((0..<size).map { UInt8(truncatingIfNeeded: $0) })
+      try bytes.write(to: file)
+      check(try OCRPhotoImport.read(file, limit: size) == bytes)
+      check(try OCRPhotoImport.read(file, limit: OCRPhotoImport.photoLimit) == bytes)
+      rejects { _ = try OCRPhotoImport.read(file, limit: size - 1) }
+      var calls = 0
+      rejects { _ = try OCRPhotoImport.read(file, limit: size) { calls += 1; if calls == 2 { throw CancellationError() } } }
+      check(calls == 2)
+    }
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+    rejects { _ = try OCRPhotoImport.read(link, limit: OCRPhotoImport.photoLimit) }
+    rejects { _ = try OCRPhotoImport.read(root, limit: OCRPhotoImport.photoLimit) }
+    rejects { _ = try OCRPhotoImport.read(root.appendingPathComponent("missing"), limit: OCRPhotoImport.photoLimit) }
+    rejects { _ = try OCRPhotoImport.read(file, limit: Int.max) }
+    rejects { _ = try OCRPhotoImport.read(file, limit: 0) }
+    try Data().write(to: file)
+    rejects { _ = try OCRPhotoImport.read(file, limit: OCRPhotoImport.photoLimit) }
+    let h = try FileHandle(forWritingTo: file)
+    try h.truncate(atOffset: UInt64(OCRPhotoImport.screenshotLimit + 1)); try h.close()
+    var called = 0
+    rejects { _ = try OCRPhotoImport.read(file, limit: OCRPhotoImport.screenshotLimit) { called += 1 } }
+    check(called == 1) // rejected before allocating or opening content
+    try Data(repeating: 3, count: 2 * 1024 * 1024).write(to: file)
+    for grow in [true, false] {
+      try Data(repeating: 3, count: 2 * 1024 * 1024).write(to: file)
+      var checkpoints = 0
+      rejects { _ = try OCRPhotoImport.read(file, limit: OCRPhotoImport.photoLimit) {
+        checkpoints += 1
+        if checkpoints == 3 {
+          let writer = try FileHandle(forWritingTo: file)
+          try writer.truncate(atOffset: grow ? 3 * 1024 * 1024 : 1)
+          try writer.close()
+        }
+      } }
+      check(checkpoints >= 3)
+    }
+    for w in [0.0, 1, 1800, 8192, 16384, 16385, Double.infinity, Double.nan] {
+      for h in [0.0, 1, 1800, 4096, 8192, 16385, Double.infinity, Double.nan] {
+        check(OCRRasterBudget.sourceAllowed(width: w, height: h) == (w.isFinite && h.isFinite && w >= 1 && h >= 1 && w <= 16384 && h <= 16384 && w*h <= 67108864))
+      }
+    }
+    print("PASS \(count) Stage16F2 bounded photo file and raster assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16F2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16F3Smoke.swift | SHA256: 1444fbd95b7f2bcd91db34aafdd6a2eb2f46bbb9f85d516042b4b865e990a963 | BYTES: 2236 =====
+import Foundation
+
+@main struct Build110Stage16F3Smoke {
+  @MainActor static func main() async {
+    var checks = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); checks += 1 }
+    for cancelFirst in [false, true] {
+      for terminalAt in [0, 1, 2, 5, 10, 100] {
+        let gate = MediaWorkerGate()
+        let owner = gate.acquire()!
+        var polls = 0, parentEnded = false
+        let worker = Task { @MainActor in
+          defer { gate.release(owner); parentEnded = true }
+          if cancelFirst { withUnsafeCurrentTask { $0?.cancel() } }
+          await MediaNativeDrain.waitUntilTerminal(isTerminal: { polls >= terminalAt }, pause: {
+            check(!Task.isCancelled, "cleanup independent of parent cancellation")
+            check(gate.owns(owner) && gate.acquire() == nil, "gate remains held until terminal")
+            check(!parentEnded, "parent cannot exit early")
+            polls += 1
+            await Task.yield()
+          })
+          check(polls == terminalAt, "exact terminal boundary")
+          check(Task.isCancelled == cancelFirst, "parent cancellation preserved")
+        }
+        await worker.value
+        check(parentEnded && !gate.isBusy, "lease freed only after terminal")
+        let next = gate.acquire()!
+        gate.release(owner)
+        check(gate.owns(next), "stale release cannot free next task")
+        gate.release(next)
+      }
+    }
+    let gate = MediaWorkerGate(); let owner = gate.acquire()!
+    var entered = false, terminal = false, ended = false
+    let parent = Task { @MainActor in
+      defer { gate.release(owner); ended = true }
+      await MediaNativeDrain.waitUntilTerminal(isTerminal: { terminal }, pause: {
+        entered = true
+        await Task.yield()
+      })
+      check(Task.isCancelled, "late cancellation preserved")
+    }
+    while !entered { await Task.yield() }
+    parent.cancel()
+    for _ in 0..<20 {
+      await Task.yield()
+      check(!ended && gate.acquire() == nil, "late cancellation cannot release native lease")
+    }
+    terminal = true
+    await parent.value
+    check(ended && !gate.isBusy, "late cancellation drains")
+    print("PASS Stage16F3 \(checks) assertions (simulated native states)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16F3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16F4Smoke.swift | SHA256: b38c2f6dd76237065797a4753174475d2ced19bd2ee57b0960090c6e89fdfb32 | BYTES: 4667 =====
+import Foundation
+
+@main struct Build110Stage16F4Smoke {
+  static func main() {
+    var checks = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); checks += 1 }
+    let provider = Provider(name: "Example", base: "https://api.openai.com/v1", model: "gpt-4o-mini", mode: .chat)
+    let selected = FeatureTranslationEngine.cloud(provider)
+    let key = "test-secret-not-a-real-key"
+    func matches(_ current: FeatureTranslationEngine?, _ currentKey: String?) -> Bool {
+      MediaTranslationAuthorization.matches(engine: selected, key: key, current: current, currentKey: currentKey)
+    }
+    check(matches(selected, key), "matching cloud authorization")
+    check(!matches(nil, key), "deleted provider")
+    check(!matches(.apple, key), "no automatic engine switch")
+    check(!matches(selected, nil), "locked or invalid vault")
+    check(!matches(selected, ""), "deleted key")
+    check(!matches(selected, "different-test-key"), "rotated key")
+    var edited = provider; edited.model = "gpt-4.1-mini"
+    check(!matches(.cloud(edited), key), "model changed")
+    edited = provider; edited.id = UUID()
+    check(!matches(.cloud(edited), key), "provider replaced")
+    edited = provider; edited.base = "https://example.com/v1"
+    check(!matches(.cloud(edited), key), "endpoint changed")
+    edited = provider; edited.temperature = 0.2
+    check(!matches(.cloud(edited), key), "provider settings changed")
+    check(MediaTranslationAuthorization.matches(engine: .apple, key: "", current: .apple, currentKey: nil), "offline engine requires no key")
+    check(!MediaTranslationAuthorization.matches(engine: .apple, key: "", current: selected, currentKey: key), "offline cannot fall back to paid engine")
+    check(!MediaTranslationAuthorization.matches(engine: .apple, key: key, current: .apple, currentKey: nil), "unexpected offline credential")
+    var local = Provider.ollamaPreset; local.model = "local-test-model"
+    let localEngine = FeatureTranslationEngine.cloud(local)
+    check(MediaTranslationAuthorization.matches(engine: localEngine, key: "", current: localEngine, currentKey: ""), "explicit no-key local server")
+    check(!MediaTranslationAuthorization.matches(engine: localEngine, key: "", current: localEngine, currentKey: nil), "local vault failure is not an absent key")
+    check(!MediaTranslationAuthorization.matches(engine: localEngine, key: "", current: localEngine, currentKey: key), "local key changed")
+    check(!MediaTranslationAuthorization.matches(engine: selected, key: "", current: selected, currentKey: ""), "cloud requires key")
+    edited = provider; edited.model = ""
+    check(!MediaTranslationAuthorization.matches(engine: .cloud(edited), key: key, current: .cloud(edited), currentKey: key), "empty model")
+    for seconds in [Double.nan, .infinity, -.infinity, -1, 12, 12.1, Double.greatestFiniteMagnitude] {
+      check(MediaPlaybackClock.displayMS(seconds: seconds, ready: true, durationMS: 12_000) == nil, "invalid/out-of-range time")
+    }
+    check(MediaPlaybackClock.displayMS(seconds: 1, ready: true, durationMS: 0) == nil, "empty media")
+    check(MediaPlaybackClock.displayMS(seconds: 1, ready: false, durationMS: 12_000) == nil, "item not ready")
+    check(MediaPlaybackClock.displayMS(seconds: Double(Int.max), ready: true, durationMS: Int.max) == nil, "overflow prevented")
+    check(MediaPlaybackClock.displayMS(seconds: 11.9995, ready: true, durationMS: 12_000) == 11999, "floor before end")
+    let cues = [MediaSubtitleCue(startMS: 1000, endMS: 2000, original: "ciao", translated: "你好"), MediaSubtitleCue(startMS: 2000, endMS: 3000, original: "si", translated: "是")]
+    let window = LiveVideoWindow(startMS: 1000, endMS: 3000)
+    for tick in 0..<4_000 {
+      // Fractional binary-exact native seconds; expected by independent integer arithmetic.
+      let seconds = Double(tick) / 1024
+      let expected = tick * 1000 / 1024
+      let ms = MediaPlaybackClock.displayMS(seconds: seconds, ready: true, durationMS: 12_000)
+      check(ms == expected, "native clock floor")
+      let expectedCue = expected >= 1000 && expected < 2000 ? cues[0] : expected >= 2000 && expected < 3000 ? cues[1] : nil
+      check(ms.flatMap { window.caption(at: $0, cues: cues) } == expectedCue, "window half-open boundary")
+      check(ms.flatMap { MediaSubtitle.activeCue(in: cues, atMS: $0) } == expectedCue, "batch half-open boundary")
+      check(MediaPlaybackClock.displayMS(seconds: seconds, ready: false, durationMS: 12_000) == nil, "stale unready clock suppressed")
+    }
+    print("PASS Stage16F4 \(checks) assertions (production portable authorization and subtitle clock)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16F4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16G1Smoke.swift | SHA256: 7d43313e4a5794382927dfae14ad4988e5b8854d3bec6047ad29b3ba1a4aa3ea | BYTES: 2131 =====
+import Foundation
+
+@main struct Stage16G1Smoke {
+  static func main() {
+    var count = 0
+    func check(_ actual: Bool, _ expected: Bool) { precondition(actual == expected); count += 1 }
+    let sources: [String?] = [nil, "", "auto", "it-IT", "zh-CN", "en-US"]
+    let targets = ["", "auto", "it-IT", "zh-CN", "en-US"]
+    for src in sources { for dst in targets {
+      for input in ["", " \n", "ciao", String(repeating: "a", count: 64_000), String(repeating: "a", count: 64_001), String(repeating: "中", count: 21_333), String(repeating: "中", count: 21_334)] {
+        let expected = src != nil && src != "" && src != "auto" && dst != "" && dst != "auto" && src != dst && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && input.utf8.count <= 64_000
+        check(AppleTextRoutePolicy.issue(text: input, from: src, to: dst) == nil, expected)
+      }
+    } }
+    for n in -1...5 { for a in -1...5 {
+      check(AppleTextRoutePolicy.validComparison(slotCount: n, appleCount: a), (2...3).contains(n) && (0...1).contains(a) && a <= n)
+    } }
+    let provider = Provider(name: "Example", base: "https://example.com/v1", model: "model", mode: .chat)
+    let snapshot = TextTranslationSnapshot(input: "Ciao", sourceID: "it-IT", targetID: "zh-CN")
+    for apple in [false,true] { for next in [false,true] { for flags in 0..<32 {
+      let a = TextPageRequestContext(snapshot: snapshot, provider: provider, style: "natural", streaming: false, appleOffline: apple)
+      let b = TextPageRequestContext(snapshot: snapshot, provider: provider, style: "natural", streaming: false, appleOffline: next)
+      let available = flags & 1 != 0, active = flags & 2 != 0, enabled = flags & 4 != 0, busy = flags & 8 != 0, blocked = flags & 16 != 0
+      check(a.permits(current: b, available: available), apple == next && available)
+      check(a.canAutomaticallySubmit(current: b, available: available, active: active, enabled: enabled, busy: busy, blocked: blocked), apple == next && available && active && enabled && !busy && !blocked)
+    } } }
+    print("PASS Stage16G1: \(count) portable production policy assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16G1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16G2Smoke.swift | SHA256: 57594692a9272e2a75f44f2213cc6081bd039b7848749071b3c6147ccab2264c | BYTES: 916 =====
+import Foundation
+@main struct Stage16G2Smoke {
+  static func main() {
+    var count = 0
+    func check(_ actual: Bool, _ expected: Bool) { precondition(actual == expected); count += 1 }
+    for offline in [false, true] {
+      for setting in [false, true] {
+        check(InterpreterOfflinePolicy.requiresOnDevice(appleOffline: offline, setting: setting), offline || setting)
+      }
+      for detected in [false, true] { for requested in [false, true] {
+        check(InterpreterOfflinePolicy.speechDirection(appleOffline: offline, detected: detected, requested: requested), offline ? requested : detected)
+      } }
+      for current in [false, true] { for active in [false, true] {
+        check(InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: current, active: active), active && offline == current)
+      } }
+    }
+    print("PASS \(count) exhaustive offline route assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16G2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16G3Smoke.swift | SHA256: 3ae9404d50f5d9e8ec181e914c83630141f8f1cbc382a34e0f3364b4ae1d114e | BYTES: 1901 =====
+import Foundation
+
+@main struct Stage16G3Smoke {
+  static func main() throws {
+    var count = 0
+    func check(_ actual: Bool, _ label: String) { precondition(actual, label); count += 1 }
+    let providers = Provider.presets + [Provider.ollamaPreset, Provider.lmStudioPreset, Provider.googleTranslatePreset, Provider.claudePreset]
+    let apple = try FeatureTranslationEngine.resolve(FeatureTranslationEngine.appleID, providers: providers, current: providers[0])
+    check(apple == .apple, "explicit Apple selection")
+    for saved in [false, true] {
+      check(apple.requiresOnDeviceSpeech(preference: saved), "Apple must force on-device even with old false preference")
+      for p in providers {
+        let cloud = try FeatureTranslationEngine.resolve(p.id.uuidString, providers: [p], current: p)
+        check(cloud.requiresOnDeviceSpeech(preference: saved) == saved, "cloud preserves explicit saved preference")
+        let global = try FeatureTranslationEngine.resolve(FeatureTranslationEngine.currentID, providers: [p], current: p)
+        check(global.requiresOnDeviceSpeech(preference: saved) == saved, "current cloud preserves preference")
+        func scope(_ engine: FeatureTranslationEngine, _ setting: Bool) -> LiveMediaCacheScope {
+          LiveMediaCacheScope(sourceID: "it-IT", targetID: "zh-CN", engine: engine,
+            credentialDigest: Data(), localSpeech: engine.requiresOnDeviceSpeech(preference: setting), custom: "", preferences: .init())
+        }
+        check(scope(apple, false) == scope(apple, true), "Apple cache uses actual recognition mode")
+        check(scope(cloud, false) != scope(cloud, true), "cloud cache separates recognition modes")
+        check(scope(cloud, saved) != scope(apple, saved), "cloud cached transcript cannot become offline transcript")
+      }
+    }
+    print("PASS Stage16G3: \(count) production media offline policy assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16G3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16G4Smoke.swift | SHA256: 68197f7193e391211996e6cac694a3acb33945d01b3bb083319d0ec3bda73b23 | BYTES: 9025 =====
+import Foundation
+
+@main struct Stage16G4Smoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: dir) }
+    let manualURL = dir.appendingPathComponent("manual")
+    let autoURL = dir.appendingPathComponent("auto")
+    var clock = Date().addingTimeInterval(2)
+    let manual = ScreenshotInboxStorage(file: manualURL, now: { clock })
+    let auto = ScreenshotInboxStorage(file: autoURL, now: { clock })
+    var n = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); n += 1 }
+    func rejects(_ label: String, _ action: () throws -> Void) {
+      do { try action(); preconditionFailure("accepted \(label)") } catch { n += 1 }
+    }
+    let a = Data([1, 2, 3]), b = Data([4, 5, 6, 7])
+    check(!manual.hasImage, "starts empty")
+    try manual.put(a); try auto.put(b)
+    check(manual.hasImage && auto.hasImage, "independent slots")
+    rejects("manual overwrite") { try manual.put(b) }
+    rejects("auto overwrite") { try auto.put(a) }
+    let first = try manual.peek()!, automatic = try auto.peek()!
+    check(first.data == a && automatic.data == b, "no overwrite")
+    check(try manual.peek()!.identity == first.identity, "peek does not consume")
+    check(manual.hasImage, "cancel before ack preserves disk")
+    let reopened = ScreenshotInboxStorage(file: manualURL, now: { clock })
+    check(try reopened.peek()!.data == a, "view recreation preserves file")
+    check(auto.claimAutomaticAttempt(automatic), "first automatic attempt")
+    check(!auto.claimAutomaticAttempt(automatic), "second automatic attempt denied")
+    let autoReopened = ScreenshotInboxStorage(file: autoURL, now: { clock })
+    check(!autoReopened.claimAutomaticAttempt(automatic), "attempt suppression persists across recreation")
+    check(autoReopened.markConfirmedAttempt(automatic), "explicit confirmation allowed")
+    check(try autoReopened.acknowledge(automatic), "consume before translation")
+    check(!auto.hasImage && !auto.claimAutomaticAttempt(automatic), "no repeat after consume")
+    check(try !auto.acknowledge(automatic), "duplicate acknowledgement denied")
+    try auto.put(a)
+    let fresh = try auto.peek()!
+    check(auto.claimAutomaticAttempt(fresh), "new screenshot resets marker")
+    check(try !auto.acknowledge(automatic), "stale ticket cannot delete new image")
+    check(try auto.peek()!.data == a, "fresh image intact")
+    check(try manual.acknowledge(first), "manual ack after OCR")
+    check(!manual.hasImage, "manual consumed")
+    rejects("empty file") { try manual.put(Data()) }
+    rejects("oversized file") { try manual.put(Data(count: OCRPhotoImport.screenshotLimit + 1)) }
+    try manual.put(a)
+    let old = try manual.peek()!
+    try fm.setAttributes([.modificationDate: clock.addingTimeInterval(-601)], ofItemAtPath: manualURL.path)
+    check(!manual.hasImage, "expired file purged")
+    try manual.put(b)
+    check(try !manual.acknowledge(old), "expired generation cannot remove replacement")
+    check(try manual.peek()!.data == b, "replacement retained")
+    try fm.setAttributes([.modificationDate: clock.addingTimeInterval(60)], ofItemAtPath: manualURL.path)
+    rejects("future timestamp") { _ = try manual.peek() }
+    rejects("unknown timestamp overwrite") { try manual.put(a) }
+    check(fm.fileExists(atPath: manualURL.path), "future file preserved")
+    clock = clock.addingTimeInterval(61)
+    let retry = try manual.peek()!
+    check(retry.data == b, "clock restored")
+    check(try manual.acknowledge(retry), "restored file acknowledged")
+    try fm.createSymbolicLink(at: manualURL, withDestinationURL: autoURL)
+    rejects("symbolic link") { _ = try manual.peek() }
+    rejects("symbolic link overwrite") { try manual.put(a) }
+    try fm.removeItem(at: manualURL)
+    // Real file replacement with identical size and modification date still cannot
+    // be consumed by an old ticket: inode and exact byte comparison are checked.
+    try manual.put(a)
+    let prior = try manual.peek()!
+    try Data([8, 8, 8]).write(to: manualURL, options: .atomic)
+    try fm.setAttributes([.modificationDate: prior.identity.modified], ofItemAtPath: manualURL.path)
+    check(try !manual.acknowledge(prior), "replacement same timestamp and length")
+    check(try manual.peek()!.data == Data([8,8,8]), "replacement stays")
+    let replaced = try manual.peek()!
+    check(try manual.acknowledge(replaced), "new ticket accepted")
+    // Manual confirmation itself also marks the attempt, even if auto was off.
+    check(try auto.acknowledge(fresh), "clear previous automatic")
+    try auto.put(b)
+    let confirmed = try auto.peek()!
+    check(auto.markConfirmedAttempt(confirmed), "manual confirmation persisted")
+    check(!auto.claimAutomaticAttempt(confirmed), "no automatic retry after confirmation cancelled")
+    check(try auto.peek()!.data == b, "unsubmitted confirmation retained")
+    // Cross-product of result attribution and consolidated text snapshot decisions.
+    let providers = Provider.presets
+    let p = providers[0]
+    let base = ScreenResultRoute(mode: "full", sourceID: "it-IT", targetID: "zh-CN", selection: p.id.uuidString, engine: .cloud(p), positioned: true, crop: nil, custom: "")
+    for mode in ["full", "shortcut", "region"] {
+      for source in ["it-IT", "en-US"] {
+        for target in ["zh-CN", "it-IT"] {
+          for engine: FeatureTranslationEngine? in [.cloud(p), .apple, nil] {
+            for positioned in [false, true] {
+              for custom in ["", "formal"] {
+                let other = ScreenResultRoute(mode: mode, sourceID: source, targetID: target, selection: p.id.uuidString, engine: engine, positioned: positioned, crop: nil, custom: custom)
+                check(base.permits(current: other, available: true) == (base == other), "route attribution")
+                check(!base.permits(current: other, available: false), "inactive never publishes")
+              }
+            }
+          }
+        }
+      }
+    }
+    var changed = p; changed.model += "-changed"
+    let changedModel = ScreenResultRoute(mode: "full", sourceID: "it-IT", targetID: "zh-CN", selection: p.id.uuidString, engine: .cloud(changed), positioned: true, crop: nil, custom: "")
+    check(!base.permits(current: changedModel, available: true), "changed model rejects old result")
+    let changedSelection = ScreenResultRoute(mode: "full", sourceID: "it-IT", targetID: "zh-CN", selection: "", engine: .cloud(p), positioned: true, crop: nil, custom: "")
+    check(!base.permits(current: changedSelection, available: true), "changed selection rejects old result")
+    let cropA = ScreenCropRegion(width: 0.9, height: 0.16, horizontal: 0.5, vertical: 0.82)
+    let cropB = ScreenCropRegion(width: 0.8, height: 0.16, horizontal: 0.5, vertical: 0.82)
+    let regionA = ScreenResultRoute(mode: "region", sourceID: "it-IT", targetID: "zh-CN", selection: "apple-offline", engine: .apple, positioned: false, crop: cropA, custom: "")
+    let regionB = ScreenResultRoute(mode: "region", sourceID: "it-IT", targetID: "zh-CN", selection: "apple-offline", engine: .apple, positioned: false, crop: cropB, custom: "")
+    check(regionA.permits(current: regionA, available: true), "valid crop route")
+    check(!regionA.permits(current: regionB, available: true), "changed crop rejects old result")
+    let invalid = ScreenResultRoute(mode: "full", sourceID: "it-IT", targetID: "it-IT", selection: p.id.uuidString, engine: .cloud(p), positioned: true, crop: nil, custom: "")
+    check(!invalid.permits(current: invalid, available: true), "same language invalid route")
+    let oldText = TextTranslationSnapshot(input: "ciao", sourceID: "it-IT", targetID: "zh-CN")
+    let reverse = TextTranslationSnapshot(input: "你好", sourceID: "zh-CN", targetID: "it-IT")
+    let sameInput = TextTranslationSnapshot(input: "ciao", sourceID: "zh-CN", targetID: "it-IT")
+    let empty = TextTranslationSnapshot(input: "  ", sourceID: "zh-CN", targetID: "it-IT")
+    check(TextSnapshotTransition.shouldSchedule(old: oldText, next: reverse, confirmedSwap: reverse), "swap translation schedules once")
+    check(TextSnapshotTransition.shouldSchedule(old: oldText, next: sameInput, confirmedSwap: sameInput), "equal text confirmed swap")
+    check(!TextSnapshotTransition.shouldSchedule(old: oldText, next: sameInput, confirmedSwap: nil), "manual language picker does not silently submit")
+    check(!TextSnapshotTransition.shouldSchedule(old: oldText, next: sameInput, confirmedSwap: reverse), "stale swap ignored")
+    check(!TextSnapshotTransition.shouldSchedule(old: oldText, next: empty, confirmedSwap: empty), "empty swap not sent")
+    check(TextSnapshotTransition.shouldSchedule(old: oldText, next: reverse, confirmedSwap: nil), "normal input edit schedules")
+    print("PASS Stage16G4: \(n) file and production route/transition assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16G4Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16H2Smoke.swift | SHA256: c2ae397b98e06a7688f4c1002cae44aef15f10e5af95999a8af5d3b077d22af0 | BYTES: 2641 =====
+import Foundation
+
+@main struct Stage16H2Smoke {
+  static func main() throws {
+    let id = "LinguaBridge.H2." + UUID().uuidString
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(id)
+    let defaults = UserDefaults(suiteName: id)!
+    defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: id) }
+    let disk = LocalJSONStorage(directory: directory, defaults: defaults)
+    let legacy = try JSONEncoder().encode(["legacy"])
+    // Either ordering is valid. Migration may never overwrite a later save.
+    for i in 0..<64 {
+      let key = "migration-\(i)"
+      defaults.set(legacy, forKey: key)
+      DispatchQueue.concurrentPerform(iterations: 2) { task in
+        if task == 0 {
+          let loaded = try! disk.load([String].self, key: key, empty: [], maximumBytes: 128)
+          precondition(loaded == ["legacy"] || loaded == ["new"])
+        } else { try! disk.save(["new"], key: key, maximumBytes: 128) }
+      }
+      let current = try disk.existing([String].self, key: key, maximumBytes: 128)
+      precondition(current == ["new"])
+      precondition(disk.legacyData(forKey: key) == nil)
+    }
+    // All unique writes remain readable under concurrent use of one store.
+    DispatchQueue.concurrentPerform(iterations: 64) { index in
+      let key = "unique-\(index)"
+      try! disk.save([index], key: key, maximumBytes: 128)
+      let loaded = try! disk.existing([Int].self, key: key, maximumBytes: 128)
+      precondition(loaded == [index])
+    }
+    // Readers see complete JSON, never a partial file; final value may be any writer.
+    try disk.save([0], key: "shared", maximumBytes: 128)
+    DispatchQueue.concurrentPerform(iterations: 128) { index in
+      if index % 2 == 0 { try! disk.save([index], key: "shared", maximumBytes: 128) }
+      else {
+        let values = try! disk.existing([Int].self, key: "shared", maximumBytes: 128)!
+        precondition(values.count == 1 && (0..<128).contains(values[0]) && values[0] % 2 == 0)
+      }
+    }
+    for limit in [-1, Int.max] {
+      do { _ = try disk.existing([Int].self, key: "shared", maximumBytes: limit); preconditionFailure("invalid limit accepted") } catch {}
+      do { try disk.save([999], key: "shared", maximumBytes: limit); preconditionFailure("invalid limit accepted") } catch {}
+    }
+    let final = try disk.existing([Int].self, key: "shared", maximumBytes: 128)!
+    precondition(final.count == 1 && final[0] < 128)
+    print("PASS: 64 concurrent migration/save races (192 checks), 64 independent keys, 64 shared reads, 4 rejected invalid limits and final preservation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16H2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I2ASmoke.swift | SHA256: 7a30d00b3a35b51625c19bac2b1b7499c37d9e13e9805318b727bf5c4202cc4e | BYTES: 2537 =====
+import Foundation
+
+@main struct Stage16I2ASmoke {
+  static func main() throws {
+    var count = 0
+    func check(_ condition: Bool, _ label: String) {
+      precondition(condition, label); count += 1
+    }
+    func parse(_ backend: LiveBackend, _ event: [String: Any]) throws -> [LiveEvent] {
+      try backend.events(JSONSerialization.data(withJSONObject: event), expectedTarget: "it")
+    }
+    func failed(_ events: [LiveEvent]) -> Bool {
+      guard case .failure = events.first else { return false }; return events.count == 1
+    }
+    let payloads: [LiveEvent] = [.source("你好"), .target("ciao"), .audio(Data([0,1])), .interrupted, .turnEnd]
+    let controls: [LiveEvent] = [.ready, .closed, .failure("fixture")]
+    for event in payloads + controls {
+      check(LiveNativeInboundPolicy.accepts(event, ready: true), "ready event")
+      check(LiveNativeInboundPolicy.accepts(event, ready: false) == controls.contains(event), "pre-ready event")
+    }
+    let badValues: [Any] = [true, false, NSNull(), "24000", "1", [24000], ["rate":24000], 0, -1, 0.5, 1.5, 48000]
+    for field in ["sample_rate", "channels"] {
+      for value in badValues {
+        for delta in ["AAE=", ""] {
+          let parsed = try parse(.openAI, ["type":"session.output_audio.delta", "delta":delta, field:value])
+          check(failed(parsed), "invalid explicit metadata \(field)")
+        }
+      }
+    }
+    for fields: [String:Any] in [[:], ["sample_rate":24000], ["channels":1], ["sample_rate":24000,"channels":1]] {
+      var event = fields; event["type"] = "session.output_audio.delta"; event["delta"] = "AAE="
+      check(try parse(.openAI,event) == [.audio(Data([0,1]))], "valid audio")
+      event["delta"] = ""; check(try parse(.openAI,event).isEmpty, "valid empty audio")
+    }
+    for value: Any in [NSNull(), true, false, 1, "", [1], "{}"] {
+      check(failed(try parse(.gemini,["setupComplete":value])), "malformed setupComplete")
+    }
+    check(try parse(.gemini,["setupComplete":[:]]) == [.ready], "valid setupComplete")
+    // Fix 2 closes the previously deferred bare-ack and planned-disconnect cases.
+    check(failed(try parse(.openAI,["type":"session.updated"])), "OpenAI bare ack rejected")
+    check(try parse(.openAI,["type":"session.updated","session":["type":"translation","audio":["output":["language":"it"]]]]) == [.ready], "OpenAI matching target")
+    check(try parse(.gemini,["goAway":["timeLeft":"10s"]]) == [.goAway(10)], "planned disconnect")
+    print("PASS: \(count) Stage16I2A inbound protocol assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I2ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I3Smoke.swift | SHA256: cffe646b4d652e2c5e7250e9faabcccd755e148477d548bfe4d1d8982ab4b7a7 | BYTES: 11503 =====
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+@main struct Build110Stage16I3Smoke {
+  static func main() async throws {
+    var checks = 0
+    func check(_ condition: Bool, line: UInt = #line) { precondition(condition, line: line); checks += 1 }
+    func rejects(_ work: () throws -> Void, line: UInt = #line) {
+      do { try work(); preconditionFailure("expected rejection", line: line) } catch { checks += 1 }
+    }
+    // Exercise the same gate used by BackupView for import, decrypt and export.
+    var gate = BackupOperationGate()
+    check(!gate.busy)
+    gate.invalidate()
+    let first = gate.begin()!
+    check(gate.busy && gate.accepts(first))
+    check(gate.begin() == nil)
+    let unrelated = UUID()
+    check(!gate.accepts(unrelated) && !gate.finish(unrelated) && gate.busy)
+    gate.invalidate()
+    gate.invalidate()
+    check(gate.busy && !gate.accepts(first) && gate.begin() == nil)
+    check(gate.finish(first) && !gate.busy)
+    check(!gate.finish(first) && !gate.accepts(first))
+    let second = gate.begin()!
+    check(second != first && gate.accepts(second))
+    check(!gate.accepts(first) && !gate.finish(first) && gate.busy)
+    check(gate.finish(second) && !gate.busy)
+    for _ in 0..<3 {
+      let id = gate.begin()!
+      check(gate.accepts(id) && gate.finish(id) && !gate.busy)
+    }
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let provider = Provider(name: "Example", base: "https://example.com/v1", model: "model", mode: .chat)
+    let backup = ConfigurationBackup(providers: [provider], favorites: [:], phrases: [], preferences: .init(theme: "经典蓝", fontSize: 23, speechRate: 0.5, speechPitch: 1, autoTextDirection: true, flipRemote: true))
+    let file = root.appendingPathComponent("backup.json")
+    func readBackup(_ url: URL) throws -> ConfigurationBackup {
+      try ConfigurationBackup.decode(OCRPhotoImport.read(url, limit: ConfigurationBackup.maximumBytes))
+    }
+    var ocr = RetainedOCROriginal(), region = RetainedOCROriginal()
+    check(!ocr.record("  \n"))
+    check(ocr.record("原文一") && ocr.text == "原文一")
+    check(!ocr.record("") && ocr.text == "原文一")
+    check(region.record("区域原文") && ocr.text == "原文一")
+    check(ocr.record("原文二") && region.text == "区域原文")
+    ocr.clear(); check(ocr.text.isEmpty && region.text == "区域原文")
+    let terms = "ciao => 你好\nquestura => 警察局"
+    let termsFile = root.appendingPathComponent("glossary.txt")
+    func readTerms(_ url: URL, check: () throws -> Void = {}) throws -> String {
+      try TranslationPreferences.importedGlossary(OCRPhotoImport.read(url, limit: 64 * 1024, check: check))
+    }
+    try Data(terms.utf8).write(to: termsFile)
+    check(try readTerms(termsFile) == terms)
+    var checksBeforeCancel = 0
+    rejects {
+      _ = try readTerms(termsFile) {
+        checksBeforeCancel += 1
+        if checksBeforeCancel == 2 { throw CancellationError() }
+      }
+    }
+    check(checksBeforeCancel == 2)
+    let termsLink = root.appendingPathComponent("glossary-link.txt")
+    try fm.createSymbolicLink(at: termsLink, withDestinationURL: termsFile)
+    rejects { _ = try readTerms(termsLink) }
+    for bad in [Data(), Data([0xff]), Data("invalid line".utf8),
+                Data(repeating: 0x20, count: 64 * 1024 + 1)] {
+      try bad.write(to: termsFile)
+      rejects { _ = try readTerms(termsFile) }
+      check(try Data(contentsOf: termsFile) == bad)
+    }
+
+    var withGlossary = backup; withGlossary.glossary = terms
+    check(try ConfigurationBackup.decode(withGlossary.encoded()).glossary == terms)
+    check(try backup.glossaryForRestore(selected: true, expected: "a", current: "b") == nil)
+    check(try withGlossary.glossaryForRestore(selected: false, expected: "a", current: "b") == nil)
+    check(try withGlossary.glossaryForRestore(selected: true, expected: "a", current: "a") == terms)
+    rejects { _ = try withGlossary.glossaryForRestore(selected: true, expected: "a", current: "b") }
+    withGlossary.glossary = ""
+    check(try ConfigurationBackup.decode(withGlossary.encoded()).glossary == "")
+    check(try withGlossary.glossaryForRestore(selected: true, expected: "a", current: "a") == "")
+    for bad in ["bad line", " ", String(repeating: "a", count: 4001),
+      (0..<41).map { "k\($0) => v\($0)" }.joined(separator: "\n")] {
+      withGlossary.glossary = bad
+      rejects { _ = try withGlossary.encoded() }
+    }
+    let privateKey = "fixture-secret-residual-123456"
+    withGlossary.glossary = "ciao => " + privateKey
+    rejects { _ = try withGlossary.encoded(knownKeys: [privateKey]) }
+    let plainWithSecret = try withGlossary.encoded()
+    rejects { _ = try ConfigurationBackup.decode(plainWithSecret, knownKeys: [privateKey]) }
+    withGlossary.glossary = "ciao => %66ixture-secret-residual-123456"
+    rejects { _ = try withGlossary.encoded(knownKeys: [privateKey]) }
+    withGlossary.glossary = "ciao => sk-12345678901234567890"
+    rejects { _ = try withGlossary.encoded() }
+    // C28: production scanner shared by the standalone glossary and backup.
+    for secret in [privateKey, "%66ixture-secret-residual-123456",
+                   "%oops %66ixture-secret-residual-123456",
+                   "%FF %66ixture-secret-residual-123456",
+                   "sk-12345678901234567890", "%73k-12345678901234567890",
+                   "100% %73k-12345678901234567890"] {
+      let raw = "ciao => " + secret
+      let validated = try TranslationPreferences.importedGlossary(Data(raw.utf8))
+      rejects { _ = try ConfigurationSecretScanner.checkGlossary(validated, knownKeys: [privateKey]) }
+      withGlossary.glossary = raw
+      rejects { _ = try withGlossary.encoded(knownKeys: [privateKey]) }
+    }
+    for normal in [terms, "sconto => 20% di sconto", "ciao => %E4%BD%A0%E5%A5%BD", "ciao => %FF %zz"] {
+      let validated = try TranslationPreferences.importedGlossary(Data(normal.utf8))
+      check(try ConfigurationSecretScanner.checkGlossary(validated, knownKeys: ["", privateKey]) == validated)
+      withGlossary.glossary = normal
+      check(try ConfigurationBackup.decode(withGlossary.encoded(knownKeys: [privateKey])).glossary == normal)
+    }
+    let bytes = try backup.encoded()
+    check(try ConfigurationBackup.decode(bytes).glossary == nil)
+    try bytes.write(to: file)
+    check(try readBackup(file).providers == [provider])
+    check(try Data(contentsOf: file) == bytes)
+    let link = root.appendingPathComponent("link.json")
+    try fm.createSymbolicLink(at: link, withDestinationURL: file)
+    rejects { _ = try readBackup(link) }
+    rejects { _ = try readBackup(root) }
+    rejects { _ = try readBackup(root.appendingPathComponent("missing")) }
+    let fifo = root.appendingPathComponent("fifo")
+    let madeFIFO = fifo.withUnsafeFileSystemRepresentation { path in mkfifo(path!, 0o600) }
+    check(madeFIFO == 0)
+    rejects { _ = try readBackup(fifo) }
+    for size in [0, 1, ConfigurationBackup.maximumBytes, ConfigurationBackup.maximumBytes + 1] {
+      try Data(repeating: 0x20, count: size).write(to: file)
+      rejects { _ = try readBackup(file) }
+      check(try Data(contentsOf: file).count == size)
+    }
+    try bytes.write(to: file)
+    check(try readBackup(file).providers == [provider])
+    // Real JSON bridging, not just hand-constructed Swift values.
+    func receipt(_ json: String) throws -> UsageReceipt {
+      let object = try JSONSerialization.jsonObject(with: Data(json.utf8)) as! [String: Any]
+      return UsageReceipt.parse(provider: provider, json: object)
+    }
+    for invalid in ["true", "false", "null", "-1", "1.5", "1000000000001", "\"123\"", "{}", "[]"] {
+      let r = try receipt("{\"usage\":{\"input_tokens\":\(invalid),\"output_tokens\":\(invalid)}}")
+      check(r.input == nil && r.output == nil)
+      check(r.estimate(inputRate: 1, outputRate: 1) == nil)
+      let t = try receipt("{\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":\(invalid)}}")
+      check(t.input == 3 && t.output == nil)
+    }
+    for valid in [0, 1, 123, 1_000_000_000_000] {
+      let r = try receipt("{\"usage\":{\"input_tokens\":\(valid),\"output_tokens\":\(valid)}}")
+      check(r.input == valid && r.output == valid)
+      check(r.estimate(inputRate: 1, outputRate: 1) != nil)
+    }
+    check(try receipt("{\"usage\":{\"input_tokens\":true,\"prompt_tokens\":123,\"output_tokens\":false,\"completion_tokens\":456}}").input == nil)
+    check(try receipt("{\"usage\":{\"input_tokens\":true,\"prompt_tokens\":123,\"output_tokens\":false,\"completion_tokens\":456}}").output == nil)
+    check(try receipt("{\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":4}}").output == 4)
+    check(try receipt("{\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":4}}").output == 4)
+    check(try receipt("{\"usageMetadata\":{\"promptTokenCount\":3,\"candidatesTokenCount\":4,\"thoughtsTokenCount\":5}}").output == 9)
+    check(try receipt("{\"usageMetadata\":{\"candidatesTokenCount\":1000000000000,\"thoughtsTokenCount\":1}}").output == nil)
+    let bad = UsageReceipt(providerID: provider.id, provider: provider.name, model: provider.model, input: -1, output: 1)
+    check(bad.estimate(inputRate: 1, outputRate: 1) == nil)
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    let key = "translationUsageV04"
+    let ledgerURL = storage.url(key)
+    let handle = try FileHandle(forWritingTo: file)
+    try handle.truncate(atOffset: UInt64(UsageLedger.maximumBytes + 1)); try handle.close()
+    try fm.moveItem(at: file, to: ledgerURL)
+    let ledger = UsageLedger(storage: storage)
+    let initial = await ledger.snapshot()
+    check(initial.hasError && initial.items.isEmpty)
+    let good = try receipt("{\"usage\":{\"input_tokens\":3,\"output_tokens\":4}}")
+    await ledger.record(good)
+    check((await ledger.snapshot()).hasError)
+    check(try fm.attributesOfItem(atPath: ledgerURL.path)[.size] as? Int == UsageLedger.maximumBytes + 1)
+    check(await ledger.clear())
+    let cleared = await ledger.snapshot(); check(!cleared.hasError && cleared.items.isEmpty)
+    await ledger.record(good); let saved = await ledger.snapshot(); check(saved.items.count == 1 && !saved.hasError)
+    let huge = UsageReceipt(providerID: provider.id, provider: provider.name, model: provider.model, input: Int.max, output: 1)
+    check(!bad.hasValidCounts && !huge.hasValidCounts && good.hasValidCounts)
+    check(huge.estimate(inputRate: 1, outputRate: 1) == nil)
+    await ledger.record(huge)
+    let rejected = await ledger.snapshot(); check(rejected.items.count == 1 && rejected.hasError)
+    let invalidDisk = try JSONEncoder().encode([huge, huge])
+    try invalidDisk.write(to: ledgerURL, options: .atomic)
+    let invalidLedger = UsageLedger(storage: storage)
+    let invalidSnapshot = await invalidLedger.snapshot(); check(invalidSnapshot.items.isEmpty && invalidSnapshot.hasError)
+    await invalidLedger.record(good)
+    check(try Data(contentsOf: ledgerURL) == invalidDisk)
+    print("PASS \(checks) independent backup import and usage metadata/ledger assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix10Smoke.swift | SHA256: 9074bd1507ce0068d5e095dc038ca936e4390389de457c608bd635b69ae3d103 | BYTES: 13945 =====
+import Foundation
+
+@main @MainActor struct Build110Stage16I4Fix10Smoke {
+  enum Failure: Error { case expected }
+  static var checks = 0
+  static func check(_ ok: Bool, _ why: String) { precondition(ok, why); checks += 1 }
+  static func reject(_ why: String, _ action: () throws -> Void) {
+    do { try action(); fatalError("unexpected success: \(why)") } catch { checks += 1 }
+  }
+  @MainActor final class Gate {
+    var started = false
+    var continuation: CheckedContinuation<Int, Never>?
+    func run() async -> Int {
+      await withCheckedContinuation { c in started = true; continuation = c }
+    }
+    func open(_ n: Int) { continuation?.resume(returning: n); continuation = nil }
+  }
+  static func waitStarted(_ gate: Gate) async throws {
+    let end = ContinuousClock().now.advanced(by: .seconds(2))
+    while !gate.started && ContinuousClock().now < end { try await Task.sleep(for: .milliseconds(5)) }
+    check(gate.started, "worker entered gate")
+  }
+  static func main() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.fix10." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let store = LocalJSONStorage(directory: root, defaults: defaults)
+    let p = ConfigurationCredentialIntent.storageKey, m = ConfigurationCredentialIntent.mirrorKey
+    let limit = ConfigurationCredentialIntent.maximumBytes
+    let old = ConfigurationSnapshot.starter
+    var next = old; next.providers[0].name += " updated"
+    let provider = next.providers[0]
+    let edit = ConfigurationCredentialEdit(provider: provider, value: "fixture-key-fix10-not-real")
+    let bad = Data("invalid journal".utf8)
+    var marker: UUID? = nil
+    var reads = 0
+    func applied(_ i: ConfigurationCredentialIntent) throws -> Bool { reads += 1; return marker == i.id }
+    func reset() throws {
+      try store.removeFile(key: p); try store.removeFile(key: m)
+      try store.deleteRecoveryArchives(key: p); try store.deleteRecoveryArchives(key: m)
+      _ = try old.persisted(in: store); marker = nil; reads = 0
+    }
+    func record() -> ConfigurationCredentialIntent {
+      .init(id: UUID(), providerID: provider.id, clears: false, previous: old, next: next)
+    }
+    func save(_ i: ConfigurationCredentialIntent, _ key: String) throws { try store.save(i, key: key, maximumBytes: limit) }
+    func current() throws -> ConfigurationSnapshot? { try store.existing(ConfigurationSnapshot.self, key: ConfigurationSnapshot.key) }
+    func noPending() throws { check(try !store.hasPendingCredentialIntent(), "both journals removed") }
+    try reset()
+    let ok = try ConfigurationCredentialTransaction.commit(previous: old, next: next, edit: edit, in: store, mutate: { _, id in
+      check(try store.hasPendingCredentialIntent(), "pending before mutation")
+      let a = try store.existing(ConfigurationCredentialIntent.self, key: p, maximumBytes: limit)
+      let b = try store.existing(ConfigurationCredentialIntent.self, key: m, maximumBytes: limit)
+      check(a == b && a?.id == id, "identical journals before mutation")
+      for key in [p,m] { check(!String(decoding: try Data(contentsOf: store.url(key)), as: UTF8.self).contains(edit.value), "new key absent from journal") }
+      marker = id
+    }, applied: applied)
+    check(ok, "committed"); check(try current() == next, "commit next"); try noPending()
+    for damaged in [p,m] {
+      for didApply in [false,true] {
+        try reset(); let i = record(); try save(i,p); try save(i,m)
+        try bad.write(to: store.url(damaged)); if didApply { marker = i.id }
+        check(try ConfigurationCredentialTransaction.recover(in: store, applied: applied) == (didApply ? next : old), "single damaged journal recovered")
+        let archives = store.recoveryArchives(key: damaged)
+        check(archives.count == 1, "one preserved damaged original")
+        check(try Data(contentsOf: archives[0]) == bad, "exact original preserved")
+        check(try current() == (didApply ? next : old), "confirmed snapshot")
+        try noPending()
+      }
+    }
+    try reset(); let mirrorOnly = record(); try save(mirrorOnly,m)
+    check(try store.hasPendingCredentialIntent(), "mirror-only still blocks credential use")
+    reject("checkpoint while pending") { try ConfigurationRecovery.checkpoint(old,in: store) }
+    reject("second edit while pending") { _ = try ConfigurationCredentialTransaction.commit(previous: old,next: next,edit:edit,in:store,mutate:{ _,_ in fatalError("mutation forbidden") },applied:applied) }
+    check(try ConfigurationCredentialTransaction.recover(in:store,applied:applied) == old,"interrupted prepare")
+    try noPending()
+    try reset(); let cleanup = record(); try save(cleanup,m); marker = cleanup.id; _ = try next.persisted(in:store)
+    check(try ConfigurationCredentialTransaction.recover(in:store,applied:applied) == next,"interrupted cleanup"); try noPending()
+    try reset(); let legacy = record(); try save(legacy,p); marker = legacy.id
+    check(try ConfigurationCredentialTransaction.recover(in:store,applied:applied) == next,"legacy single valid journal"); try noPending()
+    try reset(); try save(record(),p); try save(record(),m)
+    reject("different valid journals") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:applied) }
+    check(try store.hasPendingCredentialIntent() && reads == 0,"conflict no vault read")
+    try reset(); try bad.write(to: store.url(p)); try bad.write(to: store.url(m))
+    reject("both invalid") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:applied) }
+    check(reads == 0,"both invalid no guess"); check(try Data(contentsOf: store.url(p)) == bad,"both invalid preserved")
+    try reset(); try save(record(),m); try bad.write(to: store.url(p))
+    reject("locked vault") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:{ _ in throw Failure.expected }) }
+    check(try Data(contentsOf: store.url(p)) == bad,"locked unchanged"); check(store.recoveryArchives(key:p).isEmpty,"no premature archive")
+    try reset(); try save(record(),m); try fm.createDirectory(at: store.url(p), withIntermediateDirectories:false)
+    reject("nonregular primary") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:applied) }
+    check(reads == 0,"nonregular no vault read")
+    try reset(); try save(record(),p); try fm.createSymbolicLink(at:store.url(m),withDestinationURL:store.url(p))
+    reject("symlink journal") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:applied) }
+    check(reads == 0,"symlink rejected")
+    try reset(); let semantic = record(); var invalid = next; invalid.providers[0].name = ""
+    try save(.init(id:semantic.id,providerID:provider.id,clears:false,previous:old,next:invalid),p); try save(semantic,m); marker = semantic.id
+    check(try ConfigurationCredentialTransaction.recover(in:store,applied:applied) == next,"semantic damage recovered"); try noPending()
+    try reset(); let i = record(); try save(i,m); try bad.write(to:store.url(p)); marker = i.id
+    var unrelated = old; unrelated.providers[1].name += " unrelated"; _ = try unrelated.persisted(in:store)
+    reject("canonical divergence") { _ = try ConfigurationCredentialTransaction.recover(in:store,applied:applied) }
+    check(try current() == unrelated,"divergent file preserved"); check(try Data(contentsOf:store.url(p)) == bad,"divergent journal preserved")
+    // Explicit recovery for pre-mirror damage: no original identity is reused.
+    try reset(); var withFavorites = old
+    withFavorites.favorites[old.providers[0].id.uuidString] = ["fixture-model"]
+    _ = try withFavorites.persisted(in:store)
+    try ConfigurationRecovery.checkpoint(withFavorites,in:store)
+    let originalCanonical = try Data(contentsOf:store.url(ConfigurationSnapshot.key))
+    let originalCheckpoint = try Data(contentsOf:store.url(ConfigurationSnapshot.recoveryKey))
+    try bad.write(to:store.url(p))
+    check(try ConfigurationCredentialTransaction.unrecoverableCandidate(in:store) == withFavorites,"legacy corrupt journal preview")
+    reject("stale confirmation") { _ = try ConfigurationCredentialTransaction.resetUnrecoverable(old,in:store) }
+    let rebound = try ConfigurationCredentialTransaction.resetUnrecoverable(withFavorites,in:store)
+    check(try current() == rebound,"replacement persisted")
+    check(Set(rebound.providers.map(\.id)).isDisjoint(with: withFavorites.providers.map(\.id)),"all credential identities are new")
+    check(rebound.providers.map(\.name) == withFavorites.providers.map(\.name),"provider names preserved")
+    check(rebound.providers.map(\.base) == withFavorites.providers.map(\.base),"provider addresses preserved")
+    check(rebound.favorites[rebound.providers[0].id.uuidString] == ["fixture-model"],"favorites remapped")
+    check(rebound.phrases == withFavorites.phrases,"phrases retained")
+    check(try store.existing(ConfigurationSnapshot.self,key:ConfigurationSnapshot.recoveryKey) == rebound,"old IDs not restored by checkpoint")
+    check(try Data(contentsOf:store.recoveryArchives(key:p).first!) == bad,"legacy damaged journal retained")
+    check(try Data(contentsOf:store.recoveryArchives(key:ConfigurationSnapshot.key).first!) == originalCanonical,"canonical archived exactly")
+    check(try Data(contentsOf:store.recoveryArchives(key:ConfigurationSnapshot.recoveryKey).first!) == originalCheckpoint,"checkpoint archived exactly")
+    try noPending()
+    reject("no journal must not reset") { _ = try ConfigurationCredentialTransaction.unrecoverableCandidate(in:store) }
+    try reset(); let recoverable = record(); try save(recoverable,m); try bad.write(to:store.url(p))
+    reject("recoverable mirror must not reset") { _ = try ConfigurationCredentialTransaction.resetUnrecoverable(old,in:store) }
+    check(try current() == old,"valid mirror protects current identities")
+    try reset(); try bad.write(to:store.url(p)); try bad.write(to:store.url(m))
+    check(try ConfigurationCredentialTransaction.unrecoverableCandidate(in:store) == old,"two damaged copies require explicit reset")
+    let bothReset = try ConfigurationCredentialTransaction.resetUnrecoverable(old,in:store)
+    check(try current() == bothReset,"both corrupt recovered with new identities")
+    check(store.recoveryArchives(key:p).count == 1 && store.recoveryArchives(key:m).count == 1,"both damaged copies archived")
+    try noPending()
+    try reset(); try bad.write(to:store.url(p)); try bad.write(to:store.url(ConfigurationSnapshot.key))
+    reject("damaged canonical cannot be guessed") { _ = try ConfigurationCredentialTransaction.unrecoverableCandidate(in:store) }
+    check(try store.hasPendingCredentialIntent(),"journal retained when canonical damaged")
+    try reset(); try bad.write(to:store.url(p)); try store.removeFile(key:ConfigurationSnapshot.recoveryKey)
+    try fm.createDirectory(at:store.url(ConfigurationSnapshot.recoveryKey),withIntermediateDirectories:false)
+    reject("checkpoint cannot be archived") { _ = try ConfigurationCredentialTransaction.resetUnrecoverable(old,in:store) }
+    check(try current() == old,"checkpoint failure before canonical replacement")
+    check(try store.hasPendingCredentialIntent(),"checkpoint failure retains pending journal")
+    try store.removeFile(key:ConfigurationSnapshot.recoveryKey)
+    // One-shot abandonment cannot rearm a finished cancellation callback.
+    let admission = OCRWorkAdmission(); let token = admission.reserve()!
+    check(admission.beginAbandon(token),"first cancel claimed")
+    check(!admission.beginAbandon(token),"duplicate cancel ignored")
+    admission.nativeCancelFinished(token)
+    check(!admission.beginAbandon(token),"finished cancel not rearmed")
+    admission.release(token)
+    check(admission.lane(for:token) == nil,"ticket drains")
+    // Real asynchronous task that ignores cancellation, as a provider may do.
+    let runner = OCRProviderWait()
+    let first = Gate(), second = Gate()
+    let t1 = Task { @MainActor in try await runner.run(timeout:.milliseconds(150)) { await first.run() } }
+    try await waitStarted(first)
+    do { _ = try await runner.run(timeout:.seconds(1)) { 999 }; fatalError("normal active job admitted") } catch { checks += 1 }
+    do { _ = try await t1.value; fatalError("stalled caller did not timeout") } catch { checks += 1 }
+    check(first.continuation != nil,"underlying operation retained after timeout")
+    let t2 = Task { @MainActor in try await runner.run(timeout:.milliseconds(150)) { await second.run() } }
+    try await waitStarted(second)
+    do { _ = try await t2.value; fatalError("second caller did not timeout") } catch { checks += 1 }
+    do { _ = try await runner.run(timeout:.seconds(1)) { 999 }; fatalError("third hung call admitted") } catch { checks += 1 }
+    first.open(1); try await Task.sleep(for:.milliseconds(40))
+    check(try await runner.run(timeout:.seconds(1)) { 42 } == 42,"released lane usable while second remains hung")
+    second.open(2); try await Task.sleep(for:.milliseconds(40))
+    let cancelGate = Gate(); let tc = Task { @MainActor in try await runner.run(timeout:.seconds(10)) { await cancelGate.run() } }
+    try await waitStarted(cancelGate); tc.cancel()
+    do { _ = try await tc.value; fatalError("cancelled caller returned result") } catch { checks += 1 }
+    check(cancelGate.continuation != nil,"cancel does not force free native resource")
+    check(try await runner.run(timeout:.seconds(1)) { 7 } == 7,"new request independent of cancelled operation")
+    cancelGate.open(9); try await Task.sleep(for:.milliseconds(40))
+    check(try await runner.run(timeout:.seconds(1)) { 8 } == 8,"late result not returned to new call")
+    print("PASS \(checks) assertions: real file journal recovery + bounded async provider fixture")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix10Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix11BSmoke.swift | SHA256: fb63ec45e2a7e520a0c86a4837037209554dff6848142a339818684bf67cce48 | BYTES: 3661 =====
+import Foundation
+
+private final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+  func increment() { lock.lock(); count += 1; lock.unlock() }
+  var value: Int { lock.lock(); defer { lock.unlock() }; return count }
+}
+
+@main struct Build110Stage16I4Fix11BSmoke {
+  static func main() async throws {
+    var count = 0
+    func check(_ ok: Bool, _ label: String) throws {
+      guard ok else { throw AppError(message: "FAIL: \(label)") }
+      count += 1
+    }
+    let clock = ContinuousClock()
+    let failure = NativeDeadlineReply<Int>(), errors = Counter()
+    _ = failure.finish(.failure(AppError(message: "native failure")))
+    do { _ = try await failure.wait(until: clock.now.advanced(by: .seconds(1)), message: "timeout", onAbandon: { errors.increment() }); throw AppError(message: "unexpected success") }
+    catch { try check(error.localizedDescription == "native failure", "native error preserved") }
+    try check(errors.value == 0, "completed native error is not abandonment")
+    let success = NativeDeadlineReply<Int>(), completed = Counter()
+    _ = success.finish(.success(42))
+    let value = try await success.wait(until: clock.now.advanced(by: .seconds(1)), message: "timeout", onAbandon: { completed.increment() })
+    try check(value == 42 && completed.value == 0, "success is not abandonment")
+    let expired = NativeDeadlineReply<Int>(), late = Counter()
+    _ = expired.finish(.success(3))
+    do { _ = try await expired.wait(until: clock.now.advanced(by: .milliseconds(-1)), message: "expired", onAbandon: { late.increment() }); throw AppError(message: "unexpected success") }
+    catch { try check(error.localizedDescription == "expired", "expired buffered result rejected") }
+    try check(late.value == 0, "already completed native operation is not cancelled")
+    for _ in 0..<20 {
+      let reply = NativeDeadlineReply<Int>(), abandon = Counter()
+      do { _ = try await reply.wait(until: clock.now.advanced(by: .milliseconds(2)), message: "timeout", onAbandon: { abandon.increment() }); throw AppError(message: "unexpected success") }
+      catch { try check(error.localizedDescription == "timeout", "timeout returned") }
+      try check(abandon.value == 1, "timeout abandonment called exactly once before waking caller")
+      try check(!reply.finish(.success(9)), "late native success rejected")
+    }
+    for _ in 0..<100 {
+      let reply = NativeDeadlineReply<Int>(), abandon = Counter()
+      let waiting = Task { try await reply.wait(until: clock.now.advanced(by: .seconds(2)), message: "timeout", onAbandon: { abandon.increment() }) }
+      waiting.cancel()
+      do { _ = try await waiting.value; throw AppError(message: "unexpected success") }
+      catch { try check(error is CancellationError, "cancelled task returns cancellation") }
+      try check(abandon.value == 1, "cancel abandonment called once")
+      try check(!reply.finish(.success(9)), "late callback after cancel rejected")
+    }
+    for _ in 0..<100 {
+      let reply = NativeDeadlineReply<Int>(), abandon = Counter()
+      let waiting = Task { try await reply.wait(until: clock.now.advanced(by: .seconds(2)), message: "timeout", onAbandon: { abandon.increment() }) }
+      let native = Task.detached { reply.finish(.success(7)) }
+      waiting.cancel()
+      let won = await native.value
+      do { _ = try await waiting.value } catch { try check(error is CancellationError, "racing cancel preserves cancellation") }
+      try check(abandon.value == (won ? 0 : 1), "native completion and abandonment are mutually exclusive")
+    }
+    print("PASS Fix11B \(count) assertions (portable reply lifecycle)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix11BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix11CSmoke.swift | SHA256: 5136c3cd57303673d71f199c863e8e884dd0f8cf0fae8350ab40dfbbc1d76d89 | BYTES: 5941 =====
+import Foundation
+
+@main @MainActor struct Build110Stage16I4Fix11CSmoke {
+  static var checks = 0
+  static func check(_ condition: Bool, _ why: String) { precondition(condition, why); checks += 1 }
+  @MainActor final class StalledProvider {
+    var started = false
+    var continuation: CheckedContinuation<Int, Never>?
+    var copyURL: URL?
+    var exited = false
+    func wait() async -> Int {
+      await withCheckedContinuation { reply in started = true; continuation = reply }
+    }
+    func complete(_ value: Int) { continuation?.resume(returning: value); continuation = nil }
+  }
+  static func until(_ condition: @MainActor () -> Bool, _ why: String) async throws {
+    let deadline = ContinuousClock().now.advanced(by: .seconds(3))
+    while !condition() && ContinuousClock().now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    check(condition(), why)
+  }
+  static func rejected(_ task: Task<Int, Error>, expected: String? = nil) async {
+    do { _ = try await task.value; fatalError("unexpected success") }
+    catch {
+      if let expected { check((error as? AppError)?.message == expected, "wrong error: \(error)") }
+      else { check(error is CancellationError, "expected cancellation") }
+    }
+  }
+  static func main() async throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent("fix11c-" + UUID().uuidString)
+    try fm.createDirectory(at: root, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: root) }
+    let source = root.appendingPathComponent("source.m4a")
+    let payload = Data(repeating: 42, count: 65536); try payload.write(to: source)
+    // Reentrant admission while a real private copy is underway must fail
+    // immediately rather than race the free-space reservation or deadlock.
+    var attemptedNestedCopy = false
+    let copied = try MediaImportLease.copy(from: source, root: root,
+        availableBytes: { _ in
+          if !attemptedNestedCopy {
+            attemptedNestedCopy = true
+            do { _ = try MediaImportLease.copy(from: source, root: root); fatalError("second physical copy admitted") }
+            catch { check((error as? MediaCopyError) == .copyBusy, "physical copy fence") }
+          }
+          return 2 * 1024 * 1024 * 1024
+        })
+    check(attemptedNestedCopy, "nested copy attempted")
+    check(try Data(contentsOf: copied.url) == payload, "first copy intact")
+    do {
+      _ = try MediaImportLease.copy(from: root.appendingPathComponent("missing.m4a"), root: root)
+      fatalError("missing file accepted")
+    } catch { checks += 1 }
+    let afterError = try MediaImportLease.copy(from: source, root: root, availableBytes: { _ in 2 * 1024 * 1024 * 1024 })
+    check(try Data(contentsOf: afterError.url) == payload, "copy fence released after failure")
+    let importer = NativeProviderWait(busyMessage: "media busy", timeoutMessage: "media timeout")
+    let photos = OCRProviderWait()
+    let audio = MediaWorkerGate()
+    let first = StalledProvider(), second = StalledProvider()
+    let t1 = Task { @MainActor in
+      try await importer.run(timeout: .seconds(30)) {
+        let copy = try MediaImportLease.copy(from: source, root: root, availableBytes: { _ in 2 * 1024 * 1024 * 1024 })
+        first.copyURL = copy.url
+        let result = await first.wait()
+        first.exited = true
+        withExtendedLifetime(copy) {}
+        return result
+      }
+    }
+    try await until({ first.started }, "first started")
+    check(first.copyURL.map { fm.fileExists(atPath: $0.path) } == true, "copy exists while provider is running")
+    let owner = audio.acquire()
+    check(owner != nil, "audio work independent of active import")
+    do { _ = try await importer.run { 0 }; fatalError("two active imports") }
+    catch { check((error as? AppError)?.message == "media busy", "active domain limited") }
+    t1.cancel(); await rejected(t1)
+    check(!first.exited && first.continuation != nil, "cancel does not force provider to return")
+    check(first.copyURL.map { fm.fileExists(atPath: $0.path) } == true, "copy retained after cancel")
+    let t2 = Task { @MainActor in
+      try await importer.run(timeout: .milliseconds(200)) {
+        let result = await second.wait(); second.exited = true; return result
+      }
+    }
+    try await until({ second.started }, "second provider starts while abandoned first still holds copy")
+    check(try await photos.run { 123 } == 123, "image domain independent of media imports")
+    await rejected(t2, expected: "media timeout")
+    check(second.continuation != nil, "timeout does not release native work")
+    do { _ = try await importer.run { 0 }; fatalError("third abandoned job admitted") }
+    catch { check((error as? AppError)?.message == "media busy", "two outstanding job limit") }
+    check(audio.owns(owner!), "cancelled imports cannot release audio owner")
+    audio.release(owner!)
+    let other = audio.acquire(); check(other != nil, "audio can restart despite two stalled providers"); audio.release(other!)
+    first.complete(91)
+    try await until({ first.exited && first.copyURL.map { !fm.fileExists(atPath: $0.path) } == true }, "copy removed after actual native completion")
+    // Admission release follows the worker's exit; yield until the lease has drained.
+    let deadline = ContinuousClock().now.advanced(by: .seconds(3))
+    var fresh: Int?
+    while fresh == nil && ContinuousClock().now < deadline {
+      do { fresh = try await importer.run { 42 } } catch { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    check(fresh == 42, "new result unaffected by stale abandoned result")
+    second.complete(92)
+    try await until({ second.exited }, "second provider drained")
+    check(try Data(contentsOf: source) == payload, "source file unchanged")
+    print("PASS \(checks) assertions: independent media import admission, cancellation/timeout, real private copy lifetime, audio ownership, late result")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix11CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix11DSmoke.swift | SHA256: ee58222fde44d66a43e1cff4af25328d3ff9523f24c1f77e72114f607ea2680e | BYTES: 3873 =====
+import Foundation
+
+@main @MainActor struct Build110Stage16I4Fix11DSmoke {
+  static var checks = 0
+  static func check(_ condition: Bool, _ why: String) { precondition(condition, why); checks += 1 }
+  @MainActor final class Pending {
+    var continuation: CheckedContinuation<Int, Never>?
+    var ended = false
+    func wait() async -> Int { await withCheckedContinuation { continuation = $0 } }
+    func complete(_ value: Int) { continuation?.resume(returning: value); continuation = nil }
+  }
+  static func until(_ condition: @MainActor () -> Bool) async throws {
+    let deadline = ContinuousClock().now.advanced(by: .seconds(3))
+    while !condition() && ContinuousClock().now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+    check(condition(), "condition timeout")
+  }
+  static func main() async throws {
+    let playback = NativeProviderWait.playbackMetadata, audio = MediaWorkerGate(), other = NativeProviderWait()
+    let a = Pending(), b = Pending()
+    let first = Task { @MainActor in try await playback.run(timeout: .seconds(20)) {
+      let value = await a.wait(); a.ended = true; return value
+    } }
+    try await until { a.continuation != nil }
+    let owner = audio.acquire(); check(owner != nil, "metadata must not own audio")
+    do { _ = try await playback.run { 0 }; fatalError("two foreground jobs") } catch { checks += 1 }
+    first.cancel()
+    do { _ = try await first.value; fatalError("canceled result") } catch { check(error is CancellationError, "cancel") }
+    check(!a.ended, "underlying task still running")
+    let second = Task { @MainActor in try await playback.run(timeout: .milliseconds(250)) {
+      let value = await b.wait(); b.ended = true; return value
+    } }
+    try await until { b.continuation != nil }
+    let independent = try await other.run { 41 }; check(independent == 41, "other domain independent")
+    do { _ = try await second.value; fatalError("timeout missing") } catch { check(error is AppError, "timeout") }
+    check(!b.ended, "timeout retains worker")
+    do { _ = try await playback.run { 0 }; fatalError("third worker") } catch { checks += 1 }
+    check(audio.owns(owner!), "metadata never releases audio")
+    audio.release(owner!)
+    a.complete(101); b.complete(102)
+    try await until { a.ended && b.ended }
+    var next: Int?
+    let deadline = ContinuousClock().now.advanced(by: .seconds(3))
+    while next == nil && ContinuousClock().now < deadline {
+      do { next = try await playback.run { 42 } } catch { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    check(next == 42, "fresh result after old completion")
+    for seconds in [-1, Double.nan, Double.infinity, -Double.infinity, Double.greatestFiniteMagnitude] {
+      check(MediaPlaybackClock.confirmedPosition(seconds: seconds, ready: true, durationMS: 12000) == nil, "invalid time")
+    }
+    for milliseconds in [0, 1, 1500, 11999, 12000, 20000] {
+      let seconds = Double(milliseconds) / 1000
+      check(MediaPlaybackClock.confirmedPosition(seconds: seconds, ready: false, durationMS: 12000) == nil, "unready cannot certify")
+      check(MediaPlaybackClock.confirmedPosition(seconds: seconds, ready: true, durationMS: 12000) == min(milliseconds, 12000), "valid checkpoint")
+    }
+    check(MediaPlaybackClock.confirmedPosition(seconds: 0, ready: true, durationMS: 0) == nil, "invalid duration")
+    check(MediaPlaybackClock.displayMS(seconds: 12, ready: true, durationMS: 12000) == nil, "no terminal caption")
+    let final = LiveVideoWindow(startMS: 10000, endMS: 12000)
+    check(final.resumePosition(observed: 11999, reachedNativeEnd: false) == 11999, "no premature final cue")
+    check(final.resumePosition(observed: 11999, reachedNativeEnd: true) == 12000, "native terminal evidence")
+    print("PASS \(checks) assertions: shared metadata admission, cancellation, recovery, confirmed playback checkpoints")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix11DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix11ESmoke.swift | SHA256: 4f031025f3107b557a90ce1d897114b46f9090d660e2d83ded602d6e2e7590d7 | BYTES: 2652 =====
+import Foundation
+@main struct Fix11ESmoke {
+  static func main() {
+    var count = 0
+    func check(_ condition: @autoclosure () -> Bool, _ name: String) {
+      precondition(condition(), name); count += 1
+    }
+    var gate = RegionSubtitleGate(strictRevision: true)
+    func stable(_ text: String) { gate.observe(text); gate.observe(text) }
+    for i in 0..<1000 {
+      gate.reset()
+      let now = Double(i) * 10
+      gate.observe("A")
+      check(gate.nextVideoRequest(cloud: true, uptime: now) == nil, "unconfirmed cue")
+      gate.observe("A")
+      check(gate.nextVideoRequest(cloud: true, uptime: .nan) == nil, "invalid clock")
+      check(gate.nextVideoRequest(cloud: true, uptime: -.infinity) == nil, "invalid clock")
+      let a = gate.nextVideoRequest(cloud: true, uptime: now)!
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 5) == nil, "one outstanding")
+      check(gate.finish(a, output: "甲"), "first translation")
+      stable("B")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 0.25) == nil, "rate limit")
+      check(gate.outstanding == nil, "no phantom work")
+      stable("A")
+      check(gate.translation == "甲", "cache not rate limited")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 0.5) == nil, "cached cue not sent")
+      gate.observe("")
+      stable("C")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 0.75) == nil, "seek does not refill")
+      check(gate.nextVideoRequest(cloud: true, uptime: now - 1) == nil, "backward clock")
+      let c = gate.nextVideoRequest(cloud: true, uptime: now + 1)!
+      check(c.source == "C", "no queued obsolete cue")
+      stable("D")
+      check(!gate.finish(c, output: "obsolete"), "stale result rejected")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 1.5) == nil, "cancel does not refill")
+      let local = gate.nextVideoRequest(cloud: false, uptime: now + 1.5)!
+      check(gate.finish(local, output: "丁"), "local translation not throttled")
+      gate.reset(keepCache: true)
+      stable("E")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 1.75) == nil, "same session reset preserves rate")
+      let e = gate.nextVideoRequest(cloud: true, uptime: now + 2)!
+      check(gate.finish(e, output: "戊"), "boundary accepted")
+      stable("D")
+      check(gate.translation == "丁", "cache retained")
+      gate.reset(); stable("A")
+      check(gate.translation.isEmpty, "new session clears cache")
+      check(gate.nextVideoRequest(cloud: true, uptime: now + 2) != nil, "new session starts clean")
+    }
+    print("PASS \(count) assertions (1000 cycles of production subtitle gate)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix11ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16I4Fix11Smoke.swift | SHA256: e2b33a09db86e4fd2421e21663545fbcc58a10bc9cbdb3685d7ad394a1e9f6c7 | BYTES: 3893 =====
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#else
+import Glibc
+#endif
+
+@main struct Build110Stage16I4Fix11Smoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.fix11." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    var count = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); count += 1 }
+    func rejects(_ label: String, _ body: () throws -> Void) {
+      do { try body(); fatalError("unexpected success: \(label)") } catch { count += 1 }
+    }
+    let key = "fixture", target = root.appendingPathComponent("target.json")
+    let raw = try JSONEncoder().encode([42])
+    check(try storage.existing([Int].self, key: key) == nil, "missing file remains absent")
+    try raw.write(to: target)
+    try fm.createSymbolicLink(at: storage.url(key), withDestinationURL: target)
+    rejects("symlink to valid file") { _ = try storage.existing([Int].self, key: key, maximumBytes: 1024) }
+    rejects("unbounded symlink read") { _ = try storage.existing([Int].self, key: key) }
+    check(try Data(contentsOf: target) == raw, "symlink target unchanged")
+    try storage.removeFile(key: key)
+    try fm.createSymbolicLink(at: storage.url(key), withDestinationURL: root.appendingPathComponent("absent"))
+    defaults.set(raw, forKey: key)
+    rejects("dangling link must not permit migration") { _ = try storage.load([Int].self, key: key, empty: [], maximumBytes: 1024) }
+    check(defaults.data(forKey: key) == raw, "legacy bytes retained")
+    check(try fm.attributesOfItem(atPath: storage.url(key).path)[.type] as? FileAttributeType == .typeSymbolicLink, "dangling link retained")
+    try storage.removeFile(key: key)
+    try fm.createDirectory(at: storage.url(key), withIntermediateDirectories: false)
+    rejects("directory") { _ = try storage.existing([Int].self, key: key, maximumBytes: 1024) }
+    try storage.removeFile(key: key)
+    check(mkfifo(storage.url(key).path, 0o600) == 0, "real FIFO fixture")
+    rejects("FIFO must not block or be read") { _ = try storage.existing([Int].self, key: key, maximumBytes: 1024) }
+    try storage.removeFile(key: key)
+    try raw.write(to: storage.url(key))
+    check(try storage.existing([Int].self, key: key, maximumBytes: raw.count) == [42], "exact size limit")
+    check(try storage.existing([Int].self, key: key) == [42], "ordinary unlimited read")
+    rejects("one byte over limit") { _ = try storage.existing([Int].self, key: key, maximumBytes: raw.count - 1) }
+    rejects("negative limit") { _ = try storage.existing([Int].self, key: key, maximumBytes: -1) }
+    try Data().write(to: storage.url(key))
+    rejects("empty file is not absence") { _ = try storage.load([Int].self, key: key, empty: [], maximumBytes: 1024) }
+    check(defaults.data(forKey: key) == raw, "invalid JSON does not migrate")
+    try storage.removeFile(key: key)
+    check(try storage.load([Int].self, key: key, empty: [], maximumBytes: 1024) == [42], "genuine absence migrates")
+    check(defaults.object(forKey: key) == nil, "successful migration clears legacy")
+    let canonical = ConfigurationSnapshot.key
+    try fm.createSymbolicLink(at: storage.url(canonical), withDestinationURL: target)
+    rejects("configuration symlink") { _ = try ConfigurationSnapshot.load(from: storage) }
+    try storage.removeFile(key: canonical)
+    let old = try ConfigurationSnapshot.load(from: storage)
+    check(old == .starter, "fresh configuration still works")
+    print("PASS Fix11 \(count) assertions (real filesystem, no iOS runtime)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16I4Fix11Smoke.swift =====

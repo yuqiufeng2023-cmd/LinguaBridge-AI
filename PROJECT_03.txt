@@ -1,0 +1,1155 @@
+
+===== BEGIN FILE: Scripts/build-ios.sh | SHA256: 82799c1c0ec0b6b55429a428a749b56f6cd4cdfcdb80c3d2e6cbdbfeacea0feb | BYTES: 5549 =====
+#!/usr/bin/env bash
+# Run on a Mac with Xcode; outputs unsigned artifacts and diagnostics only.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if ! command -v xcodebuild >/dev/null || ! command -v xcrun >/dev/null; then
+  echo 'ERROR: Full Xcode and iOS SDK are required (macOS). No iOS build performed.' >&2
+  exit 2
+fi
+mode=${2:-standard}
+case "$mode" in standard|experimental-check) ;; *) echo 'ERROR: invalid build mode' >&2; exit 2 ;; esac
+if [[ $# -gt 2 ]]; then echo 'ERROR: too many arguments' >&2; exit 2; fi
+out=${1:-"$PWD/build-ios-$(date +%Y%m%d-%H%M%S)"}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+# Reject any existing content, including partial package/Payload, derived data,
+# hidden files and aborted prior builds. Claim the empty directory exclusively.
+shopt -s nullglob dotglob
+entries=("$out"/*)
+shopt -u nullglob dotglob
+if (( ${#entries[@]} > 0 )) || ! (set -o noclobber; : > "$out/.build-claimed"); then
+  echo 'ERROR: Choose a fresh output directory to avoid mixing old and new artifacts.' >&2
+  exit 2
+fi
+# Simulator dependencies and app targets must use the same host architecture.
+# Generic simulator destinations can otherwise build the app for both slices
+# while SwiftPM builds only the runner's active slice. Never apply this to iPhoneOS.
+sim_arch=$(uname -m)
+case "$sim_arch" in arm64|x86_64) ;; *) echo "ERROR: Unsupported simulator host architecture: $sim_arch" >&2; exit 2 ;; esac
+printf 'simulator_arch=%s\n' "$sim_arch" | tee "$out/simulator-architecture.txt"
+xcodebuild -version | tee "$out/xcode-version.txt"
+sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+echo "iOS SDK: $sdk" | tee -a "$out/xcode-version.txt"
+python3 Scripts/check-ios-sdk.py 2>&1 | tee "$out/sdk-preflight.log"
+mode_flags=(LINGUABRIDGE_HOST_INFOPLIST=LinguaBridge/Info.plist LINGUABRIDGE_EXPERIMENTAL_SWIFT_CONDITIONS=)
+bundle_flags=(--source-root "$PWD")
+if [[ "$mode" == experimental-check ]]; then
+  major=${sdk%%.*}
+  [[ "$major" =~ ^[0-9]+$ && "$major" -ge 27 ]] || { echo 'ERROR: experimental compile requires iOS 27 SDK' >&2; exit 2; }
+  mode_flags=(LINGUABRIDGE_HOST_INFOPLIST=LinguaBridge/Info-SCK-Experimental.plist LINGUABRIDGE_EXPERIMENTAL_SWIFT_CONDITIONS=LINGUABRIDGE_SCK_PROBE)
+  bundle_flags+=(--experimental)
+fi
+printf 'mode=%s\n' "$mode" | tee "$out/build-mode.txt"
+# Resolve only the reviewed dependency graph; never silently update a pin.
+python3 Scripts/check-build-dependencies.py 2>&1 | tee "$out/dependency-preflight.log"
+package_flags=(-clonedSourcePackagesDirPath "$out/source-packages" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile)
+xcodebuild -resolvePackageDependencies -project LinguaBridge.xcodeproj -scheme LinguaBridge "${package_flags[@]}" 2>&1 | tee "$out/package-resolution.log"
+python3 Scripts/check-build-dependencies.py --check-checkout "$out/source-packages" 2>&1 | tee -a "$out/dependency-preflight.log"
+sim=0
+device=0
+xcodebuild -project LinguaBridge.xcodeproj -scheme LinguaBridge "${package_flags[@]}" -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath "$out/derived-simulator" -resultBundlePath "$out/simulator.xcresult" ARCHS="$sim_arch" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO "${mode_flags[@]}" build 2>&1 | tee "$out/lingua-simulator.log" || sim=$?
+xcodebuild -project LinguaBridge.xcodeproj -scheme LinguaBridge "${package_flags[@]}" -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath "$out/derived-device" -resultBundlePath "$out/device.xcresult" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO "${mode_flags[@]}" build 2>&1 | tee "$out/lingua-device.log" || device=$?
+printf 'simulator=%s\ndevice=%s\n' "$sim" "$device" | tee "$out/build-status.txt"
+if [[ $sim -ne 0 || $device -ne 0 ]]; then echo 'ERROR: Build failed; inspect both logs and xcresult bundles.' >&2; exit 1; fi
+# Fail closed before publishing if either built product omits its extension,
+# privacy manifest, executable or resolved App Group metadata.
+sim_bundle=0
+device_bundle=0
+python3 Scripts/check-release-bundle.py "$out/derived-simulator/Build/Products/Debug-iphonesimulator/LinguaBridge.app" "${bundle_flags[@]}" 2>&1 | tee "$out/simulator-bundle-check.log" || sim_bundle=$?
+python3 Scripts/check-release-bundle.py "$out/derived-device/Build/Products/Release-iphoneos/LinguaBridge.app" "${bundle_flags[@]}" 2>&1 | tee "$out/device-bundle-check.log" || device_bundle=$?
+printf 'simulator_bundle=%s\ndevice_bundle=%s\n' "$sim_bundle" "$device_bundle" | tee -a "$out/build-status.txt"
+if [[ $sim_bundle -ne 0 || $device_bundle -ne 0 ]]; then echo 'ERROR: Bundle validation failed; IPA not generated.' >&2; exit 1; fi
+if [[ "$mode" == experimental-check ]]; then
+  echo 'Experimental simulator/device compilation and bundle metadata checks completed. No IPA generated; no runtime validation.'
+  exit 0
+fi
+mkdir -p "$out/package/Payload"
+cp -R "$out/derived-device/Build/Products/Release-iphoneos/LinguaBridge.app" "$out/package/Payload/"
+# Validate a private candidate before publishing the IPA filename.
+(cd "$out/package" && zip -qry "$out/ipa-candidate.zip" Payload)
+unzip -tq "$out/ipa-candidate.zip" 2>&1 | tee "$out/ipa-isolation.log"
+python3 Scripts/check-unsigned-ipa.py "$out/ipa-candidate.zip" --built-app "$out/derived-device/Build/Products/Release-iphoneos/LinguaBridge.app" --source-root "$PWD" 2>&1 | tee -a "$out/ipa-isolation.log"
+mv "$out/ipa-candidate.zip" "$out/LinguaBridge_unsigned.ipa"
+echo "Unsigned IPA: $out/LinguaBridge_unsigned.ipa (signing and installation not verified)"
+
+===== END FILE: Scripts/build-ios.sh =====
+
+===== BEGIN FILE: Scripts/check-build-dependencies.py | SHA256: f87cfa917526c153f34030a0d6ae774d448f3a6355b6bee268185ee8284b4022 | BYTES: 12621 =====
+#!/usr/bin/env python3
+"""Verify the reviewed dependency graph and target membership; no SDK required."""
+import argparse
+import json
+import pathlib
+import plistlib
+import re
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+URL = 'https://github.com/usespeakeasy/VoiceActivityDetector.git'
+REVISION = 'af2a72a72542a18d88668e74063c08bfffad53cf'
+LOCK = 'LinguaBridge.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+PROJECT = 'LinguaBridge.xcodeproj/project.pbxproj'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def parse_project(text):
+    """Strict subset of OpenStep plist used by Xcode projects. Reject ambiguity.
+
+    Supports dictionaries, arrays, quoted strings, comments and unquoted atoms.
+    No evaluation, no reliance on formatting or object IDs.
+    """
+    token = re.compile(r'\s+|/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\])*"|[{}()=;,]|[^\s{}()=;,"/]+(?:/(?![/*])[^\s{}()=;,"/]*)*')
+    tokens = []
+    pos = 0
+    while pos < len(text):
+        match = token.match(text, pos)
+        require(match is not None, f'Invalid project token at {pos}')
+        value = match.group(); pos = match.end()
+        if not (value.isspace() or value.startswith(('//', '/*'))):
+            tokens.append(value)
+    i = 0
+    def take():
+        nonlocal i
+        require(i < len(tokens), 'Unexpected end of project')
+        value = tokens[i]; i += 1
+        return value
+    def expect(value):
+        require(take() == value, f'Expected project token {value}')
+    def atom(value):
+        require(value not in '{}()=;,', f'Expected project atom: {value}')
+        if value.startswith('"'):
+            # Xcode's common escaped strings; reject unsupported escapes.
+            try: return json.loads(value)
+            except ValueError as error: raise ValueError('Unsupported project string escape') from error
+        return value
+    def parse(depth=0):
+        require(depth < 100, 'Project nesting exceeds limit')
+        value = take()
+        if value == '{':
+            result = {}
+            while i < len(tokens) and tokens[i] != '}':
+                key = atom(take()); expect('=')
+                require(key not in result, f'Duplicate project key: {key}')
+                result[key] = parse(depth+1); expect(';')
+            expect('}'); return result
+        if value == '(':
+            result = []
+            while i < len(tokens) and tokens[i] != ')':
+                result.append(parse(depth+1))
+                if i < len(tokens) and tokens[i] == ')': break
+                expect(',')
+            expect(')'); return result
+        return atom(value)
+    result = parse()
+    require(i == len(tokens) and isinstance(result, dict), 'Trailing or invalid project data')
+    return result
+
+
+def check(root=ROOT, checkout=None):
+    lock = json.loads((root / LOCK).read_text())
+    require(lock.get('version') in (2, 3), 'Unexpected package lock schema')
+    require(lock.get('pins') == [{'identity': 'voiceactivitydetector', 'kind': 'remoteSourceControl',
+                                 'location': URL, 'state': {'revision': REVISION}}], 'Dependency graph differs from reviewed pin')
+    for target in ('LinguaBridge', 'BroadcastOCR'):
+        path = root / target / 'RegionCapture.entitlements'
+        require(path.is_file() and not path.is_symlink() and
+                plistlib.loads(path.read_bytes()) == {'com.apple.security.application-groups': ['$(REGION_CAPTURE_GROUP)']},
+                f'{target}: entitlements differ from reviewed minimum')
+    project = parse_project((root / PROJECT).read_text())
+    objects = project['objects']
+    def obj(key, isa):
+        value = objects.get(key, {})
+        require(value.get('isa') == isa, f'Missing {isa}: {key}')
+        return value
+    def phase(target, isa):
+        phases = [objects[key] for key in target['buildPhases'] if objects[key]['isa'] == isa]
+        require(len(phases) == 1, f'Missing or duplicate {isa}')
+        return phases[0]
+    def source_names(target):
+        names = [obj(obj(key, 'PBXBuildFile')['fileRef'], 'PBXFileReference')['path']
+                 for key in phase(target, 'PBXSourcesBuildPhase')['files']]
+        require(len(names) == len(set(names)), 'Duplicate compile source')
+        return set(names)
+    project_object = obj(project['rootObject'], 'PBXProject')
+    targets = {key: obj(key, 'PBXNativeTarget') for key in project_object['targets']}
+    by_name = {value['name']: (key, value) for key, value in targets.items()}
+    require(len(targets) == len(by_name) == 3 and set(by_name) == {'LinguaBridge', 'BroadcastOCR', 'LinguaBridgeNativeTests'}, 'Unexpected target graph')
+    app_id, app = by_name['LinguaBridge']; ext_id, ext = by_name['BroadcastOCR']; native_id, native = by_name['LinguaBridgeNativeTests']
+    attrs = project_object['attributes']['TargetAttributes']
+    capability = 'com.apple.ApplicationGroups.iOS'
+    enabled = {key for key, value in attrs.items() if capability in value.get('SystemCapabilities', {})}
+    require(enabled == {app_id, ext_id}, 'App Groups capability assigned to wrong targets')
+    for key in enabled:
+        require(attrs[key]['SystemCapabilities'][capability].get('enabled') == '1', 'App Groups capability disabled')
+    packages = [key for key, value in objects.items() if value.get('isa') == 'XCRemoteSwiftPackageReference']
+    require(len(packages) == 1 and project_object.get('packageReferences') == packages, 'Unexpected remote dependency')
+    require(not any(value.get('isa') == 'XCLocalSwiftPackageReference' for value in objects.values()), 'Unexpected local dependency')
+    package = obj(packages[0], 'XCRemoteSwiftPackageReference')
+    require(package['repositoryURL'] == URL and package['requirement'] == {'kind':'revision','revision':REVISION}, 'Project pin mismatch')
+    products = app['packageProductDependencies']; require(len(products) == 1, 'Main app package product mismatch')
+    require(not ext.get('packageProductDependencies') and not native.get('packageProductDependencies'), 'Unexpected non-app package dependency')
+    product = obj(products[0], 'XCSwiftPackageProductDependency')
+    require(product['package'] == packages[0] and product['productName'] == 'VoiceActivityDetector', 'Wrong product')
+    files = phase(app, 'PBXFrameworksBuildPhase')['files']
+    require(len(files) == 1 and obj(files[0], 'PBXBuildFile').get('productRef') == products[0], 'Wrong main app framework linkage')
+    require(phase(ext, 'PBXFrameworksBuildPhase')['files'] == [], 'Unexpected extension framework linkage')
+    require(source_names(app) == {p.name for p in (root/'LinguaBridge').glob('*.swift')}, 'App source membership mismatch')
+    require(source_names(ext) == {'RegionCaptureChannel.swift', 'SampleHandler.swift'}, 'Extension source membership mismatch')
+    all_configs = {key for key,value in objects.items() if value.get('isa') == 'XCBuildConfiguration'}
+    used_configs = set()
+    def configurations(target):
+        keys = obj(target['buildConfigurationList'], 'XCConfigurationList')['buildConfigurations']
+        require(len(keys) == 2 and not used_configs.intersection(keys), 'Unexpected build configurations')
+        used_configs.update(keys)
+        result = {obj(key, 'XCBuildConfiguration')['name']:obj(key, 'XCBuildConfiguration')['buildSettings'] for key in keys}
+        require(set(result) == {'Debug','Release'}, 'Missing Debug/Release configuration')
+        for key in keys:
+            require(not objects[key].get('baseConfigurationReference'), 'Unreviewed base configuration')
+        for config in result.values():
+            for key in config:
+                base = key.split('[', 1)[0]
+                require(base not in ('CODE_SIGN_IDENTITY', 'CODE_SIGN_LOCAL_EXECUTION_IDENTITY', 'PROVISIONING_PROFILE', 'PROVISIONING_PROFILE_SPECIFIER', 'CODE_SIGNING_ALLOWED', 'CODE_SIGNING_REQUIRED'), f'Unreviewed signing override: {key}')
+                require('[' not in key or base not in ('CODE_SIGN_ENTITLEMENTS','CODE_SIGN_STYLE','DEVELOPMENT_TEAM','REGION_CAPTURE_GROUP','PRODUCT_BUNDLE_IDENTIFIER'), f'Conditional signing override: {key}')
+            require(config.get('SWIFT_VERSION') == '5.0', 'Swift mode changed')
+            require(config.get('SWIFT_STRICT_CONCURRENCY') == 'complete', 'Strict concurrency checking missing')
+            require(config.get('SWIFT_TREAT_WARNINGS_AS_ERRORS') != 'YES', 'Native warning gate must be staged, not globally enabled')
+        return result
+    for config in configurations(project_object).values():
+        require(not any(k in config for k in ('CODE_SIGN_ENTITLEMENTS','DEVELOPMENT_TEAM','REGION_CAPTURE_GROUP','PRODUCT_BUNDLE_IDENTIFIER','CODE_SIGN_STYLE')), 'Unexpected project-wide signing override')
+    for target in (app, ext, native):
+        configs = configurations(target)
+        for config in configs.values():
+            require(config.get('CODE_SIGN_STYLE') == 'Automatic', 'Signing style changed')
+            require(config.get('DEVELOPMENT_TEAM') == '', 'Unsigned re-signing route changed')
+            if target is app or target is ext:
+                expected_entitlements = 'LinguaBridge/RegionCapture.entitlements' if target is app else 'BroadcastOCR/RegionCapture.entitlements'
+                expected_bundle = 'com.linguabridge.ai.interpreter' if target is app else 'com.linguabridge.ai.interpreter.BroadcastOCR'
+                require(config.get('CODE_SIGN_ENTITLEMENTS') == expected_entitlements, 'App Group entitlements wiring changed')
+                require(config.get('REGION_CAPTURE_GROUP') == 'group.com.linguabridge.ai.interpreter', 'App Group identifier changed')
+                require(config.get('PRODUCT_BUNDLE_IDENTIFIER') == expected_bundle, 'App/extension bundle identifier changed')
+            else:
+                require(not config.get('CODE_SIGN_ENTITLEMENTS') and not config.get('REGION_CAPTURE_GROUP'), 'Unexpected native test App Group signing')
+            require(config.get('IPHONEOS_DEPLOYMENT_TARGET') == '18.0', 'Deployment target changed')
+            flags = config.get('SWIFT_ACTIVE_COMPILATION_CONDITIONS', '')
+            if isinstance(flags, list): flags = ' '.join(flags)
+            if target is ext:
+                require(config.get('APPLICATION_EXTENSION_API_ONLY') == 'YES' and 'LINGUABRIDGE_REQUIRE_VAD' not in flags, 'Unsafe extension configuration')
+            elif target is app:
+                require('LINGUABRIDGE_REQUIRE_VAD' in flags.split(), 'App VAD requirement missing')
+            else:
+                require(config.get('TEST_HOST') == '$(BUILT_PRODUCTS_DIR)/LinguaBridge.app/LinguaBridge' and config.get('BUNDLE_LOADER') == '$(TEST_HOST)', 'Native test host settings changed')
+        if target is app: require(configs['Debug'].get('ENABLE_TESTABILITY') == 'YES', 'App Debug testability missing')
+    require(len(all_configs) == 8 and used_configs == all_configs, 'Unexpected build configuration count')
+    require(native['productType'] == 'com.apple.product-type.bundle.unit-test', 'Native XCTest target type changed')
+    require(len(native['dependencies']) == 1 and obj(native['dependencies'][0], 'PBXTargetDependency')['target'] == app_id, 'Native test host dependency missing')
+    require(source_names(native) == {p.name for p in (root/'NativeTests').glob('*.swift')} == {'ProductionModuleTests.swift'}, 'Native test source membership mismatch')
+    if checkout is not None:
+        checkouts = pathlib.Path(checkout)/'checkouts'
+        entries = list(checkouts.iterdir())
+        require(len(entries) == 1 and entries[0].name.lower() == 'voiceactivitydetector', 'Unexpected checkout graph')
+        git = lambda *args: subprocess.check_output(['git', '-C', str(entries[0]), *args], text=True, stderr=subprocess.STDOUT).strip()
+        require(git('rev-parse', 'HEAD') == REVISION, 'Checked-out commit differs from reviewed pin')
+        require(not git('status', '--porcelain', '--untracked-files=all'), 'Package checkout contains local modifications')
+    print('Dependency pin, target membership and build settings verified' + ('; checkout verified' if checkout is not None else ' (static only)'))
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check-checkout', type=pathlib.Path)
+    args = parser.parse_args()
+    try:
+        check(checkout=args.check_checkout)
+    except (ValueError, KeyError, TypeError, OSError, plistlib.InvalidFileException, subprocess.CalledProcessError) as e:
+        print(f'Dependency preflight failed: {e}', file=sys.stderr)
+        sys.exit(1)
+
+===== END FILE: Scripts/check-build-dependencies.py =====
+
+===== BEGIN FILE: Scripts/check-ios-sdk.py | SHA256: 4c98d1c75f1ec39a486e1624bba9083827c4129edb677f4694cc6a586ea21991 | BYTES: 1821 =====
+#!/usr/bin/env python3
+"""Fail-closed compile-only SDK probe for both iOS targets, before app build."""
+import pathlib, re, subprocess, sys
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+def run(*args):
+    print('+', ' '.join(map(str, args)), flush=True)
+    return subprocess.check_output(args, cwd=ROOT, text=True, stderr=subprocess.STDOUT).strip()
+
+def check():
+    versions = {}
+    for sdk in ('iphoneos', 'iphonesimulator'):
+        version = run('xcrun', '--sdk', sdk, '--show-sdk-version')
+        if not re.fullmatch(r'\d+(?:\.\d+){0,2}', version) or int(version.split('.')[0]) < 18:
+            raise ValueError(f'{sdk}: expected iOS SDK >= 18, got {version!r}')
+        versions[sdk] = version
+    if versions['iphoneos'] != versions['iphonesimulator']:
+        raise ValueError(f'Mismatched device and simulator SDK versions: {versions}')
+    for sdk, target in [('iphoneos', 'arm64-apple-ios18.0'), ('iphonesimulator', 'arm64-apple-ios18.0-simulator')]:
+        sdk_path = run('xcrun', '--sdk', sdk, '--show-sdk-path')
+        if not pathlib.Path(sdk_path).is_dir():
+            raise ValueError(f'{sdk}: SDK directory unavailable: {sdk_path!r}')
+        print(run('xcrun', '--sdk', sdk, 'swiftc', '--version'), flush=True)
+        print(run('xcrun', '--sdk', sdk, 'swiftc', '-typecheck', '-swift-version', '5', '-target', target, '-sdk', sdk_path, 'Tests/Stage15ASDKProbe.swift'), flush=True)
+    print('SDK contract typecheck passed for both targets; full project build and device checks still required.')
+
+if __name__ == '__main__':
+    try:
+        check()
+    except (OSError, ValueError, subprocess.CalledProcessError) as e:
+        if isinstance(e, subprocess.CalledProcessError): print(e.output, file=sys.stderr)
+        print(f'SDK preflight failed: {e}', file=sys.stderr)
+        sys.exit(1)
+
+===== END FILE: Scripts/check-ios-sdk.py =====
+
+===== BEGIN FILE: Scripts/check-release-bundle.py | SHA256: 5efe3f7353237f1eacbcec528fab738eeef5523af836e435366b1bf36076fddb | BYTES: 5045 =====
+#!/usr/bin/env python3
+"""Check built bundle metadata, not signatures or App Store eligibility."""
+import argparse
+import pathlib
+import plistlib
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def plist(path):
+    with path.open('rb') as f:
+        return plistlib.load(f)
+
+
+EXPECTED_HOST_ID = "com.linguabridge.ai.interpreter"
+EXPECTED_GROUP = "group.com.linguabridge.ai.interpreter"
+EXPECTED_MINIMUM_OS = "18.0"
+
+def validate(app, source_root, experimental=False):
+    app = pathlib.Path(app)
+    source_root = pathlib.Path(source_root)
+    extension = app / 'PlugIns' / 'BroadcastOCR.appex'
+    require(app.is_dir() and extension.is_dir(), 'host app or embedded BroadcastOCR.appex missing')
+    group = None
+    for name, bundle, kind in [('LinguaBridge', app, 'APPL'), ('BroadcastOCR', extension, 'XPC!')]:
+        expected_name = 'Info-SCK-Experimental.plist' if name == 'LinguaBridge' and experimental else 'Info.plist'
+        expected = plist(source_root / name / expected_name)
+        actual = plist(bundle / 'Info.plist')
+        for key in ('CFBundleShortVersionString', 'CFBundleVersion', 'CFBundlePackageType'):
+            require(actual.get(key) == expected[key], f'{name}: incorrect {key}')
+        require(actual['CFBundlePackageType'] == kind, f'{name}: wrong bundle kind')
+        require(actual.get('MinimumOSVersion') == EXPECTED_MINIMUM_OS, f'{name}: unexpected minimum OS')
+        require(actual.get('CFBundleIdentifier') == EXPECTED_HOST_ID + ('.BroadcastOCR' if name == 'BroadcastOCR' else ''), f'{name}: unexpected bundle identifier')
+        require(actual.get('UIBackgroundModes', []) == expected.get('UIBackgroundModes', []), f'{name}: unexpected background modes')
+        require(actual.get('LinguaBridgeExperimentalScreenBackground') == expected.get('LinguaBridgeExperimentalScreenBackground'), f'{name}: unexpected experimental marker')
+        for key in ('NSMicrophoneUsageDescription', 'NSSpeechRecognitionUsageDescription', 'NSCameraUsageDescription', 'NSPhotoLibraryUsageDescription', 'NSLocalNetworkUsageDescription', 'CFBundleURLTypes', 'NSAppTransportSecurity'):
+            if key in expected:
+                require(actual.get(key) == expected[key], f'{name}: missing or changed {key}')
+        executable = actual.get('CFBundleExecutable')
+        require(isinstance(executable, str) and executable not in ('', '.', '..') and '/' not in executable
+                and (bundle / executable).is_file() and not (bundle / executable).is_symlink() and (bundle / executable).stat().st_size > 0,
+                f'{name}: executable missing or invalid')
+        current_group = actual.get('RegionCaptureGroup')
+        require(isinstance(current_group, str) and current_group.startswith('group.') and '$(' not in current_group,
+                f'{name}: unresolved App Group')
+        if group is None:
+            group = current_group
+        require(current_group == group == EXPECTED_GROUP, 'App Group mismatch or differs from reviewed identifier')
+        require(plist(bundle / 'PrivacyInfo.xcprivacy') == plist(source_root / name / 'PrivacyInfo.xcprivacy'),
+                f'{name}: missing or mismatched privacy manifest')
+    require((app / 'ThirdPartyNotices.txt').is_file() and (app / 'ThirdPartyNotices.txt').read_bytes() == (source_root / 'LinguaBridge' / 'ThirdPartyNotices.txt').read_bytes(), 'Third-party notices missing or changed')
+    host = plist(app / 'Info.plist')
+    child = plist(extension / 'Info.plist')
+    host_id = host.get('CFBundleIdentifier', '')
+    require(isinstance(host_id, str) and host_id and '$(' not in host_id and
+            child.get('CFBundleIdentifier') == host_id + '.BroadcastOCR', 'embedded bundle identifier mismatch')
+    expected_ext = plist(source_root / 'BroadcastOCR' / 'Info.plist')['NSExtension']
+    actual_ext = child.get('NSExtension', {})
+    for key in ('NSExtensionPointIdentifier', 'RPBroadcastProcessMode'):
+        require(actual_ext.get(key) == expected_ext[key], f'extension: incorrect {key}')
+    principal = actual_ext.get('NSExtensionPrincipalClass', '')
+    require(isinstance(principal, str) and principal == 'BroadcastOCR.SampleHandler' and '$(' not in principal,
+            'extension: principal class unresolved')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('app', type=pathlib.Path)
+    parser.add_argument('--source-root', type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
+    parser.add_argument('--experimental', action='store_true', help='Validate explicit SCK experimental host, not ordinary release')
+    args = parser.parse_args()
+    try:
+        validate(args.app, args.source_root, experimental=args.experimental)
+    except (OSError, ValueError, KeyError, TypeError, plistlib.InvalidFileException) as exc:
+        parser.exit(1, f'ERROR bundle validation: {exc}\n')
+    print(f'PASS bundle structure and metadata: {args.app} (not signature validation)')
+
+
+if __name__ == '__main__':
+    main()
+
+===== END FILE: Scripts/check-release-bundle.py =====
+
+===== BEGIN FILE: Scripts/check-unsigned-ipa.py | SHA256: 530b235cdc551dc50319d58f0751660bb59747e294cb9078b1b37890590d8e63 | BYTES: 17275 =====
+#!/usr/bin/env python3
+"""Check unsigned IPA structure, isolation and equality to the reviewed built app."""
+import argparse
+import hashlib
+import posixpath
+import unicodedata
+import pathlib
+import plistlib
+import stat
+import struct
+import zipfile
+
+ROOT = 'Payload/LinguaBridge.app/'
+EXT = ROOT + 'PlugIns/BroadcastOCR.appex/'
+MACH_MAGICS = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe',
+               b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
+               b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca'}
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def read_exact(stream, n):
+    data = stream.read(n)
+    require(len(data) == n, 'truncated Mach-O')
+    return data
+
+
+def check_device_binary(stream, size, name, executable=False, dylib=False):
+    # The reviewed iPhoneOS build uses thin little-endian ARM64 Mach-O.
+    # A simulator ARM64 slice alone is NOT sufficient: LC_BUILD_VERSION must be iOS (2).
+    header = read_exact(stream, 32)
+    magic, cpu, _, kind, count, commands_size, _, _ = struct.unpack('<8I', header)
+    require(magic == 0xfeedfacf and cpu == 0x0100000c, f'{name}: not thin ARM64 Mach-O')
+    require(not executable or kind == 2, f'{name}: not executable')
+    require(not dylib or kind == 6, f'{name}: not a dynamic library')
+    require(0 < count <= 65536 and 8*count <= commands_size <= min(size-32, 16*1024*1024), f'{name}: invalid load-command size')
+    commands = read_exact(stream, commands_size)
+    at, platforms, signatures = 0, [], []
+    text_found = False
+    dependencies, rpaths = [], []
+    for _ in range(count):
+        require(at+8 <= len(commands), f'{name}: invalid command header')
+        cmd, length = struct.unpack_from('<2I', commands, at)
+        require(length >= 8 and length % 8 == 0 and at+length <= len(commands), f'{name}: invalid command length')
+        if cmd == 0x32:  # LC_BUILD_VERSION
+            require(length >= 24, f'{name}: truncated platform command')
+            platform, minimum, _, tools = struct.unpack_from('<4I', commands, at+8)
+            require(length == 24+8*tools, f'{name}: malformed platform tools')
+            require(not executable or minimum == 0x120000, f'{name}: wrong Mach-O minimum OS')
+            platforms.append(platform)
+        elif cmd == 0x19:  # LC_SEGMENT_64: simulator linkers may inject entitlements into Mach-O sections.
+            require(length >= 72, f'{name}: truncated segment')
+            sections = struct.unpack_from('<I', commands, at+64)[0]
+            require(72+80*sections == length, f'{name}: malformed segment sections')
+            _, _, segname, vmaddr, vmsize, fileoff, filesize, _, initprot, _, _ = struct.unpack_from('<2I16s4Q4I', commands, at)
+            require(fileoff <= size and filesize <= size-fileoff and filesize <= vmsize, f'{name}: segment outside file')
+            for i in range(sections):
+                section, section_seg, addr, secsize, offset, _, reloff, nreloc, flags, *_ = struct.unpack_from('<16s16s2Q8I', commands, at+72+80*i)
+                section = section.split(b'\0', 1)[0]
+                require(section_seg == segname and vmaddr <= addr <= vmaddr+vmsize and secsize <= vmaddr+vmsize-addr, f'{name}: section outside virtual segment')
+                if secsize and (flags & 0xff) not in (1, 0xc, 0x12):  # zero-fill sections occupy no file bytes
+                    require(fileoff <= offset <= fileoff+filesize and secsize <= fileoff+filesize-offset, f'{name}: section outside file segment')
+                    if segname.rstrip(b'\0') == b'__TEXT' and section == b'__text' and initprot & 4:
+                        require(offset >= 32+commands_size, f'{name}: code overlaps load commands')
+                        text_found = True
+                require(not nreloc or reloff <= size and nreloc*8 <= size-reloff, f'{name}: relocations outside file')
+                require(section not in (b'__entitlements', b'__ents_der'), f'{name}: embedded simulator signing entitlements')
+        elif cmd in (0xc, 0x80000018, 0x8000001f, 0x20, 0x80000023, 0x8000001c):
+            # Load/re-export/weak/upward/lazy dylib and LC_RPATH.
+            minimum_length = 12 if cmd == 0x8000001c else 24
+            require(length >= minimum_length, f'{name}: truncated dylib/rpath')
+            start = struct.unpack_from('<I', commands, at+8)[0]
+            require(minimum_length <= start < length, f'{name}: invalid dylib/rpath string')
+            value = commands[at+start:at+length]
+            require(b'\0' in value, f'{name}: unterminated dylib/rpath')
+            value = value.split(b'\0', 1)[0].decode('utf-8')
+            require(value, f'{name}: empty dylib/rpath')
+            (rpaths if cmd == 0x8000001c else dependencies).append(value)
+        elif cmd == 0x1d:  # LC_CODE_SIGNATURE; linker ad-hoc signature is permitted, entitlements are not.
+            require(length == 16, f'{name}: malformed signature command')
+            signatures.append(struct.unpack_from('<2I', commands, at+8))
+        at += length
+    require(at == len(commands) and platforms == [2], f'{name}: platform is not exclusively iPhoneOS')
+    require(text_found, f'{name}: missing file-backed executable code')
+    require(len(signatures) <= 1, f'{name}: multiple signatures')
+    for offset, length in signatures:
+        require(12 <= length <= 16*1024*1024 and offset >= 32+commands_size and offset+length <= size, f'{name}: invalid signature range')
+        stream.seek(offset)
+        sig = read_exact(stream, length)
+        magic, blob_size, entries = struct.unpack_from('>3I', sig)
+        require(magic == 0xfade0cc0 and 0 < entries <= 64 and 12+8*entries <= blob_size <= length, f'{name}: invalid signature superblob')
+        slots, ranges = set(), []
+        for i in range(entries):
+            slot, pos = struct.unpack_from('>2I', sig, 12+8*i)
+            require(12+8*entries <= pos <= blob_size-8, f'{name}: invalid signature blob')
+            blob_magic, blob_length = struct.unpack_from('>2I', sig, pos)
+            require(8 <= blob_length <= blob_size-pos, f'{name}: invalid signature blob length')
+            require(slot not in slots and all(pos+blob_length <= a or b <= pos for a,b in ranges), f'{name}: duplicate or overlapping signature blob')
+            slots.add(slot); ranges.append((pos,pos+blob_length))
+            if slot == 0 or 0x1000 <= slot <= 0x1005:
+                require(blob_magic == 0xfade0c02 and blob_length >= 44, f'{name}: invalid CodeDirectory')
+                require(struct.unpack_from('>I', sig, pos+12)[0] & 2, f'{name}: non-ad-hoc CodeDirectory')
+            require(slot not in (5, 7) and blob_magic not in (0xfade7171, 0xfade7172), f'{name}: signed entitlements leaked into unsigned IPA')
+            require((slot != 0x10000 and blob_magic != 0xfade0b01) or (slot == 0x10000 and blob_magic == 0xfade0b01 and blob_length == 8), f'{name}: certificate signature leaked into unsigned IPA')
+
+        require(0 in slots, f'{name}: signature without primary CodeDirectory')
+
+    return dependencies, rpaths, kind
+
+
+def digest(stream):
+    h = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024*1024), b''):
+        h.update(chunk)
+    return h.digest()
+
+
+def compare_built_app(z, files, built_app):
+    """Compare every regular file and its execution bits to the original build tree."""
+    built_app = pathlib.Path(built_app)
+    require(built_app.is_dir() and not built_app.is_symlink(), 'invalid built app directory')
+    expected = {}
+    for p in built_app.rglob('*'):
+        mode = p.lstat().st_mode
+        require(stat.S_ISDIR(mode) or stat.S_ISREG(mode), f'unsupported built app entry: {p}')
+        if stat.S_ISREG(mode):
+            expected[ROOT+p.relative_to(built_app).as_posix()] = p
+    require(set(expected) == set(files), 'IPA and built app file inventory differ: '
+            + str(sorted(set(expected)^set(files))[:10]))
+    for name,p in expected.items():
+        entry = files[name]
+        require(p.stat().st_size == entry.file_size and
+                (p.stat().st_mode & 0o111) == ((entry.external_attr >> 16) & 0o111),
+                f'{name}: size or executable permissions differ from built app')
+        with p.open('rb') as original, z.open(entry) as packed:
+            require(digest(original) == digest(packed), f'{name}: bytes differ from built app')
+
+
+def system_library(value):
+    return value.startswith(('/System/Library/', '/usr/lib/'))
+
+
+def verify_dependencies(binaries):
+    for name,(deps,rpaths,_) in binaries.items():
+        executable_dir = EXT.rstrip('/') if name.startswith(EXT) else ROOT.rstrip('/')
+        loader_dir = posixpath.dirname(name)
+        main = executable_dir + ('/BroadcastOCR' if name.startswith(EXT) else '/LinguaBridge')
+        def expand(path, loader):
+            for token,base in (('@loader_path',loader),('@executable_path',executable_dir)):
+                if path == token or path.startswith(token+'/'):
+                    return posixpath.normpath(base+path[len(token):])
+            return posixpath.normpath(path)
+        # Main executable's rpaths may be inherited by a loaded library.
+        search = [expand(p, loader_dir) for p in rpaths]
+        search += [expand(p, executable_dir) for p in binaries[main][1]]
+        for dep in deps:
+            if dep.startswith('@rpath/'):
+                candidates = [posixpath.normpath(p+'/'+dep[7:]) for p in search]
+            else:
+                candidates = [expand(dep, loader_dir)]
+            require(any((p in binaries and binaries[p][2] == 6) or (system_library(p) and
+                        (not dep.startswith('@rpath/') or
+                         (p.startswith('/usr/lib/swift/') and posixpath.basename(p).startswith('libswift') and p.endswith('.dylib'))))
+                        for p in candidates),
+                    f'{name}: unresolved bundled dylib {dep}')
+
+
+def validate(path, built_app=None, source_root=None):
+    """Structural check alone is not inventory proof; CLI additionally requires built_app."""
+    source_root = pathlib.Path(source_root or pathlib.Path(__file__).resolve().parents[1])
+    with zipfile.ZipFile(path) as z:
+        entries = z.infolist()
+        names = [e.filename for e in entries]
+        require(len(names) == len(set(names)) and z.testzip() is None, 'duplicate entries or invalid archive CRC')
+        canonical = set()
+        component_spellings = {}
+        files = {}
+        for e in entries:
+            name = e.filename
+            parts = name.rstrip('/').split('/')
+            require(name == 'Payload/' or name.startswith(ROOT), f'unexpected archive entry: {name}')
+            require(all(p not in ('', '.', '..') for p in parts) and '\\' not in name, f'unsafe archive entry: {name}')
+            key = unicodedata.normalize('NFC', name.rstrip('/')).casefold()
+            require(key not in canonical, f'colliding archive entry: {name}')
+            canonical.add(key)
+            for i in range(1,len(parts)+1):
+                prefix = '/'.join(parts[:i])
+                normalized = unicodedata.normalize('NFC', prefix).casefold()
+                require(component_spellings.setdefault(normalized,prefix) == prefix, f'colliding archive path component: {name}')
+            mode = e.external_attr >> 16
+            require(stat.S_IFMT(mode) in (0, stat.S_IFDIR if e.is_dir() else stat.S_IFREG), f'unsupported archive file type: {name}')
+            require(not any(p in ('_CodeSignature', 'embedded.mobileprovision', 'embedded.provisionprofile', 'CodeResources') or p.endswith(('.xctest', '.xctestrun', '.mobileprovision', '.provisionprofile', '.swift', '.a')) or p.startswith(('XCTest', 'libXCTest', 'XCUnit', 'XCUIAutomation', 'XCTAutomationSupport')) or p == 'Testing.framework' for p in parts), f'test or signing artifact leaked: {name}')
+            require(all(not p.endswith('.appex') or '/'.join(parts[:i+1])+'/' == EXT for i,p in enumerate(parts)), f'unexpected extension: {name}')
+            if name.startswith(ROOT+'PlugIns/'):
+                require(name == ROOT+'PlugIns/' or name.startswith(EXT), f'unexpected PlugIns entry: {name}')
+            if not e.is_dir():
+                files[name] = e
+        for name in names:
+            parts = name.rstrip('/').split('/')
+            require(not any('/'.join(parts[:i]) in files for i in range(1,len(parts))), f'file used as directory: {name}')
+        required = set()
+        for prefix, target, bid, kind in ((ROOT, 'LinguaBridge', 'com.linguabridge.ai.interpreter', 'APPL'), (EXT, 'BroadcastOCR', 'com.linguabridge.ai.interpreter.BroadcastOCR', 'XPC!')):
+            info = plistlib.loads(z.read(prefix+'Info.plist'))
+            expected = plistlib.loads((source_root/target/'Info.plist').read_bytes())
+            require(info.get('CFBundleIdentifier') == bid and info.get('CFBundlePackageType') == kind, f'{bid}: wrong bundle')
+            for key in ('CFBundleVersion','CFBundleShortVersionString'):
+                require(info.get(key) == expected[key], f'{bid}: wrong {key}')
+            require(info.get('MinimumOSVersion') == '18.0', f'{bid}: wrong minimum OS')
+            require(info.get('RegionCaptureGroup') == 'group.com.linguabridge.ai.interpreter', f'{bid}: incorrect App Group')
+            require(info.get('CFBundleSupportedPlatforms') == ['iPhoneOS'] and info.get('DTPlatformName') == 'iphoneos', f'{bid}: unexpected platform metadata')
+            require(not info.get('LinguaBridgeExperimentalScreenBackground'), f'{bid}: experimental build leaked')
+            for key in ('UIBackgroundModes','NSMicrophoneUsageDescription','NSSpeechRecognitionUsageDescription','NSCameraUsageDescription','NSPhotoLibraryUsageDescription','NSLocalNetworkUsageDescription','CFBundleURLTypes','NSAppTransportSecurity'):
+                require(info.get(key) == expected.get(key), f'{bid}: changed {key}')
+            require(info.get('CFBundleExecutable') == target, f'{bid}: incorrect executable name')
+            required.add(prefix+target)
+            require(plistlib.loads(z.read(prefix+'PrivacyInfo.xcprivacy')) == plistlib.loads((source_root/target/'PrivacyInfo.xcprivacy').read_bytes()), f'{bid}: privacy manifest differs')
+            if prefix == EXT:
+                extension = dict(expected['NSExtension'], NSExtensionPrincipalClass='BroadcastOCR.SampleHandler')
+                require(info.get('NSExtension') == extension, 'extension metadata differs')
+        require(z.read(ROOT+'ThirdPartyNotices.txt') == (source_root/'LinguaBridge/ThirdPartyNotices.txt').read_bytes(), 'notices differ')
+        require(ROOT+'Assets.car' in files and files[ROOT+'Assets.car'].file_size > 0, 'compiled asset catalog missing or empty')
+        # A framework may be statically linked by SwiftPM. Require any actually
+        # bundled dynamic framework's executable and verify load dependencies,
+        # rather than inventing a fixed VoiceActivityDetector.framework requirement.
+        frameworks = { '/'.join(name.split('/')[:i+1])+'/' for name in names for i,p in enumerate(name.split('/')) if p.endswith('.framework') }
+        for prefix in frameworks:
+            info = plistlib.loads(z.read(prefix+'Info.plist'))
+            exe = prefix.rstrip('/').split('/')[-1][:-len('.framework')]
+            require(info.get('CFBundleExecutable') == exe and prefix+exe in files, f'{prefix}: missing framework executable')
+            required.add(prefix+exe)
+        binaries = {}
+        executable_names = {ROOT+'LinguaBridge', EXT+'BroadcastOCR'}
+        for name,e in files.items():
+            with z.open(e) as stream:
+                first = stream.read(4)
+                if first in MACH_MAGICS or name in required or name.endswith('.dylib'):
+                    require(e.create_system == 3 and (e.external_attr >> 16) & 0o100, f'{name}: missing Unix execution permissions')
+                    stream.seek(0)
+                    binaries[name] = check_device_binary(stream, e.file_size, name, name in executable_names, name.endswith('.dylib') or name in required-executable_names)
+        require(required <= binaries.keys(), 'host, extension or framework executable missing')
+        verify_dependencies(binaries)
+        if built_app is not None:
+            compare_built_app(z, files, built_app)
+    return len(binaries)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ipa', type=pathlib.Path)
+    parser.add_argument('--built-app', type=pathlib.Path, required=True, help='Original checked device build tree (not extracted IPA)')
+    parser.add_argument('--source-root', type=pathlib.Path, default=pathlib.Path(__file__).resolve().parents[1])
+    args = parser.parse_args()
+    try:
+        count = validate(args.ipa, args.built_app, args.source_root)
+    except (OSError, ValueError, KeyError, TypeError, struct.error, zipfile.BadZipFile, plistlib.InvalidFileException) as exc:
+        parser.exit(1, f'ERROR unsigned IPA validation: {exc}\n')
+    print(f'PASS unsigned IPA structure/isolation and built-app file equality: {count} iPhoneOS ARM64 Mach-O files; no test bundles or signing entitlements. Not a cryptographic signature, executable correctness or re-sign/install verification.')
+
+
+if __name__ == '__main__':
+    main()
+
+===== END FILE: Scripts/check-unsigned-ipa.py =====
+
+===== BEGIN FILE: Scripts/native-test-gate.py | SHA256: 39dc4f5a9475b0342fc02708c905ddc8c29c22c14b5d8a4e9045a8b1b26692da | BYTES: 4630 =====
+#!/usr/bin/env python3
+"""Fail closed if the hosted XCTest log does not prove the full source inventory ran."""
+import argparse
+import pathlib
+import re
+import sys
+
+REQUIRED = frozenset({
+    'testHostConnectsWindowScene', 'testCredentialTransactionMarkerInKeychain',
+    'testMalformedCredentialTransactionFailsClosed', 'testQueuePreservesUnfinishedDirection',
+    'testHeartbeatRejectsLateAndDuplicatePong', 'testStreamRejectsSplitFixtureCredential',
+    'testOfflineSpeechPolicyCannotDowngrade', 'testProtectedJSONRejectedSavePreservesExistingValue',
+    'testEncryptedBackupAuthenticatesPasswordAndPayload', 'testCredentialDurabilityBarrierOnNativeFilesystem',
+    'testOrphanInventoryProtectsExistingCredentials',
+})
+
+
+def expected_names(source):
+    # The hosted suite uses ordinary XCTest methods, including @MainActor methods.
+    # Keep a named floor: simply deleting a required method cannot make the gate green.
+    names = re.findall(r'(?m)^\s*(?:@[\w.]+\s+)*func\s+(test[A-Z]\w*)\s*\(\s*\)', source)
+    if len(names) != len(set(names)) or not REQUIRED.issubset(names):
+        raise ValueError('Missing or duplicate required hosted XCTest methods')
+    # This gate currently knows the exact hosted suite; require explicit review
+    # if another XCTest class is introduced rather than silently counting it.
+    # Only ordinary single-suite Swift declarations are supported; source examples
+    # containing test declarations can cause a conservative false rejection.
+    if re.findall(r'(?m)^\s*(?:@[\w.]+\s+)*(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b', source) != ['ProductionModuleTests']:
+        raise ValueError('Hosted XCTest class inventory changed')
+    return frozenset(names)
+
+
+def expected_tests(source):
+    return len(expected_names(source))
+
+
+def check_log(source, log):
+    from collections import Counter
+    names = expected_names(source)
+    expected = len(names)
+    # Match the exact XCTest case identity and status, not merely aggregate count.
+    events = re.findall(r"(?m)^\s*Test Case '-\[([^ ]+) (test\w+)\]' (started|passed|failed|skipped)\b", log)
+    wanted = Counter({('LinguaBridgeNativeTests.ProductionModuleTests', name): 1 for name in names})
+    for status in ('started', 'passed'):
+        found = Counter((suite, name) for suite, name, event in events if event == status)
+        if found != wanted:
+            raise ValueError(f'Native XCTest {status} inventory does not match expected methods')
+    active = set()
+    for suite, name, event in events:
+        identity = (suite, name)
+        if event == 'started':
+            active.add(identity)
+        elif event == 'passed':
+            if identity not in active:
+                raise ValueError('XCTest passed before its start record')
+            active.remove(identity)
+    if active:
+        raise ValueError('Unfinished XCTest cases')
+    if any(event in ('failed', 'skipped') for _, _, event in events):
+        raise ValueError('Native XCTest case failed or skipped')
+    # XCTest prints several nested-suite summaries. Require the final aggregate,
+    # not just any successful line. Reject skipped tests as incomplete coverage.
+    summaries = re.findall(r'(?m)^\s*Executed (\d+) tests?,\s*(?:(\d+) tests? skipped,\s*and\s*)?with (\d+) failures?\b[^\n]*', log)
+    # Also handle XCTest's "Executed N tests, with S tests skipped and F failures" format.
+    summary_lines = re.findall(r'(?m)^\s*Executed \d+ tests?,[^\n]*', log)
+    if not summary_lines or len(summaries) != len(summary_lines):
+        raise ValueError('Missing or unsupported XCTest execution summary (including skipped tests)')
+    if any(int(skipped or 0) or int(failed) for _, skipped, failed in summaries):
+        raise ValueError('XCTest contains skipped or failed tests')
+    if int(summaries[-1][0]) != expected:
+        raise ValueError(f'Expected {expected} hosted tests; final summary reports {summaries[-1][0]}')
+    if not re.search(r'(?m)^\s*\*\* TEST SUCCEEDED \*\*\s*$', log):
+        raise ValueError('Missing Xcode test success marker')
+    return expected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=pathlib.Path)
+    parser.add_argument('log', type=pathlib.Path)
+    args = parser.parse_args()
+    try:
+        count = check_log(args.source.read_text(), args.log.read_text())
+    except (OSError, UnicodeError, ValueError) as error:
+        print(f'ERROR: {error}', file=sys.stderr)
+        return 1
+    print(f'Native XCTest gate: {count} expected tests executed, none skipped or failed.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
+
+===== END FILE: Scripts/native-test-gate.py =====
+
+===== BEGIN FILE: Scripts/regression-plan-matrix.py | SHA256: f658ee43361f37bfc0c44265e04bea0882733dfd970628099d470417c5ee1046 | BYTES: 1306 =====
+#!/usr/bin/env python3
+"""Derive GitHub Actions shard offsets exclusively from the unified regression plan."""
+import argparse
+import json
+import pathlib
+
+
+def matrix_for(plan, limit=22):
+    if not isinstance(plan, dict) or not plan or not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+        raise ValueError('A nonempty plan and positive shard size are required')
+    offsets = list(range(0, len(plan), limit))
+    if len(offsets) > 256:
+        raise ValueError('Regression matrix exceeds the GitHub Actions 256-job limit')
+    return {'offset': offsets, 'limit': [limit]}
+
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'Duplicate regression plan key: {key}')
+        result[key] = value
+    return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('plan', type=pathlib.Path)
+    parser.add_argument('--limit', type=int, default=22)
+    args = parser.parse_args()
+    try:
+        plan = json.loads(args.plan.read_text(), object_pairs_hook=unique_pairs)
+        print(json.dumps(matrix_for(plan, args.limit), separators=(',', ':')))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
+if __name__ == '__main__':
+    main()
+
+===== END FILE: Scripts/regression-plan-matrix.py =====
+
+===== BEGIN FILE: Scripts/test-ios.sh | SHA256: 0bd4014918825871bf015cc5e1b431c04d97eb5e8faa9babd4bea08bf7fb5646 | BYTES: 3517 =====
+#!/usr/bin/env bash
+# Real simulator XCTest; never report portable policy tests as native execution.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if ! command -v xcodebuild >/dev/null || ! command -v xcrun >/dev/null; then
+  echo 'ERROR: Full Xcode and an installed iOS simulator are required. No native tests performed.' >&2
+  exit 2
+fi
+out=${1:?Specify a fresh native-test output directory}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+shopt -s nullglob dotglob
+entries=("$out"/*)
+shopt -u nullglob dotglob
+if (( ${#entries[@]} > 0 )) || ! (set -o noclobber; : > "$out/.test-claimed"); then
+  echo 'ERROR: Native tests require a fresh output directory.' >&2; exit 2
+fi
+# Simulator dependencies and app targets must use the same host architecture.
+# Generic simulator destinations can otherwise build the app for both slices
+# while SwiftPM builds only the runner's active slice. Never apply this to iPhoneOS.
+sim_arch=$(uname -m)
+case "$sim_arch" in arm64|x86_64) ;; *) echo "ERROR: Unsupported simulator host architecture: $sim_arch" >&2; exit 2 ;; esac
+printf 'simulator_arch=%s\n' "$sim_arch" | tee "$out/simulator-architecture.txt"
+xcodebuild -version | tee "$out/xcode-version.txt"
+xcrun simctl list devices available -j > "$out/devices.json"
+# Select an available iPhone on the newest installed iOS >=18; allow explicit UDID via env.
+udid=$(python3 - "$out/devices.json" "${LINGUABRIDGE_SIMULATOR_UDID:-}" <<'PY'
+import json,re,sys
+choices=[]
+for runtime,devices in json.load(open(sys.argv[1]))['devices'].items():
+    match=re.search(r'\.iOS-(\d+(?:-\d+)*)$',runtime)
+    if not match: continue
+    version=tuple(map(int,match[1].split('-')))
+    if version[0]<18: continue
+    for d in devices:
+        if d.get('isAvailable') and d.get('name','').startswith('iPhone') and (not sys.argv[2] or d.get('udid')==sys.argv[2]):
+            choices.append((version,d.get('state')=='Booted',d['name'],d['udid']))
+if not choices: sys.exit('No eligible iPhone simulator; native test gate blocked')
+print(max(choices)[-1])
+PY
+)
+printf '%s\n' "$udid" | tee "$out/destination.txt"
+python3 Scripts/check-build-dependencies.py 2>&1 | tee "$out/dependency-preflight.log"
+flags=(-clonedSourcePackagesDirPath "$out/source-packages" -disableAutomaticPackageResolution -onlyUsePackageVersionsFromResolvedFile)
+xcodebuild -resolvePackageDependencies -project LinguaBridge.xcodeproj -scheme LinguaBridge "${flags[@]}" 2>&1 | tee "$out/package-resolution.log"
+python3 Scripts/check-build-dependencies.py --check-checkout "$out/source-packages" 2>&1 | tee -a "$out/dependency-preflight.log"
+xcodebuild -project LinguaBridge.xcodeproj -scheme LinguaBridge "${flags[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$out/derived-tests" -resultBundlePath "$out/native-tests.xcresult" -parallel-testing-enabled NO -only-testing:LinguaBridgeNativeTests ARCHS="$sim_arch" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGNING_REQUIRED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_LOCAL_EXECUTION_IDENTITY="Ad Hoc" test 2>&1 | tee "$out/native-tests.log"
+# Local ad-hoc signing is restricted to this simulator-only command. No certificate,
+# provisioning profile, or developer team is supplied. Real Keychain tests remain mandatory.
+# Guard against an empty/no-op test selection. xcresult stays the primary evidence.
+python3 Scripts/native-test-gate.py NativeTests/ProductionModuleTests.swift "$out/native-tests.log"
+echo 'Native iOS simulator XCTest completed; hardware and UI interaction remain unverified.'
+
+===== END FILE: Scripts/test-ios.sh =====
+
+===== BEGIN FILE: [CI repository wrapper]/.github/workflows/build-r3.yml | SHA256: 4c38ed76c052fe157e03b2f3e5a49da484e7f39d46b91fa627b48accc3557131 | BYTES: 14719 =====
+name: Build C28-R3 unsigned iOS package
+on:
+  workflow_dispatch:
+  push:
+    branches: [build110-consolidated28-r3]
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: c28-source
+jobs:
+  # Validate inventory before starting any expensive Swift regression shard.
+  regression-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cp c28-r3.zip "$RUNNER_TEMP/c28-source.zip"
+          echo '367877ef275d2480c52127918ebc4b33a094ff1897b86dc4a4742e02ce4841bd  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+      - name: Validate release gates and derive regression matrix
+        id: plan
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-c28-r3-sck-compat.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Scripts/check-build-dependencies.py
+          matrix=$(python3 Scripts/regression-plan-matrix.py Tests/stage16h-regression-plan.json)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  # Portable regressions run separately from the macOS compilation queue.
+  # A single failed shard blocks the build and retains its own diagnostics.
+  regression:
+    needs: regression-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.regression-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cp c28-r3.zip "$RUNNER_TEMP/c28-source.zip"
+          echo '367877ef275d2480c52127918ebc4b33a094ff1897b86dc4a4742e02ce4841bd  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+      - name: Run unified portable regression shard
+        run: |
+          swift --version
+          python3 Tests/run-stage13f-regression.py --plan Tests/stage16h-regression-plan.json --offset ${{ matrix.offset }} --limit ${{ matrix.limit }} --jobs 2 --compile-timeout 240 --run-timeout 240 --script-timeout 360 --out "$RUNNER_TEMP/lingua-regression"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        if: always()
+        with:
+          name: LinguaBridge-regression-${{ matrix.offset }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-regression
+          if-no-files-found: warn
+  build:
+    needs: regression
+    runs-on: xcode-27
+    # Soft Xcode deadlines below keep the job alive for diagnostic uploads.
+    timeout-minutes: 145
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and extract exact C28 source
+        working-directory: .
+        run: |
+          cp c28-r3.zip "$RUNNER_TEMP/c28-source.zip"
+          echo '367877ef275d2480c52127918ebc4b33a094ff1897b86dc4a4742e02ce4841bd  '$RUNNER_TEMP'/c28-source.zip' | shasum -a 256 -c -
+          mkdir c28-source
+          unzip -q "$RUNNER_TEMP/c28-source.zip" -d c28-source
+      - name: Record actual ARM64 Xcode and SDK
+        id: sdk
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          uname -m
+          xcodebuild -version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          sim_sdk=$(xcrun --sdk iphonesimulator --show-sdk-version)
+          printf 'iphoneos=%s iphonesimulator=%s\n' "$sdk" "$sim_sdk"
+          [[ $(uname -m) == arm64 ]]
+          [[ ${sdk%%.*} -ge 27 && "$sdk" == "$sim_sdk" ]]
+          df -h "$RUNNER_TEMP"
+      - name: Run portable XCTest queue tests
+        id: portable
+        timeout-minutes: 8
+        run: swift test
+      - name: Verify release package policy and extension wiring
+        id: policy
+        timeout-minutes: 8
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-c28-r3-sck-compat.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-ios-sdk-preflight.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+      - name: Install bounded Xcode driver and prioritize iPhone compilation
+        id: prepare
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Change only the CI build driver, after the exact source/policy checks.
+          # Keep the actual source, project, signing, dependencies and test selection intact.
+          python3 - <<'PY2'
+          import hashlib, pathlib
+          p = pathlib.Path('Scripts/build-ios.sh')
+          data = p.read_bytes()
+          assert hashlib.sha256(data).hexdigest() == '82799c1c0ec0b6b55429a428a749b56f6cd4cdfcdb80c3d2e6cbdbfeacea0feb'
+          lines = data.splitlines(keepends=True)
+          sim = [i for i, line in enumerate(lines) if line.startswith(b'xcodebuild -project ') and b'-sdk iphonesimulator' in line]
+          device = [i for i, line in enumerate(lines) if line.startswith(b'xcodebuild -project ') and b'-sdk iphoneos' in line]
+          assert len(sim) == len(device) == 1 and device[0] == sim[0] + 1
+          lines[sim[0]], lines[device[0]] = lines[device[0]], lines[sim[0]]
+          p.write_bytes(b''.join(lines))
+          print('Device-first CI build order; both builds and all original package checks remain mandatory.')
+          PY2
+          bash -n Scripts/build-ios.sh
+          mkdir -p "$RUNNER_TEMP/c28-tools" "$RUNNER_TEMP/c28-ci"
+          real_xcode=$(command -v xcodebuild)
+          [[ "$real_xcode" = /* && -x "$real_xcode" ]]
+          printf 'C28_REAL_XCODEBUILD=%s\n' "$real_xcode" >> "$GITHUB_ENV"
+          cat > "$RUNNER_TEMP/c28-tools/xcodebuild" <<'PY2'
+          #!/usr/bin/env python3
+          import os, signal, subprocess, sys, time
+
+          args = sys.argv[1:]
+          real = os.environ['C28_REAL_XCODEBUILD']
+          if args and args[-1] in ('build', 'test'):
+              action = args[-1]
+              limit = 25 * 60 if action == 'test' else 20 * 60
+              # Keep all reviewed Xcode arguments; append a timing summary only.
+              args = args[:-1] + ['-showBuildTimingSummary', action]
+          elif '-resolvePackageDependencies' in args:
+              action, limit = 'resolve', 5 * 60
+          else:
+              os.execv(real, [real, *args])
+          start = time.monotonic()
+          print(f'[C28 watchdog] {action}: deadline {limit:g}s', file=sys.stderr, flush=True)
+          child = subprocess.Popen([real, *args], start_new_session=True)
+
+          def stop_group():
+              try:
+                  os.killpg(child.pid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+              try:
+                  child.wait(timeout=10)
+              except subprocess.TimeoutExpired:
+                  pass
+              # Xcode can exit before a compiler child. Kill residual group members too.
+              try:
+                  os.killpg(child.pid, signal.SIGKILL)
+              except ProcessLookupError:
+                  pass
+              child.wait()
+
+          def interrupted(signum, _frame):
+              stop_group()
+              raise SystemExit(128 + signum)
+
+          for sig in (signal.SIGTERM, signal.SIGINT):
+              signal.signal(sig, interrupted)
+          code = None
+          while code is None:
+              elapsed = time.monotonic() - start
+              if elapsed >= limit:
+                  print(f'[C28 watchdog] {action} timed out after {elapsed:.1f}s; terminating Xcode process group', file=sys.stderr, flush=True)
+                  stop_group()
+                  code = 124
+                  break
+              try:
+                  code = child.wait(timeout=min(60, limit - elapsed))
+              except subprocess.TimeoutExpired:
+                  # Only record process names, CPU and runtime, never full command arguments or environment.
+                  print(f'[C28 watchdog] {action} still running: {time.monotonic()-start:.1f}s', file=sys.stderr, flush=True)
+                  try:
+                      snapshot = subprocess.run(['ps', '-ax', '-o', 'pid=,ppid=,%cpu=,etime=,comm='], capture_output=True, text=True, timeout=5, check=False)
+                      for line in snapshot.stdout.splitlines():
+                          if any(name in line for name in ('swift-frontend', 'swiftc', 'xcodebuild', 'XCBBuildService', 'Simulator')):
+                              print(line, file=sys.stderr, flush=True)
+                  except (OSError, subprocess.TimeoutExpired):
+                      print('[C28 watchdog] process snapshot unavailable', file=sys.stderr, flush=True)
+          print(f'[C28 watchdog] {action} exit={code} elapsed={time.monotonic()-start:.1f}s', file=sys.stderr, flush=True)
+          sys.exit(code if code >= 0 else 128 - code)
+          PY2
+          chmod 755 "$RUNNER_TEMP/c28-tools/xcodebuild"
+          python3 -m py_compile "$RUNNER_TEMP/c28-tools/xcodebuild"
+          printf '%s\n' "$RUNNER_TEMP/c28-tools" >> "$GITHUB_PATH"
+      - name: Compile iPhone first, then simulator; validate private unsigned candidate
+        id: standard
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/build-ios.sh "$RUNNER_TEMP/lingua-build" 2>&1 | tee "$RUNNER_TEMP/c28-ci/standard.log"
+          shasum -a 256 "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa" > "$RUNNER_TEMP/c28-ci/unsigned-ipa.sha256"
+      - name: Preserve standard build diagnostics before any native test
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-standard-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/standard.log
+            ${{ runner.temp }}/c28-ci/unsigned-ipa.sha256
+            ${{ runner.temp }}/lingua-build/*.log
+            ${{ runner.temp }}/lingua-build/*.txt
+            ${{ runner.temp }}/lingua-build/simulator.xcresult
+            ${{ runner.temp }}/lingua-build/device.xcresult
+          if-no-files-found: warn
+      - name: Reclaim standard build scratch after diagnostics (keep candidate)
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/lingua-build/derived-simulator" "$RUNNER_TEMP/lingua-build/derived-device" "$RUNNER_TEMP/lingua-build/source-packages" "$RUNNER_TEMP/lingua-build/package"
+          df -h "$RUNNER_TEMP"
+      - name: Run native iOS XCTest on an available simulator (25-minute deadline)
+        id: native
+        if: ${{ !cancelled() && steps.standard.outcome == 'success' }}
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/test-ios.sh "$RUNNER_TEMP/lingua-native-tests" 2>&1 | tee "$RUNNER_TEMP/c28-ci/native.log"
+      - name: Preserve native XCTest diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-native-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/native.log
+            ${{ runner.temp }}/lingua-native-tests/*.log
+            ${{ runner.temp }}/lingua-native-tests/*.txt
+            ${{ runner.temp }}/lingua-native-tests/*.json
+            ${{ runner.temp }}/lingua-native-tests/native-tests.xcresult
+          if-no-files-found: warn
+      - name: Reclaim native test scratch after diagnostics
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        shell: bash
+        run: |
+          rm -rf "$RUNNER_TEMP/lingua-native-tests/derived-tests" "$RUNNER_TEMP/lingua-native-tests/source-packages"
+          df -h "$RUNNER_TEMP"
+      - name: Compile experimental ScreenCaptureKit separately (no IPA)
+        id: experimental
+        if: ${{ !cancelled() && steps.standard.outcome == 'success' }}
+        timeout-minutes: 50
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Tests/check-stage16e7-native-sdk.sh "$RUNNER_TEMP/lingua-sck-check" 2>&1 | tee "$RUNNER_TEMP/c28-ci/experimental.log"
+      - name: Preserve experimental ScreenCaptureKit diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-experimental-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/c28-ci/experimental.log
+            ${{ runner.temp }}/lingua-sck-check/*.log
+            ${{ runner.temp }}/lingua-sck-check/*.txt
+            ${{ runner.temp }}/lingua-sck-check/*.xcresult
+          if-no-files-found: warn
+      - name: Confirm every required gate passed before IPA publication
+        if: ${{ success() && steps.sdk.outcome == 'success' && steps.portable.outcome == 'success' && steps.policy.outcome == 'success' && steps.prepare.outcome == 'success' && steps.standard.outcome == 'success' && steps.native.outcome == 'success' && steps.experimental.outcome == 'success' }}
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa"
+          shasum -a 256 -c "$RUNNER_TEMP/c28-ci/unsigned-ipa.sha256"
+          unzip -tq "$RUNNER_TEMP/lingua-build/LinguaBridge_unsigned.ipa"
+      - name: Upload unsigned IPA only after all gates pass
+        if: ${{ success() && steps.release.outcome == 'success' }}
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-unsigned-IPA-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-build/LinguaBridge_unsigned.ipa
+          if-no-files-found: error
+
+===== END FILE: [CI repository wrapper]/.github/workflows/build-r3.yml =====

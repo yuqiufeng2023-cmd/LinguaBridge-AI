@@ -1,0 +1,4558 @@
+
+===== BEGIN FILE: Tests/run-stage16c3-smoke.sh | SHA256: 77617a83ecc6cfa98718edbd19a28464a42bd451dbf310fe6ba3bae3933dacb5 | BYTES: 317 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/PhraseTools.swift LinguaBridge/Backup.swift LinguaBridge/HistoryTools.swift Tests/Build110Stage16C3Smoke.swift -o "$work/stage16c3"
+"$work/stage16c3"
+
+===== END FILE: Tests/run-stage16c3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d1-smoke.sh | SHA256: fae9bc7a1fbf43a83f9b919ae0c081f8eae00c644ebb1901b59abd961c3d01fd | BYTES: 280 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage16D1Smoke.swift -o "$work/stage16d1"
+"$work/stage16d1"
+
+===== END FILE: Tests/run-stage16d1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d2-smoke.sh | SHA256: c8e7b1c7c0b625566e1a003317b13d722f101a987df35416a373a2aaf4205e1e | BYTES: 280 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage16D2Smoke.swift -o "$work/heartbeat"
+"$work/heartbeat"
+
+===== END FILE: Tests/run-stage16d2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d3-smoke.sh | SHA256: 594d4f465f87c5d05ff59b5837b8b7b62291e786e270c69a13bcae3835b7908c | BYTES: 767 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D3Smoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/handoff"
+"$work/handoff"
+
+===== END FILE: Tests/run-stage16d3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d3b-smoke.sh | SHA256: 2235304c8db204f0f931d1d1100aa2fd12f8d4006a70903eda75d2cb7550116d | BYTES: 768 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D3BSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/handoff"
+"$work/handoff"
+
+===== END FILE: Tests/run-stage16d3b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d4-smoke.sh | SHA256: ac33d11d5b9510e5624a49b8a7a4474c89087ebc68a6694a60d49b3b87501895 | BYTES: 773 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D4Smoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/echo-route"
+"$work/echo-route"
+
+===== END FILE: Tests/run-stage16d4-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d4b-smoke.sh | SHA256: c02a591375eeed0446708c090b48f1d1429f6becd763462059f0fdbfbec98135 | BYTES: 786 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D4BSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/parallel-handoff"
+"$work/parallel-handoff"
+
+===== END FILE: Tests/run-stage16d4b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d5-smoke.sh | SHA256: e87e913131aae3d89f293892f809d0148f8ad435c397f4eddcc0bce8546d9061 | BYTES: 777 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D5Smoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/interruption"
+"$work/interruption"
+
+===== END FILE: Tests/run-stage16d5-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d6-smoke.sh | SHA256: 41aaea98e92458f5ec3c40ca0716bdb670db0e82b9db3f7ba052045cef465c54 | BYTES: 988 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/SpeechController.swift" <<'PY2'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Speech.swift').read_text()
+controller = src[src.index('@MainActor final class SpeechController'):src.index('enum ImageOCR {')]
+# The extracted controller always uses synthetic buffers, including on macOS.
+assert controller.count('#if canImport(AVFoundation)') == 2
+controller = controller.replace('#if canImport(AVFoundation)', '#if false')
+Path(sys.argv[1]).write_text('import Foundation\n' + controller + '\n' + Path('Tests/Build110Stage16D6Smoke.swift').read_text())
+PY2
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift LinguaBridge/PositionedTranslation.swift Tests/LockedControllerMocks.swift Tests/SpeechControllerMocks.swift "$work/SpeechController.swift" -o "$work/speech-smoke"
+"$work/speech-smoke"
+
+===== END FILE: Tests/run-stage16d6-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16d7-smoke.sh | SHA256: 79373f1e500fbab6a3edb474db016ecf1e8aa999963f354035f42a8a3f081c40 | BYTES: 785 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16D7Smoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/playback-handoff"
+"$work/playback-handoff"
+
+===== END FILE: Tests/run-stage16d7-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e1-replay.sh | SHA256: b9c3fea05238f165d9fbe048a77f707c89e7dded4662289adf8ef3216c94e80a | BYTES: 1365 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Reuse 11U framework substitutes without its test entry point.
+mocks="$work/ReplayMocks.swift"
+sed -e '/^@main struct ReplaySmoke/,$d' Tests/Stage11UReplayMocks.swift > "$mocks"
+echo '#endif' >> "$mocks"
+flags=(-module-name Stage16E1Replay)
+if [[ ${REPLAY_ASAN:-0} == 1 ]]; then flags+=(-sanitize=address); fi
+if [[ "$(uname -s)" == Linux ]]; then
+  printf '#include <openssl/sha.h>\n' > "$work/shim.h"
+  printf 'module ReplayOpenSSL [system] { header "shim.h" link "crypto" export * }\n' > "$work/module.modulemap"
+  swiftc -I "$work" -swift-version 5 -parse-as-library -D MOCK_CRYPTO -module-name CryptoKit \
+    -emit-module -emit-module-path "$work/CryptoKit.swiftmodule" -emit-object "$mocks" -o "$work/CryptoKit.o"
+  flags+=(-I "$work" "$work/CryptoKit.o")
+fi
+test_handler() {
+  local root=$1 stage=$2
+  sed -E '/^import (ReplayKit|Vision|CoreImage|CoreGraphics|ImageIO|CoreMedia|CoreVideo)$/d' \
+    "$root/BroadcastOCR/SampleHandler.swift" > "$work/SampleHandler.swift"
+  swiftc -swift-version 5 "$root/LinguaBridge/RegionCaptureChannel.swift" "$work/SampleHandler.swift" \
+    "$mocks" Tests/Stage16E1Replay.swift "${flags[@]}" -o "$work/replay"
+  mkdir "$work/mailbox-$stage"
+  "$work/replay" "$work/mailbox-$stage" "$stage"
+}
+test_handler . 16E1
+
+===== END FILE: Tests/run-stage16e1-replay.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e1-smoke.sh | SHA256: c039fc23b4fa2902cb79bf59223eb5ba20157a98e40a14f36458c737a4fc886e | BYTES: 257 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage16E1Smoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16e1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e2-smoke.sh | SHA256: bebf1f90e7c7aca9f6bbcd8c5bc62d6995adeeef69d58087377d7cc1ee4f63ae | BYTES: 1513 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16E2Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionPiPPreview.swift').read_text()
+a=s[s.index('private func beginRetirementRecovery'):s.index('private func finishRetirement')]
+b=s[s.index('private func finishRetirement'):s.index('func audioInterrupted')]
+checks={
+ 'watch independent of UI': 'retirementTask = Task' in a and '[weak self, weak candidate]' in a,
+ 'identity guard': 'self.retiringController === candidate' in a,
+ 'no guessed release': all(x not in a for x in ('finishRetirement(', 'restoreAudio(', 'MediaWorkerGate.shared.release', 'retiringOwner = nil')),
+ 'timeout explicit': 'self.retirementNeedsAttention = true' in a,
+ 'terminal cancels watcher': 'retirementTask?.cancel()' in b,
+ 'terminal restores audio': 'restoreAudio()' in b,
+ 'stop start animation revokes': 'close(nativeTerminal: false, nativeStopping: true)' in s,
+ 'late start stop only once': 'guard !retiringHandledLateStart' in s,
+ 'suspended guarded': '!pictureInPictureController.isPictureInPictureSuspended' in s,
+ 'retry after dismissal via new prepare': 'old.retryRetirement()' in s,
+}
+for label, ok in checks.items(): assert ok, label
+print(f'PASS {len(checks)} PiP integration source checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e3-smoke.sh | SHA256: 79d580f8c30c7ae0045223da77ee552d7e261b891d301e340974f732d6dc3049 | BYTES: 1537 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage16E3Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionPiPPreview.swift').read_text()
+tick=s[s.index('func tick(foreground:'):s.index('private func renderFault')]
+update=s[s.index('private func updateCaptionStyle'):s.index('private struct Raster')]
+view=Path('LinguaBridge/RegionCaptureView.swift').read_text()
+checks=[tick.index('updateCaptionStyle(')<tick.index('playing, let layer')<tick.index('layer.isReadyForMoreMediaData'), 'replace(with: next' in update and 'flushAndRemoveImage()' in update, all(x not in update for x in ('lastPTS =', 'playing =', 'authorizeDisplay(', 'dynamicPages.clear()')), 'staticRaster.invalidateImage(); liveRaster.invalidateImage(); dynamicRaster.invalidateImage()' in update, s.count('RegionPiPStyleControls { model.tick(foreground: phase == .active) }')==2, '.onChange(of: style) { _, _ in refresh() }' in s, 'if let displayText = currentForegroundDisplay' in view, 'RegionLivePiPPolicy.display(caption: currentCaption, published: captionRenderer.text' in view, 'authorized: foregroundActive && phase == .active && translationEnabled' in view, 'guard playing, videoLayer === layer, generation == currentGeneration' in tick]
+assert all(checks), checks
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e4-smoke.sh | SHA256: d7afbf82af46c83b1c5d66eae75b0078c203a5e33895e1781e6772ad24a046c5 | BYTES: 2702 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage16E4Smoke.swift -o "$work/smoke"
+python3 - "$work/Host.swift" <<'PYHOST'
+from pathlib import Path
+import sys
+v=Path('LinguaBridge/RegionCaptureView.swift').read_text()
+predicates=v[v.index('  private var engineID:'):v.index('  private var engineDescription:')] + v[v.index('  private var dynamicPair:'):v.index('  private var canCheckDynamicPacks:')] + v[v.index('  private var activeEngineAuthorized:'):v.index('  private func invalidateDynamicApproval()')]
+template=Path('Tests/Stage16E4HostReplay.swift').read_text()
+assert template.count('// PREDICATES') == 1
+Path(sys.argv[1]).write_text(template.replace('// PREDICATES', predicates))
+PYHOST
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift "$work/Host.swift" -o "$work/host"
+"$work/host"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+v=Path('LinguaBridge/RegionCaptureView.swift').read_text(); s=Path('LinguaBridge/ScreenshotTools.swift').read_text(); a=Path('LinguaBridge/API.swift').read_text()
+checks=[all('AppStorage("'+key+'")' in v and 'AppStorage("'+key+'")' in s for key in ('regionSourceV110','regionTargetV110','regionEngineV110')), 'RegionCaptureView(crop: crop)' in s, 'broadcastRegionEngineV110' in v and 'broadcastFollowsRegionV110' in v, 'FeatureEnginePicker(providers: store.providers, selection: $independentEngineID)' in v, 'dynamicFollowsRegion = true' in v, 'RegionDynamicApplePair.resolve(source: sourceID, target: targetID)' in v, 'dynamicPair == nil || !dynamicAppleAllowed' in v, 'dynamicPair == nil || dynamicProvider == nil' in v, 'dynamicAuthorizationCurrent(config, cloud: cloud)' in v, '(!config.isAppleDynamicDiagnostic || dynamicAuthorizationCurrent(config, cloud: cloud))' in v, 'armed?.language == sourceID, selectedTargetID == targetID' in v, 'pendingCloudTargetID == targetID' in v, 'guard foregroundActive, translationEnabled, activeEngineAuthorized, let armed' in v, 'guard translationGeneration == generation, foregroundActive, translationEnabled, activeEngineAuthorized' in v, 'guard activeEngineAuthorized, RegionTranslationAuthorization.matches' in v, 'KeyStore.availableKey(provider)' in v and 'case .inaccessible, .invalid: return nil' in a, '.onChange(of: sourceID)' in v and '.onChange(of: targetID)' in v, 'ticket.sourceID, target: ticket.targetID' in v]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not SwiftUI runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e4-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e5-smoke.sh | SHA256: 5f2c2e065108aed2bbae122c312bfb29415e6dc584993c959129b2d4cf61cc25 | BYTES: 1883 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage16E5Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+v=Path('LinguaBridge/RegionCaptureView.swift').read_text(); p=Path('LinguaBridge/RegionPiPPreview.swift').read_text()
+checks=[all('UIScreen.main.isCaptured' not in s and 'UIScreen.capturedDidChangeNotification' not in s for s in (v,p)), 'UIApplication.shared.connectedScenes.compactMap' in v, 'as? UIWindowScene' in v and 'windowScene.traitCollection.sceneCaptureState' in v, 'case .unspecified: return .unknown' in v and '@unknown default: return .unknown' in v, v.count('RegionSceneCaptureStatus.permitsIndependentCapture') >= 6, v.count(r'@Environment(\.isSceneCaptured)') == 1 and p.count(r'@Environment(\.isSceneCaptured)') == 2, v.count('.onChange(of: sceneCaptured)') == 1 and p.count('.onChange(of: sceneCaptured)') == 2, 'guard foregroundActive, armed == nil, pipSelection == nil, let channel' in v, 'guard foregroundActive, armed == nil, pipSelection == nil, RegionSceneCaptureStatus.permitsIndependentCapture' in v, 'RegionPiPProbe.allows(expected: config, actual: channel.config())' in v, 'if #available(iOS 27.0, *)' in v and 'ScreenCaptureKit 实验路径默认关闭' in v and '#if !targetEnvironment(simulator) && canImport(ScreenCaptureKit) && LINGUABRIDGE_SCK_PROBE' in v, 'RPSystemBroadcastPickerView' in v and 'showsMicrophoneButton = false' in v, '仅限本 App 前台' in v and 'if input.backgroundAllowed == nil { model.close() }' in p and 'guard inForeground, captureStopped?() == true' in p]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not SwiftUI runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e5-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e6-smoke.sh | SHA256: e7d934110d7a85795a8084669b3b1c58ee0be3b8e88aa38e8fc1fd259c3bb32a | BYTES: 1455 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage16E6Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Speech.swift').read_text(); b=Path('BroadcastOCR/SampleHandler.swift').read_text(); p=Path('LinguaBridge/ScreenshotTools.swift').read_text()
+a=s.index('guard let ticket = admission.reserve()'); d=s.index('imageWorker.async',a); e=s.index('admission.release(ticket)',d); f=s.index('continuation.resume(with: result)',e)
+checks=[a<d<e<f, 'defer { cancellation.clear() }' in s[d:e], 'onCancel: { cancellation.cancel() }' in s[f:], 'async throws -> UIImage' in s, '?? image' not in s[s.index('static func upright('):s.index('static func positioned(')], 'try await upright(original)' in s, p.count('try await ImageOCR.upright(')==3, 'OCRRasterBudget.positionedAllowed(width: cg.width, height: cg.height)' in s, b.index('RegionBroadcastRasterBudget.allows(')<b.index('CIImage(cvPixelBuffer: buffer)'), b.index('guard ProcessInfo.processInfo.systemUptime - now <= 4',b.index('try VNImageRequestHandler'))<b.index('let raw = Self.diagnosticText(request)')]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks')
+PY
+
+===== END FILE: Tests/run-stage16e6-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7-smoke.sh | SHA256: 9bf8e438b21d4aad62f117e25e16b7e1c6500bdb7e925f7ac9d445d91777a3ce | BYTES: 1799 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionCaptureView.swift').read_text(); x=Path('LinguaBridge.xcodeproj/project.pbxproj').read_text()
+checks=['&& LINGUABRIDGE_SCK_PROBE' in s and '&& LINGUABRIDGE_SCK_PROBE' in p, 'LINGUABRIDGE_SCK_PROBE' not in x, 'SCContentSharingPicker.shared' in s and 'picker.present()' in s, ('config.capturesAudio = false' in s and 'config.showsCameraControl = false; config.showsMicrophoneControl = false' in s and 'microphoneEnabled: filter.isMicrophoneEnabled' in s and 'cameraEnabled: filter.isCameraEnabled' in s and 'guard RegionNativeCaptureAdmission.permits(' in s), s.count('addStreamOutput(')==1 and 'type: .screen' in s, 'CVPixelBufferLockBaseAddress' not in s and 'ocrConfig: enableOCR ? ocrConfig : nil' in s and 'URLSession' not in s, 'if value == .background { model.sceneBackgrounded() }' in s and 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s, 'interactiveDismissDisabled(model.busy)' in s, 'MediaWorkerGate.shared.acquire()' in p and 'releaseOwnership()' in s, 'RPSystemBroadcastPickerView' in p, 'RegionNativeCaptureProbe.swift' in x, 'screen-capture' not in Path('LinguaBridge/Info.plist').read_text()]
+assert all(checks), [i+1 for i,v in enumerate(checks) if not v]
+print(f'PASS {len(checks)} integration checks (not native runtime)')
+PY
+
+python3 Tests/test-c28-r3-sck-compat.py
+
+===== END FILE: Tests/run-stage16e7-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7b-smoke.sh | SHA256: 64630bb9506cedc6e853cf6c59a9d0a5c419c91d87f4e3201a77ba3028d0f329 | BYTES: 1734 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7BSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionCaptureView.swift').read_text()
+checks=['@State private var enableOCR = false' in s, 'ocrConfig: enableOCR ? ocrConfig : nil' in s, 'callbacks.activateOCR()' in s and 'lifecycle.phase == .running' in s, 'SCFrameStatus(rawValue: rawStatus) == .complete' in s, 'kCGImagePropertyOrientation' in s, 'RegionNativeOCRPolicy.crop(' in s, 'RegionOCRLanguagePlan.resolve' in s, 'RegionOCRTextCollector.collect' in s, 'policy.finish(ticket' in s and 'policy.revoke()' in s, 'if stream != nil { invalidate() }' in s and 'unexpectedTermination = true' in s, 'x: crop.x, y: crop.y, width: crop.width, height: crop.height, landscape: landscape, language: sourceID' in p, 'URLSession' not in s and 'Data.write' not in s, 'if value == .background { model.sceneBackgrounded() }' in s and 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s, 'screen-capture' not in Path('LinguaBridge/Info.plist').read_text(), 'lifecycle.phase != .idle || drainingOCR' in s, s.index('sampleQueue.async',s.index('private func clearStream')) < s.index('self.releaseOwnership()',s.index('private func clearStream'))]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7c-smoke.sh | SHA256: c5537f2c5df2102a1b3b65277f52520894a50bda689563f57d00d150f92d21da | BYTES: 1757 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7CSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionCaptureView.swift').read_text(); x=Path('LinguaBridge.xcodeproj/project.pbxproj').read_text()
+checks=['@State private var enableTranslation = false' in s, 'enableOCR && enableTranslation ? translationPair : nil' in s, 'resolvedEngine == .apple ? RegionDynamicApplePair.resolve' in p, 'let session = TranslationSession(installedSource:' in s, 'AppleTranslationCallGate.shared.translate(id: work.cue.id' in s, 'session.translate(work.cue.source).targetText' in s, 'URLSession' not in s and 'prepareTranslation(' not in s, 'if !confirmed { clearTranslation() }' in s, 'if self.callbacks?.handoffInvalidated() != false { self.clearTranslation() }' in s, 'stopped: self.lifecycle.phase == .idle && self.stream == nil' in s, 'sampleQueue.async' in s and 'drained: !self.drainingOCR' in s, 'defer { translationTask = nil; releaseOwnership() }' in s, 'if value == .background { model.sceneBackgrounded() }' in s and 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s, 'translationExpires = now + 20' in s, 'LINGUABRIDGE_SCK_PROBE' not in x, 'screen-capture' not in Path('LinguaBridge/Info.plist').read_text()]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7d-smoke.sh | SHA256: 9b8a09f5bc0659cbdec55bcf2a67f850b6da596379427733eb8ca1a8ea749bd7 | BYTES: 1563 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors -strict-concurrency=complete LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7DSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text()
+checks=[
+'@State private var enableContinuous = false' in s,
+'guard enabled, continuous, let translationPair' in s,
+'guard enabled, !continuous, let translationPair' in s,
+'AppleTranslationCallGate.shared.translate(id: work.id' in s,
+'if value == .background { model.sceneBackgrounded() }' in s and 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s,
+'liveGate.revoke(); liveTask?.cancel(); liveCaption = ""' in s,
+'guard lifecycle.phase == .idle, !drainingOCR, translationTask == nil, liveTask == nil' in s,
+'liveGate.finish(work, current: callbacks?.liveCue()' in s,
+'lastAttempt != current.id' in s,
+'Text(RegionOverlayGuard.marker + " " + model.liveCaption).privacySensitive()' in s,
+'URLSession' not in s and 'prepareTranslation(' not in s,
+'LINGUABRIDGE_SCK_PROBE' not in Path('LinguaBridge.xcodeproj/project.pbxproj').read_text(),
+'screen-capture' not in Path('LinguaBridge/Info.plist').read_text()]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7e-smoke.sh | SHA256: 821bb223ee9dff04a9951c593103d21a7facfa2636415271bc0475497724c9ff | BYTES: 2164 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors -strict-concurrency=complete LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7ESmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionCaptureView.swift').read_text(); a=Path('LinguaBridge/API.swift').read_text()
+callbacks=s[s.index('private final class RegionNativeProbeCallbacks'):s.index('@MainActor final class RegionNativeCaptureProbe')]
+checks=[
+'cloudPending == ticket' in s, 'cloudStillAuthorized(ticket)' in s, 'cloud: ticket, cloudStillAuthorized:' in s,
+'let id = cloud?.sessionID ?? UUID()' in s, 'lifecycle.ticket == cloudAuthorization.sessionID' in s,
+'cloud.translateBound(work.cue.source, sessionID: work.cue.sessionID' in s,
+'!Task.isCancelled && self.livePermits(work)' in s, 'admission.admit(cloud: cloud, now: now)' in s,
+'cloudAuthorization = nil; cloudStillAuthorized = nil' in s,
+'cloudStillAuthorized: { [store] ticket in' in p, 'KeyStore.availableKey(provider)' in p,
+'let defaults = UserDefaults.standard' in p, 'ticket.matches(sessionID: ticket.sessionID, sourceID: source, targetID: target, provider: provider, key: key)' in p,
+'guard binds(sessionID: sessionID, sourceID: sourceID, targetID: targetID)' in a, 'let from = sources[sourceID], let to = targets[targetID]' in a, 'Language.all' not in s,
+'cloud.translateBound' not in callbacks and 'URLSession' not in callbacks and 'Data.write' not in callbacks,
+'if value == .background { model.sceneBackgrounded() }' in s and 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s, 'LINGUABRIDGE_SCK_PROBE' not in Path('LinguaBridge.xcodeproj/project.pbxproj').read_text(),
+'screen-capture' not in Path('LinguaBridge/Info.plist').read_text()]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7f-smoke.sh | SHA256: 30085bed30d503924ab09ad6c5d587478d2db143545667ee58217a446cb2d60f | BYTES: 3010 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors -strict-concurrency=complete LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7FSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+import plistlib
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionCaptureView.swift').read_text(); x=Path('LinguaBridge.xcodeproj/project.pbxproj').read_text()
+a=plistlib.loads(Path('LinguaBridge/Info.plist').read_bytes()); b=plistlib.loads(Path('LinguaBridge/Info-SCK-Experimental.plist').read_bytes()); expected=dict(a); expected['UIBackgroundModes']=[*a['UIBackgroundModes'],'screen-capture']; expected['LinguaBridgeExperimentalScreenBackground']=True
+checks=[b==expected, 'screen-capture' not in a['UIBackgroundModes'], x.count('LINGUABRIDGE_HOST_INFOPLIST = LinguaBridge/Info.plist;')==2, x.count('INFOPLIST_FILE = "$(LINGUABRIDGE_HOST_INFOPLIST)";')==2, x.count('INFOPLIST_FILE = BroadcastOCR/Info.plist;')==2, 'LINGUABRIDGE_SCK_PROBE' not in x, '@State private var enableBackground = false' in s, 'pendingBackground == enableBackground' in s, 'allowBackground: pendingBackground' in s, 'guard !allowBackground || (Self.backgroundModeAvailable && continuous && UIApplication.shared.isProtectedDataAvailable)' in s, 'guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }' in s, 'backgroundHealth.observeFrame(now: now)' in s, 'if continuous { startPolling(id: id) }' in s, 'guard let self, self.lifecycle.ticket == id, self.lifecycle.phase == .running' in s, 'backgroundEntered && backgroundCanContinue(now: now)' in s, 'foreground: liveExecutionAllowed' in s, 'protectedDataWillBecomeUnavailableNotification' in s, 'if !model.polling { model.refreshCount() }' in s, 'appleStillAuthorized: { [store] pair in' in p, 'return RegionDynamicApplePair.resolve(source: source, target: target) == pair' in p, 'cloudStillAuthorized?(cloudAuthorization) == true' in s, ('config.capturesAudio = false' in s and 'config.showsCameraControl = false; config.showsMicrophoneControl = false' in s and 'microphoneEnabled: filter.isMicrophoneEnabled' in s and 'cameraEnabled: filter.isCameraEnabled' in s and 'guard RegionNativeCaptureAdmission.permits(' in s), ('picker.present()' in s and 'presentForCurrentApplication' not in s and 'if stream != nil { invalidate() }' in s), '.onDisappear { cloudPending = nil; cloudConfirmation = false; model.stop() }' in s, 'if !busy { enableBackground = false; pendingBackground = false; showNativePiP = false }' in s, 'AVAudioSession' not in s and 'beginBackgroundTask' not in s, 'foreground: UIApplication.shared.applicationState == .active' in s]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source and plist integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7f-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16e7g-smoke.sh | SHA256: 9d28e0f203ea7273793f6acd0b791f44cccd3fb928325305cc6e34e205e08b63 | BYTES: 2673 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors -strict-concurrency=complete LinguaBridge/API.swift LinguaBridge/RegionCaptureChannel.swift LinguaBridge/RegionNativeCaptureProbe.swift Tests/Build110Stage16E7GSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionNativeCaptureProbe.swift').read_text(); p=Path('LinguaBridge/RegionPiPPreview.swift').read_text(); v=Path('LinguaBridge/RegionCaptureView.swift').read_text(); m=Path('LinguaBridge/MediaSubtitle.swift').read_text()
+checks=[
+'backgroundRequested, continuous, lifecycle.phase == .running' in s,
+'lifecycle.ticket == session && mediaRoot == root && MediaWorkerGate.shared.owns(root)' in s,
+'backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime)' in s,
+'self.liveGate.renderCue(current: self.callbacks?.liveCue()' in s,
+'allowed: self.liveExecutionAllowed' in s,
+'self.lifecycle.ticket == session, self.mediaRoot == root' in s,
+'let release = releaseLease; releaseLease = nil; mediaRoot = nil; release?()' in s,
+'return (root: lease, release: { MediaWorkerGate.shared.release(lease) })' in v,
+'var backgroundAllowed: (() -> Bool)? = nil' in p,
+'RegionNativePiPPolicy.canKeep(foreground: inForeground' in p,
+'MediaWorkerGate.shared.acquireRenderer(of: liveInput.root)' in p,
+'MediaWorkerGate.shared.ownsRenderer(audioOwner, of: liveInput.root)' in p,
+'guard owner == root, rendererChild == nil' in m,
+'livePollTask?.cancel(); livePollTask = nil' in p,
+'closeLiveCapture?()' in p,
+'liveRenderGate.permits(liveCue, current: current, allowed: true)' in p,
+'liveRenderGate.select(nil); _ = liveRaster.select(nil); videoLayer?.flushAndRemoveImage()' in p,
+'if input.backgroundAllowed == nil { model.close() }' in p,
+'guard inForeground, captureStopped?() == true' in p,
+'RegionOverlayGuard.marker' in p,
+('config.capturesAudio = false' in s and 'config.showsCameraControl = false; config.showsMicrophoneControl = false' in s and 'microphoneEnabled: filter.isMicrophoneEnabled' in s and 'cameraEnabled: filter.isCameraEnabled' in s and 'guard RegionNativeCaptureAdmission.permits(' in s),
+'beginBackgroundTask' not in s and 'AVAudioSession' not in s,
+'if !busy { enableBackground = false; pendingBackground = false; showNativePiP = false }' in s,
+'LINGUABRIDGE_SCK_PROBE' not in Path('LinguaBridge.xcodeproj/project.pbxproj').read_text(),
+'screen-capture' not in Path('LinguaBridge/Info.plist').read_text()]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16e7g-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16f1-smoke.sh | SHA256: 072a9f8c20b782844f131a045bac1fe03e75fdef27826b941b489c1d9f771f28 | BYTES: 1674 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16F1Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+import plistlib
+s=Path('LinguaBridge/MediaTranslationView.swift').read_text()
+p=plistlib.loads(Path('LinguaBridge/PrivacyInfo.xcprivacy').read_bytes())
+a=Path('LinguaBridge/MediaSubtitle.swift').read_text()
+checks=[('copy uses bounded reads','reader.read(upToCount: limit)' in a and 'fm.copyItem(at: source' not in a),('no-follow open','O_NOFOLLOW | O_NONBLOCK' in a),('shared photo path','MediaImportLease.copy(from: received.file)' in s),('coordinated Files access','NSFileCoordinator().coordinate(readingItemAt: url' in s),('explicit cancellation','checkpoint: cancellation.check' in s and ('cancellation.cancel(); worker.cancel()' in s or ('onCancel: { cancellation.cancel() }' in s and 'Self.importWait.run(timeout: Self.importTimeout)' in s))),('capacity privacy reason',any(e['NSPrivacyAccessedAPIType']=='NSPrivacyAccessedAPICategoryDiskSpace' and 'E174.1' in e['NSPrivacyAccessedAPITypeReasons'] for e in p['NSPrivacyAccessedAPITypes'])),('direct playback unchanged','MediaImportLease' not in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'MediaImportLease' not in Path('LinguaBridge/RegionLiveVideo.swift').read_text()),('two hour duration gate','seconds <= Double(MediaSubtitle.maximumDurationMS) / 1000' in s)]
+assert all(x[1] for x in checks),[x[0] for x in checks if not x[1]]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16f1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16f2-smoke.sh | SHA256: c13a4f501c90219937556ded0c144b67ba0db944c3f0295be2c64210ac1f3512 | BYTES: 2309 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage16F2Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+base=Path('LinguaBridge'); a=(base/'LinguaBridgeApp.swift').read_text(); s=(base/'ScreenshotTools.swift').read_text(); o=(base/'Speech.swift').read_text(); l=(base/'LiveCameraScanner.swift').read_text(); p=(base/'PositionedTranslation.swift').read_text()
+checks=[('no Data transfer',all('loadTransferable(type: Data.self)' not in x for x in [a,s])),('two file representations',s.count('FileRepresentation(importedContentType: .image)')==2),('both old limits', 'limit: OCRPhotoImport.photoLimit' in s and 'limit: OCRPhotoImport.screenshotLimit' in s),('bounded worker', 'try OCRPhotoImport.read(url, limit: limit, check: cancellation.check)' in o),('pixel metadata before raster', o.index('CGImageSourceCopyPropertiesAtIndex')<o.index('CGImageSourceCreateThumbnailAtIndex')),('protected inbox', 'ImageOCR.validEncodedImage(data)' in s and 'OCRPhotoImport.read(file, limit: OCRPhotoImport.screenshotLimit)' in p and '.completeFileProtection' in p),('no-follow read','O_NOFOLLOW | O_NONBLOCK' in p),('permission before picker',a.index('guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized')<a.index('p.sourceType = .camera')),('request once','guard hardware, status == .notDetermined' in a),('permission lifecycle','appeared, !finished' in a and 'if value == .active' in a),('fallback settings and photo','UIApplication.openSettingsURLString' in a and 'PhotosPicker(selection: $photo' in a),('live permission refresh','if value == .active, recognized.isEmpty { refreshCamera() }' in l),('live current languages','ScannerRepresentable(languages: scannerLanguages)' in l and 'CameraRecognitionLanguagePolicy.supported([fromID, toID]' in l and 'guard !supported.isEmpty' in l and 'if permitted && !scannerLanguages.isEmpty' in l),('live late callback guard','delivered = true; dataScanner.stopScanning(); parent.failed' in l)]
+assert all(c for _,c in checks),[name for name,c in checks if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16f2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16f3-smoke.sh | SHA256: e328572401a195936890f2e80e50f7d957dec7512668d5722fdae5b7e04b4205 | BYTES: 1106 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16F3Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/MediaTranslationView.swift').read_text(); l=Path('LinguaBridge/LiveVideoAudio.swift').read_text()
+a=s.index('if recognition.state != .completed { recognition.cancel() }'); b=s.index('await MediaNativeDrain.waitUntilTerminal',a); c=s.index('return try outcome.get()',b)
+checks=[a<b<c,'recognition.state == .completed' in s[b:c],'try Task.checkCancellation()' in s[b:c], 'timeout.cancel()' in s[:a], 'defer { withExtendedLifetime(scratch) {} }' in s, 'MediaFileSpeech.recognize(scratch' in l, 'try check(id); try verifySource(file, stamp: stamp)\n        var next = cues' in s, '!running, !opening, !draining, durationMS > 0' in l, 'job.hasFailedSpeech && !job.busy && !job.draining' in s]
+assert all(checks),checks
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16f3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16f4-smoke.sh | SHA256: dea327cb7de657cccf3bcf42cc045f302e4b226222cacdfcccc237e326c230dd | BYTES: 1879 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16F4Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/MediaTranslationView.swift').read_text(); l=Path('LinguaBridge/LiveVideoAudio.swift').read_text()
+r=s[s.index('  private func run(file:'):s.index('  private func verifyAuthorization(')]
+checks=[r.index('requireInstalled(')<r.index('if self.plan == nil'),r.index('MediaFileSpeech.authorize()')<r.index('if self.plan == nil'),r.index('MediaFileSpeech.checkAvailability(')<r.index('if self.plan == nil'),r.index('try verifySource(file, stamp: stamp)')<r.index('if self.plan == nil'),r.index('if self.plan == nil')<r.index('recognizeExcerpt('),'let candidate = Plan(' in s and 'launch(candidate)' in s, 'guard plan.authorized() else' in s, 'authorizePart: plan.authorized' in s and 'authorizePart: plan.authorized' in l, 'try Task.checkCancellation(); try verifyAuthorization(plan)' in s, 'MediaTranslationAuthorization.matches(' in s and 'MediaTranslationAuthorization.matches(' in l, 'KeyStore.availableKey(provider)' in s and 'KeyStore.availableKey(provider)' in l, 'cloudConsent: consentedEngine == engine' in s, 'MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds' in s and l.count('MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds')==2,'player.currentItem === item && item.status == .readyToPlay' in l,'try verifyAuthorization(plan)\n          requestedPosition = nil' in l,'if !skip { _ = try MediaFileSpeech.checkAvailability' in l, 'MediaImportLease' not in l]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16f4-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16g1-smoke.sh | SHA256: 0b36fc0e1742f749dd27fad8217a367ddacf3fe7aabcb6503364d170dfe65a2a | BYTES: 1861 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16G1Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); p=s[s.index('@MainActor struct TextTranslationPage:'):s.index('@MainActor struct InterpreterView:')]; c=Path('LinguaBridge/Extras.swift').read_text()
+checks=[ 'appleOffline: appleOffline, cloudSettings: cloudSettings)' in p, 'Picker("翻译引擎", selection: $appleOffline)' in p, 'AppleFeatureTranslationHost(translator: appleTranslator)' in p and 'AppleFeatureTranslationHost(translator: appleTranslator)' in c, '.onChange(of: appleOffline)' in p, 'appleTranslator.cancel()' in p and 'appleTranslator.cancel()' in c, 'if captured.appleOffline, let issue = AppleTextRoutePolicy.issue' in p, 'if captured.appleOffline {' in p and 'translated = try await appleTranslator.translate' in p, p.index('translated = try await appleTranslator.translate') < p.index('} else {\n          let key = try KeyStore.requireAvailableKey(p)\n          translated = try await TranslationAPI'), 'if streamTranslation && !captured.appleOffline' in p, 'model: model))' in p and 'resultEngine = captured.appleOffline' in p, 'slots.filter { !$0.useApple }.compactMap' in c, 'jobs.count + appleSlots.count == slots.count' in c, 'AppleTextRoutePolicy.validComparison' in c, 'defer { TranslationRunLease.shared.finish(.comparison, id: id); busy = false; cancelling = false; task = nil }' in c, 'runID == id else' in c, 'KeyStore.availableKey(p)' in c, 'if !busy, let issue = validationIssue' in c]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-stage16g1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16g2-smoke.sh | SHA256: 2b2bf0e0291cf1a8830292fbb6edc1986c645309abe2cfdee0f61a510687753f | BYTES: 2387 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16G2Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); p=s[s.index('@MainActor struct InterpreterView:'):s.index('struct TextInputView:')]; a=Path('LinguaBridge/Speech.swift').read_text()
+checks=[ '@AppStorage("interpreterAppleOfflineV110")' in p, 'AppleFeatureTranslationHost(translator: appleTranslator)' in p, 'OfflineTranslationView(initial: "", fromID: local.id, toID: remote.id).environmentObject(store)' in p, '.onChange(of: interpreterRoute)' in p and 'offline: appleOffline, configurationAvailable: store.configurationWritable' in p and 'stopContinuous(); speech.stopPlayback(); draftPreview = nil' in p and 'appleTranslator.cancel()' in p, p.count('guard await prepareSpeechRoute(up: up, id: id, offline: offline)')==2, p.count('requireOnDevice: offline')==2, 'if offline { try await appleTranslator.requireInstalled' in p, 'if !appleOffline, let issue = store.current.textModelIssue' in p, 'if streamTranslation && !offline' in p, 'result = try await appleTranslator.translate' in p and '} else {\n        result = try await TranslationAPI' in p, 'model: offline ? "Apple 离线翻译" : p.model' in p, ('let context = loop != nil && !offline\n        ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil' in p and 'if let context {\n        segmentContext.record(work: context.work, target: result, warning: interpreterQualityWarning)' in p), 'InterpreterOfflinePolicy.speechDirection' in p, 'offline == appleOffline, !text.isEmpty' in p, 'offline == appleOffline else { return }' in p, 'sessionRequiresOnDevice = InterpreterOfflinePolicy.requiresOnDevice' in a, 'if sessionRequiresOnDevice {' in a and 'request.requiresOnDeviceRecognition = true' in a, a.index('guard !sessionRequiresOnDevice || rec.supportsOnDeviceRecognition') < a.index('guard acquireAudio()'), 'let next = try makeRequest(rec)' in a, 'Label(appleOffline ? "云端实时同传"' in p]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+bash Tests/run-speech-controller-smoke.sh
+
+===== END FILE: Tests/run-stage16g2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16g3-smoke.sh | SHA256: 5370358ff09f2f08afa4425f3de157b1e30bef1acc903456a3d37f945ebd9009 | BYTES: 1565 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16G3Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+b=Path('LinguaBridge/MediaTranslationView.swift').read_text(); l=Path('LinguaBridge/LiveVideoAudio.swift').read_text(); a=Path('LinguaBridge/OfflineTranslation.swift').read_text()
+checks=[
+'onDevice: engine.requiresOnDeviceSpeech(preference: onDevice)' in b,
+'localSpeech: effectiveLocalSpeech, custom:' in l,
+'let effectiveLocalSpeech = engine.requiresOnDeviceSpeech(preference: localSpeech)' in l,
+'credentialDigest: Data(SHA256.hash(data: Data(key.utf8))), localSpeech: effectiveLocalSpeech' in l,
+'if job.hasStarted ? job.usesApple : resolvedEngine == .apple' in b,
+'if resolvedEngine == .apple' in l,
+all('Apple 离线模式：仅设备端语音识别' in s for s in (b,l)),
+all('MediaFileSpeech.checkAvailability(' in s for s in (b,l)),
+'onDevice: plan.onDevice' in b and 'onDevice: plan.localSpeech' in l,
+'if onDevice && !recognizer.supportsOnDeviceRecognition' in b and 'request.requiresOnDeviceRecognition = onDevice' in b,
+all('requireInstalled(' in s for s in (b,l)),
+'case .installed: return' in a,
+'if case .apple = plan.engine' in b and 'if case .apple = plan.engine' in l,
+'func resume()' in b and 'launch(plan)' in b]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-stage16g3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16g4-smoke.sh | SHA256: a9068c983e07020ee47de1f541b91cb9b7830e45d362d58bebf676208381655d | BYTES: 2998 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage16G4Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/ScreenshotTools.swift').read_text();p=Path('LinguaBridge/PositionedTranslation.swift').read_text();a=Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
+m=s[s.index('@MainActor struct ScreenshotView:'):s.index('struct ShortcutGuideView:')]; r=s[s.index('@MainActor struct ScreenTranslationView:'):]
+checks={
+'no destructive take':'ScreenshotInbox.take' not in s,
+'no overwrite':'guard try identity() == nil' in p,
+'protected file/marker':p.count('.completeFileProtection')>=3,
+'manual OCR before ack':m.index('try await recognize(img, id: id)',m.index('func receive(explicit:'))<m.index('try ScreenshotInbox.acknowledge(ticket)',m.index('func receive(explicit:')),
+'manual retry ready':'.onChange(of: inboxReady)' in m and 'attemptedInbox != next.identity' in m,
+'auto retry suppressed': 'automaticAllowed && ScreenshotInbox.claimAutomaticAttempt(ticket)' in r and 'ScreenshotInbox.markConfirmedAttempt(ticket)' in r,
+'auto pending retained until OCR':r.index('let detected = try await ImageOCR.positioned')<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',r.index('private func start(data:')),
+'validate exact ticket before translation and ack only after authorized result':r.index('try !ScreenshotInbox.matchesContents(ticket, automatic: true)')<r.index('let request = AuthorizedCloudTranslation')<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',r.index('private func start(data:'))<r.index('resultRoute = capturedRoute'),
+'payload validated before ack':r.index('let payload = positioned')<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',r.index('private func start(data:')),
+'route + key checks':r.count('guard accepts(capturedRoute, key: key, id: id)')>=4 and 'KeyStore.matches(key, provider: p)' in r,
+'old overlays hidden':'currentResult ? translations : [:]' in r and 'currentResult && !result.isEmpty' in r,
+'retry after modal closes':'.onChange(of: inboxReady)' in r and '!showCaptureRegion' in r,
+'intent acknowledges import only':s.count('some IntentResult & ProvidesDialog')==2 and s.count('截图已送达')==2,
+'app shortcut discoverability':'struct LinguaBridgeScreenshotShortcuts: AppShortcutsProvider' in s,
+'combined language swap':'TextSnapshotTransition.shouldSchedule' in a and '.onChange(of: snapshot)' in a and 'swapAutoSnapshot = snapshot' in a,
+'old per-picker cancellation removed':'.onChange(of: sourceID)' not in a[a.index('@MainActor struct TextTranslationPage:'):a.index('@MainActor struct InterpreterView:')],
+}
+assert all(checks.values()), [k for k,v in checks.items() if not v]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-stage16g4-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16h2-smoke.sh | SHA256: b3327d9715afbcd4dd465af7b1ab1257a5a9d1fd4f1e777fdc94c719cb2fade7 | BYTES: 633 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Strict warning gate is limited to portable production sources. Apple-only
+# branches require Xcode and are not represented by this check.
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors -typecheck LinguaBridge/{API,LiveProtocol,SegmentQueue,PhraseTools,Backup,HistoryTools,PositionedTranslation,RegionCaptureChannel,MediaSubtitle}.swift
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16H2Smoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16h2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i2a-smoke.sh | SHA256: 68f1c2ab2f442f850cf3925ce5f1a3081ca8ebc29c27e4bfb08c264f173e953c | BYTES: 782 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage16I2ASmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Live.swift').read_text()
+receive=s[s.index('private func receive(_ w:'):s.index('private func receiveLocked(')]
+assert receive.index('LiveNativeInboundPolicy.accepts(e, ready: ready)') < receive.index('switch e {') < receive.index('case .source(let t):')
+assert 'guard generation == id, !Task.isCancelled else { return }' in receive
+assert 'stop("实时服务在连接确认前返回内容' in receive
+print('PASS: 3 source wiring checks (not native execution)')
+PY
+
+===== END FILE: Tests/run-stage16i2a-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i3-smoke.sh | SHA256: 379f958f211b45b7afebcea5653f632fe094f903b029cbd4ebcb0f7cf37007e9 | BYTES: 6748 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift LinguaBridge/PhraseTools.swift LinguaBridge/Backup.swift Tests/Build110Stage16I3Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+v=Path('LinguaBridge/BackupView.swift').read_text(); s=Path('LinguaBridge/API.swift').read_text()
+assert 'try OCRPhotoImport.read(url, limit: BackupEncryption.maximumFileBytes, check: { try Task.checkCancellation() })' in v
+worker=v[v.index('nonisolated private static func readImport'):v.index('  var body: some View')]
+assert worker.index('startAccessingSecurityScopedResource') < worker.index('try OCRPhotoImport.read(url, limit: BackupEncryption.maximumFileBytes, check:') < worker.index('try ConfigurationBackup.decode(data, knownKeys: KeyStore.backupCheckKeys([]))')
+assert 'defer { if access { url.stopAccessingSecurityScopedResource() } }' in worker
+assert 'catch is CancellationError' in worker
+operation=v[v.index('private func startWorker'):v.index('nonisolated private static func readImport')]
+assert operation.index('guard let id = operation.begin()') < operation.index('Task.detached(priority: .utility)') < operation.index('try await worker.value')
+assert operation.index('guard operation.accepts(id), !worker.isCancelled') < operation.index('switch result') < operation.index('document = BackupDocument(data: data); exporting = true')
+assert operation.count('guard operation.accepts(id), !worker.isCancelled else { return }') == 2
+assert 'defer { if operation.finish(id) { workerTask = nil } }' in operation
+assert operation.count('try Task.checkCancellation()') == 2
+assert 'operation.invalidate()' in v and 'workerTask?.cancel()' in v
+assert 'startWorker(reading: true) { try Self.readImport(url) }' in v
+assert 'startWorker { .sealed(try BackupEncryption.seal(data, password: captured)) }' in v
+decrypt=v[v.index('private func decryptImport()'):v.index('func restore(')]
+assert decrypt.index('startWorker {') < decrypt.index('BackupEncryption.open(data, password: captured)') < decrypt.index('try Task.checkCancellation()') < decrypt.index('ConfigurationBackup.decode(clear, knownKeys: KeyStore.backupCheckKeys([]))')
+assert v.count('guard !processing, !importing, !exporting else { return }') == 2
+assert 'restoreGlossary = false; restorePreferences = false' in v
+assert 'if processing {\n          invalidateWorker()' in v
+gate=Path('LinguaBridge/Backup.swift').read_text().split('struct BackupOperationGate {',1)[1].split('struct BackupPreferences:',1)[0]
+assert 'guard activeID == nil else { return nil }' in gate
+assert 'activeID == id && !invalidated' in gate
+assert 'guard activeID == id else { return false }' in gate
+assert 'if activeID != nil { invalidated = true }' in gate
+assert 'try backup.checkExportSecrets(knownKeys: KeyStore.backupCheckKeys([]))' in v
+assert 'FileHandle(forReadingFrom: url)' not in v
+settings=Path('LinguaBridge/Settings.swift').read_text()
+glossary_worker=settings[settings.index('private func readGlossary'):settings.index('private func checkedGlossary')]
+assert glossary_worker.index('Task.detached(priority: .utility)') < glossary_worker.index('startAccessingSecurityScopedResource') < glossary_worker.index('OCRPhotoImport.read(url, limit: 64 * 1024, check:') < glossary_worker.index('let validated = try TranslationPreferences.importedGlossary(data)') < glossary_worker.index('let keys = try KeyStore.backupCheckKeys(providers)') < glossary_worker.index('return try ConfigurationSecretScanner.checkGlossary(validated, knownKeys: keys)') < glossary_worker.index('try await worker.value')
+assert 'defer { if access { url.stopAccessingSecurityScopedResource() } }' in glossary_worker
+assert 'guard glossaryReadTask == nil else { return }' in glossary_worker
+assert glossary_worker.index('guard glossaryReadID == id, !worker.isCancelled') < glossary_worker.index('guard glossary == previous') < glossary_worker.index('guard store.providers == providers, store.credentialRevision == revision') < glossary_worker.index('glossaryPending = imported') < glossary_worker.index('confirmGlossaryImport = true')
+assert 'guard glossary == glossaryBeforeImport, let pending = glossaryPending' in settings
+assert 'glossary = try checkedGlossary(pending)' in settings
+assert 'let keys = try KeyStore.backupCheckKeys(store.providers)' in settings
+assert 'let providers = store.providers' in glossary_worker and 'let revision = store.credentialRevision' in glossary_worker
+checker=settings[settings.index('private func checkedGlossary'):settings.index('var body: some View',settings.index('private func checkedGlossary'))]
+assert 'return try ConfigurationSecretScanner.checkGlossary(validated, knownKeys: keys)' in checker
+backup=Path('LinguaBridge/Backup.swift').read_text()
+assert 'if try ConfigurationSecretScanner.containsSecret(in: fields, knownKeys: knownKeys)' in backup
+assert 'guard try containsSecret(in: [validated], knownKeys: knownKeys) == false' in backup
+assert 'if matches(value) { return true }' in backup
+assert 'if let decoded = percentDecoded(value), matches(decoded) { return true }' in backup
+assert 'decoded.append(high * 16 + low)' in backup
+assert 'return changed ? String(decoding: decoded, as: UTF8.self) : nil' in backup
+assert 'regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil ||' in backup
+assert 'keys.contains(where: { text.contains($0) })' in backup
+assert 'var supportsGoogleNMT: Bool { mode == .googleTranslate && migratedModelID(model) == "nmt" }' in s
+assert 'mode == .googleTranslate && !supportsGoogleNMT' in s and 'guard provider.supportsGoogleNMT, let target' in s
+assert 'provider.mode == .googleTranslate && !provider.supportsGoogleNMT' in settings
+ledger=s[s.index('final class UsageLedger:'):s.index('// Feature-specific preference')]
+assert ledger.count('maximumBytes: Self.maximumBytes') == 3
+assert 'glossary: includeGlossary ? glossary : nil' in v
+assert 'glossaryForRestore(selected: restoreGlossary, expected: glossaryBeforeRestore, current: glossary)' in v
+assert v.index('store.applyConfiguration(providers:') < v.index('if let restoredGlossary { glossary = restoredGlossary }')
+screen=Path('LinguaBridge/ScreenshotTools.swift').read_text()
+assert 'guard regionOriginal.record(original)' in screen and 'guard recognizedOriginal.record(original)' in screen
+assert 'recognizedOriginal = ""' not in screen
+app=Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
+assert 'guard ocrOriginal.record(text)' in app and 'case .ocrRecovery:' in app
+print('PASS: backup, glossary, OCR and ledger source integration checks (not native execution)')
+PY
+
+===== END FILE: Tests/run-stage16i3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix1-smoke.sh | SHA256: 2d0e0c67ff3ff2a6750413f77ec648e9b3a35a18796632614b259bb17451cc6d | BYTES: 316 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PositionedTranslation,PhraseTools,Backup}.swift Tests/Build110Stage16I4Fix1Smoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16i4fix1-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix10-smoke.sh | SHA256: b728adf2a5e2ce3ef60e5772a647013b14f6327052889da3904721d6f0ceaf3e | BYTES: 2049 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup,PositionedTranslation}.swift Tests/Build110Stage16I4Fix10Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+b=Path('LinguaBridge/Backup.swift').read_text(); a=Path('LinguaBridge/API.swift').read_text(); app=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); s=Path('LinguaBridge/ScreenshotTools.swift').read_text(); o=Path('LinguaBridge/Speech.swift').read_text(); settings=Path('LinguaBridge/Settings.swift').read_text()
+checks=[b.index('try storage.save(intent, key: ConfigurationCredentialIntent.mirrorKey') < b.index('try storage.save(intent, key: ConfigurationCredentialIntent.storageKey') < b.index('do { try mutate(edit, intent.id)'), b.index('let didApply = try applied(intent)') < b.index('try preserveInvalidJournal(ConfigurationCredentialIntent.storageKey'), b.count('hasPendingCredentialIntent()') == 5, 'LocalJSONStorage.shared.hasPendingCredentialIntent()' in a, app.count('hasPendingCredentialIntent()') == 2 and 'protectedCredentialIDs()' in app and 'ConfigurationCredentialTransaction.canRetryWithoutRecovery' in app, 'throw AppError(message: "钥匙串事务内容无法验证' in a, 'try await providerWait.run' in s, s.count('FileRepresentation(importedContentType: .image)') == 2, 'try await recognize(waitForDrain: true)' in o, 'loadTransferable(type: Data.self)' not in s, 'resetUnrecoverable(expected, in: .shared)' in app, 'credentialResetCandidate = store.credentialResetCandidate()' in settings, 'store.resetDamagedCredentialIdentity(candidate)' in settings, b.index('try storage.save(replacement, key: ConfigurationSnapshot.recoveryKey') < b.index('try storage.removeFile(key: ConfigurationCredentialIntent.storageKey)')]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix10-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix11-smoke.sh | SHA256: d68d29efb45d7080ddfef0ef75ef0ed76d270ec2a6c63126e3dbd085c8da0e34 | BYTES: 391 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup}.swift Tests/Build110Stage16I4Fix11Smoke.swift -o "$work/smoke"
+python3 - "$work/smoke" <<'PY'
+import subprocess,sys
+subprocess.run([sys.argv[1]], check=True, timeout=15)
+PY
+
+===== END FILE: Tests/run-stage16i4fix11-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix11b-smoke.sh | SHA256: 213a1b741f44a6107cca3e90203599a6ddf4ba5589c8d67b422e401f961175cf | BYTES: 371 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16I4Fix11BSmoke.swift -o "$work/smoke"
+python3 - "$work/smoke" <<'PY'
+import subprocess,sys
+subprocess.run([sys.argv[1]], check=True, timeout=30)
+PY
+
+===== END FILE: Tests/run-stage16i4fix11b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix11c-smoke.sh | SHA256: d3a3efd330096ea213bd7f216738fd7e042ff894bc6203663c79eae977ac68ac | BYTES: 2285 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,MediaSubtitle,PositionedTranslation}.swift Tests/Build110Stage16I4Fix11CSmoke.swift -o "$work/smoke"
+python3 - "$work/smoke" <<'PY'
+import subprocess,sys
+subprocess.run([sys.argv[1]], check=True, timeout=30)
+PY
+python3 - <<'PY'
+from pathlib import Path
+m=Path('LinguaBridge/MediaTranslationView.swift').read_text(); p=Path('LinguaBridge/PositionedTranslation.swift').read_text()
+s=m[m.index('private static let importWait'):m.index('  func reset() {')]
+checks={
+ 'no global audio gate in import': 'MediaWorkerGate' not in s,
+ 'both pickers use shared admission': s.count('beginImport(expectsVideo:')==3 and 'Self.importWait.run(timeout: Self.importTimeout)' in s,
+ 'bounded import deadline': 'importTimeout: Duration = .seconds(600)' in s,
+ 'generation checked before commit': s.index('self.photoGeneration == id') < s.index('self.clearSelection(); self.importedLease'),
+ 'scope survives real copy': s.index('startAccessingSecurityScopedResource()') < s.index('NSFileCoordinator().coordinate') and 'defer { if scoped { url.stopAccessingSecurityScopedResource() } }' in s,
+ 'explicit cancellation and background IO': 'checkpoint: cancellation.check' in s and 'onCancel: { cancellation.cancel() }' in s and 'DispatchQueue.global(qos: .userInitiated).async' in s,
+ 'native lifetime extends through validation': s.index('let lease = try await load()') < s.index('let video = try await Self.validateImport(lease.url)') < s.index('return ValidatedImport(lease: lease, video: video)'),
+ 'actual audio gate retained for translation': 'MediaWorkerGate.shared.acquire()' in m[m.index('  func reset() {'):],
+ 'physical-copy capacity': 'guard copyLock.try()' in Path('LinguaBridge/MediaSubtitle.swift').read_text() and 'defer { copyLock.unlock() }' in Path('LinguaBridge/MediaSubtitle.swift').read_text(),
+ 'bounded abandonment': 'guard lease.beginAbandon(ticket)' in p and 'lease.nativeCancelFinished(ticket)' in p and 'lease.release(ticket)' in p,
+}
+assert all(checks.values()), [k for k,v in checks.items() if not v]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix11c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix11d-smoke.sh | SHA256: 5ddedcf8abfc9fa3e379c88414ef36a95a067f1e9101f700af6f449ac73ed742 | BYTES: 2517 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,MediaSubtitle,PositionedTranslation}.swift Tests/Build110Stage16I4Fix11DSmoke.swift -o "$work/smoke"
+python3 - "$work/smoke" <<'PY'
+import subprocess,sys
+subprocess.run([sys.argv[1]], check=True, timeout=30)
+PY
+python3 - <<'PY'
+from pathlib import Path
+l=Path('LinguaBridge/LiveVideoAudio.swift').read_text(); r=Path('LinguaBridge/RegionLiveVideo.swift').read_text(); p=Path('LinguaBridge/PositionedTranslation.swift').read_text()
+a=l[l.index('  func open('):l.index('  private func collectTranscript')]; b=r[r.index('  private func open('):r.index('  private func start()')]
+checks={
+ 'shared separate metadata domain': all('NativeProviderWait.playbackMetadata.run(timeout: .seconds(120))' in s and 'MediaWorkerGate' not in s for s in [a,b]) and 'static let playbackMetadata = NativeProviderWait(' in p,
+ 'native file lease retained': all('defer { withExtendedLifetime(retained) {} }' in s for s in [a,b]),
+ 'audio open commit generation': a.index('try check(id)',a.index('return LiveVideoOpenedAsset')) < a.index('self.access = opened.access'),
+ 'OCR open commit generation': b.index('guard session == id, lifecycle.permitsWork') < b.index('lease = opened.lease'),
+ 'user can cancel OCR open': 'Button("取消读取视频") { close();' in r,
+ 'actual audio ownership unchanged': 'MediaWorkerGate.shared.acquire()' in l[l.index('  func start('):] and 'MediaWorkerGate.shared.acquire()' in r[r.index('  private func start()'):],
+ 'no failed item progress': 'MediaPlaybackClock.confirmedPosition(seconds: now.seconds, ready: item.status == .readyToPlay' in l,
+ 'ticker rejects replaced or failed item before transcript': l.index('if player.currentItem !== item || item.status == .failed') < l.index('collectTranscript(through: ms)'),
+ 'terminal evidence checks identity and ready': 'guard player?.currentItem === item, item.status == .readyToPlay' in l,
+ 'retry rebuild follows authorization': l.index('guard authorized() else') < l.index('if player.currentItem == nil || player.currentItem?.status == .failed') < l.index('let cacheRun = sessionCache.begin(scope)'),
+ 'seek controls honor draining': l.count('.disabled(job.running || job.opening || job.draining)') >= 2,
+}
+assert all(checks.values()), [k for k,v in checks.items() if not v]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix11d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix11e-smoke.sh | SHA256: 7d190d635d541ab4d209a3d0b2e3bf205ffed421bea4887ade009177d7c86c09 | BYTES: 2012 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PositionedTranslation}.swift Tests/Build110Stage16I4Fix11ESmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+r=Path('LinguaBridge/RegionLiveVideo.swift').read_text()
+p=Path('LinguaBridge/PositionedTranslation.swift').read_text()
+checks={
+ 'bind scan to original item': 'scanItem = item; playbackEpoch = epoch' in r,
+ 'ready only for matching item': 'player?.currentItem === item' in r and 'return item.status == .readyToPlay' in r,
+ 'freshness requires ready item': 'guard phase == .active, hasReadyPlaybackItem' in r,
+ 'frame completion requires ready item': r.count('epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing') >= 5,
+ 'revoke failed or replaced item': 'guard player.currentItem === item, item.status != .failed' in r,
+ 'preview and caption authorization': 'if let preview, hasFreshFrame, configurationStillAuthorized' in r and 'let configured = active && hasFreshFrame && configurationStillAuthorized' in r,
+ 'keychain inaccessible distinguished from absent': 'guard store.configurationWritable, let cloud, let key = KeyStore.availableKey(provider)' in r and 'KeyStore.get(provider)' not in r,
+ 'revalidate config before new scan iteration': 'guard configurationStillAuthorized else' in r,
+ 'rate limit only video admission': 'gate.nextVideoRequest(cloud: isCloud, uptime:' in r and 'if case .cloud = engine { isCloud = true }' in r,
+ 'seek does not reset rate': 'frameEvidence.reset(); evidenceTicket = nil; observeSubtitle("")' in r,
+ 'stop clears scan identity': r.count('scanItem = nil') >= 2,
+ 'old request remains stale': 'if strictRevision && !current { return false }' in p,
+}
+assert all(checks.values()), [k for k,v in checks.items() if not v]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix11e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12a-smoke.sh | SHA256: f3eb7cf04a84af5ebaf40e77f7ba7aa1919b66d4fed1c94bb1a4575dcbf4eb7d | BYTES: 1093 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16I4Fix12ASmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+sources={p.stem:p.read_text() for p in Path('LinguaBridge').glob('*.swift')}
+assert not any('KeyStore.get(' in s for s in sources.values())
+for file,count in [('LiveCameraScanner',1),('LinguaBridgeApp',2),('ScreenshotTools',1),('Live',1)]:
+ assert sources[file].count('KeyStore.requireAvailableKey(')==count, file
+assert sources['RegionCaptureView'].count('key: KeyStore.availableKey(provider)')>=4
+assert 'guard let key = KeyStore.availableKey(p)' in sources['Live']
+assert 'guard let textKey = useFixedLanguage ? KeyStore.availableKey(textProvider)' in sources['Live']
+assert 'guard let effective = entered.isEmpty' in sources['Settings']
+assert sources['Extras'].count('key: KeyStore.availableKey($0)')==2
+print('PASS 10 source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12a-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12b-smoke.sh | SHA256: 01e9adb634710d630c195c9a3f6cb46f2c1a26d003173fb863c2cb528a4ef0f7 | BYTES: 1387 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage16I4Fix12BSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Speech.swift').read_text(); u=Path('LinguaBridge/ScreenshotTools.swift').read_text(); a=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); t=Path('LinguaBridge/Settings.swift').read_text()
+checks=[s.count('try Self.supportedLanguages(languages, request: r)')==2,'ImageOCRLanguagePolicy.select(selected, supported: supported)' in s,'return ["en-US"]' not in s,'boundingBox.midY * 100' not in s,s.index('guard let box = OCRNormalizedBox')<s.index('let observations = candidates.sorted'),u.count('.boundedPreference(in:')==8,t.count('.boundedPreference(in:')==4,'Int(SafeNumericPreference.font(fontSize))' in t,a.count('SafeNumericPreference.font(fontSize)')==2,'silence: SafeNumericPreference.bounded(segmentSilence' in a,s.count('Float(SafeNumericPreference.bounded(')==2,'geo.size.width * safeSubtitleWidth' in u,'Color.black.opacity(safeSubtitleOpacity)' in u]
+assert all(checks), [i for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12b-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12c-smoke.sh | SHA256: 769849b621a1cd474b8b2a5879ccfbcdea51e2826b72cc23ec24fc11dac93575 | BYTES: 1075 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,LiveProtocol,MediaSubtitle}.swift Tests/Build110Stage16I4Fix12CSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+l=Path('LinguaBridge/Live.swift').read_text(); v=Path('LinguaBridge/LiveVideoAudio.swift').read_text()
+checks=[ 'LiveAudioGeometry.supportedRate(input.sampleRate)' in l, 'buffer.format.isEqual(input)' in l, 'LiveAudioGeometry.conversionCapacity(frames: buffer.frameLength' in l, 'AVAudioFrameCount(ceil(' not in l, l.index('LiveAudioGeometry.conversionCapacity(frames: buffer.frameLength') < l.index('captureScratch.acquire(capacity: capacity'), 'MediaPlaybackClock.confirmedPosition(seconds: player.currentTime().seconds' in v, 'MediaPlaybackClock.seekPosition(milliseconds: $0' in v, 'job.setPosition(Int($0))' not in v ]
+assert all(checks),checks
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12c-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12d-smoke.sh | SHA256: 998d3874cd6d6e49acb6b76243a632f2365cd030f5aea6a90ce140b084c411d2 | BYTES: 801 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,LiveProtocol,MediaSubtitle,PositionedTranslation,RegionCaptureChannel}.swift Tests/Build110Stage16I4Fix12DSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+l=Path('LinguaBridge/Live.swift').read_text(); b=Path('BroadcastOCR/SampleHandler.swift').read_text()
+checks=[l.count('guard loss.recordTransmitted(frame.count)')==2,'guard loss.recordCaptured(data.count)' in l,'RegionBroadcastRasterBudget.orientationCode(raw.doubleValue)' in b,'raw.uint32Value' not in b]
+assert all(checks),checks
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12d-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12e-smoke.sh | SHA256: f360c8b1c30182a50513052726e50812132c3b6c64dd5879a2628779f50aa112 | BYTES: 275 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16I4Fix12ESmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16i4fix12e-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12f-smoke.sh | SHA256: 470e330f8de1be074819de3ef49875c5ed6f777db3e7193b6ae1aeb47ca934cb | BYTES: 275 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16I4Fix12FSmoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16i4fix12f-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12g-smoke.sh | SHA256: a1a6435f55c383103c3ddd6394d5e38c17620f9f902b8fc9ec8de60516e0ddca | BYTES: 1941 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/HistoryTools.swift Tests/Build110Stage16I4Fix12GSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - "$work/CompareSmoke.swift" <<'PYEXTRACT'
+import sys
+from pathlib import Path
+s=Path('LinguaBridge/Extras.swift').read_text()
+Path(sys.argv[1]).write_text('import Foundation\n'+s[s.index('private struct CompareSlot:'):s.index('@MainActor struct CompareView:')]+Path('Tests/Build110Stage16I4Fix12GComparisonSmoke.swift').read_text())
+PYEXTRACT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift "$work/CompareSmoke.swift" -o "$work/compare"
+"$work/compare"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Extras.swift').read_text(); p=Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
+checks=[p.count('HistoryTools.load(in: .shared)')==2,'try await HistoryIO.shared.commit(next, previous: history)' in p and 'HistoryTools.commit(next, previous: previous, in: self.storage)' in Path('LinguaBridge/HistoryTools.swift').read_text(),'catch is HistoryConflictError' in p,'enqueueHistory { try HistoryTools.mergingNew([e], into: $0) }' in p,'AuthorizedCloudTranslation(provider: provider, key: key, settings: settings)' in s,'credentialRevision: captured.credentialRevision' in s,'submittedContext == comparisonContext' in s,'guard captured == comparisonContext' in s,'guard apply(submitted, r.text) else' in s,'compareLanguages == current' in p,'onChange(of: slots)' in s,'defer { TranslationRunLease.shared.finish(.comparison, id: id); busy = false; cancelling = false; task = nil }' in s,'ContinuousClock.now' in s]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12g-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12h-smoke.sh | SHA256: b94de44c6f8ea1d24d072c0d76e4cce83e7d333d78a163a6198e5568b64831d7 | BYTES: 2348 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift Tests/Build110Stage16I4Fix12HSmoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+p=Path('LinguaBridge/LinguaBridgeApp.swift').read_text(); l=Path('LinguaBridge/Live.swift').read_text()
+i=p[p.index('@MainActor struct InterpreterView:'):p.index('struct TextInputView:')]
+checks=[]
+for src, route in [(i,'interpreterRoute'),(l,'typedRoute')]:
+    start=src.index('func sendDraft('); body=src[start:src.index('\n  }',start)]
+    checks.extend([
+        body.index('draftBaseline = captured.input') < body.index(' = Task {'),
+        'draftPreview == captured && draftPreviewRoute == route' in body,
+        'draftPreviewRoute = route' in body,
+        f'route.permits(current: {route})' in body,
+        f'composing: draftComposing, route: {route}' in src,
+        f'.onChange(of: {route})' in src,
+        'if text != draft {\n      draftPreview = nil; draftBaseline = ""' in src,
+        'guard key == autoKey(' in src,
+    ])
+checks.extend([
+    'captureRoute = interpreterRoute' in i,
+    'translate(segment.text, up: segment.up, loop: id, expectedRoute: route, committedAt: segment.committedAt)' in i,
+    'capturedLocal.name : capturedRemote.name' in i,
+    'editorSnapshot: captured, expectedRoute: route' in i,
+    'operationID: id, recognizedSpeech: recognizedSpeech, expectedRoute: route' in i,
+    'operationID: id, expectedRoute: route)' in i,
+    'route.permits(current: interpreterRoute),\n        editorSnapshot' in i,
+    'guard typingID == id, !Task.isCancelled, phase == .active, route.permits(current: typedRoute)' in l,
+    '(captured.appleOffline || store.configurationWritable)' in p,
+    'authorizePart: {\n            accepts(captured, id: id)' in p,
+    'authorizePart: {\n          visible && scenePhase != .background && requestID == id && route.permits' in i,
+    'authorizePart: {\n            typingID == id && !Task.isCancelled' in l,
+    'if up { bottom = captured.input; top = "" } else { top = captured.input; bottom = "" }' in i,
+])
+assert all(checks), [n+1 for n,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native UI execution)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12h-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix12i-smoke.sh | SHA256: b4226cd5b787d089610ddaf8e525feae0989abdc967b9aefe0f04b4b449d53db | BYTES: 1760 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage16I4Fix12ISmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Live.swift').read_text()
+assert 'authorize: @escaping @MainActor () -> Bool' in s
+assert s.index('guard authorize() else') < s.index('let retainedOwner = inherited')
+assert s.index('guard connectionAuthorized() else') < s.index('let remainingForSetup = budget.remaining()')
+assert 'guard let authorize = authorizeConnection, authorize() else' in s
+assert 'resuming: true, noiseReduction: config.noiseReduction, authorize: authorize)' in s
+assert 'authorizeConnection = nil' in s
+assert 'currentKey: KeyStore.availableKey(current)' in s
+assert 'currentKey: KeyStore.availableKey(store.current)' in s
+launch = s[s.index('await live.start(backend: selectedBackend'): ]
+launch = launch[:launch.index('}, authorize: authorize)') + len('}, authorize: authorize)')]
+assert 'earlyHandoff: earlyHandoff,' in launch and 'onCaptionStart:' in launch and launch.endswith('}, authorize: authorize)')
+print('PASS 9 integration assertions')
+PY
+
+===== END FILE: Tests/run-stage16i4fix12i-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix2-smoke.sh | SHA256: cbdb4ed9c973765afdeda710cb2cbfe5a1ed0019e2e76122d03d28193ab88b32 | BYTES: 1042 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift Tests/Build110Stage16I4Fix2Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Live.swift').read_text()
+assert 'setupDeadline: setupDeadline, expectedTarget: code)' in s
+assert 'backend.events(d, deduplicating: eventIDs, expectedTarget: expectedTarget)' in s
+assert 'transportFailed(LiveServerRetirement(seconds: seconds)' in s
+assert s.index('try selectedBackend.validateTarget(locale: targetLanguage.id') < s.index('if store.keepHistory && !saved && live.hasTranscript')
+assert s.index('try backend.validateTarget(locale: to.id') < s.index('let retainedOwner = inherited')
+assert 'try effectiveBackend.validateTarget(locale: to(side).id' in s
+assert 'error is LiveServerRetirement' in s
+print('PASS: 7 source wiring checks (not native execution)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix2-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix3-smoke.sh | SHA256: 2aa8b79b45bac11164d8cfbc6d815fef9765bc9b3347b1c391f73924ef0c78e5 | BYTES: 307 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup,HistoryTools}.swift Tests/Build110Stage16I4Fix3Smoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16i4fix3-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix4-smoke.sh | SHA256: ccb0b6d9911a326ff171098c81a6794b9023c3334d6f459a51d3c0373e6ab951 | BYTES: 287 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16I4Fix4Smoke.swift -o "$work/fix4"
+"$work/fix4"
+
+===== END FILE: Tests/run-stage16i4fix4-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix5-smoke.sh | SHA256: 3402e767fef3319765cec45d3166ed8b234bba1d1d4e3ec2f0638cd3355b2f29 | BYTES: 336 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16I4Fix5Smoke.swift -o "$work/fix5"
+"$work/fix5"
+
+===== END FILE: Tests/run-stage16i4fix5-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix6-smoke.sh | SHA256: 3221e801a4a8648ebfdd41c242c38bddcdd5847736ff190a39764998ecd0f035 | BYTES: 1561 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/API.swift LinguaBridge/MediaSubtitle.swift LinguaBridge/PositionedTranslation.swift Tests/Build110Stage16I4Fix6Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Speech.swift').read_text(); m=Path('LinguaBridge/MediaTranslationView.swift').read_text(); l=Path('LinguaBridge/Live.swift').read_text(); v=Path('LinguaBridge/LiveVideoAudio.swift').read_text()
+a=s.index('    imageWorker.async {',s.index('    if waitForDrain {')); b=s.index('    imageWorker.async {',a+1); c=s.index('reply.finish(result)',b)
+checks=[s.index('admission.release(ticket)',b)<c, 'reply.wait(until: deadline' in s[c:], 'try await recognize(waitForDrain: true)' in s, 'DispatchQueue.global(qos: .utility).async' in s, s.count('NativePermissionDecision.request')==2, 'NativePermissionDecision.request' in l, 'NativePermissionDecision.request' in m, m.index('acquireChild(of: owner)')<m.index('recognizer.recognitionTask(with: request)'), 'Task { @MainActor [scratch, recognizer, recognition]' in m, 'transferred = true' in m, 'guard MediaWorkerGate.shared.canAcquireChild(of: owner) else { throw error }' in m, 'MediaFileSpeech.recognize(scratch' in m and 'MediaFileSpeech.recognize(scratch' in v]
+assert all(checks),[i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix6-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix7-smoke.sh | SHA256: f416e721bfb76460ca91ab0c6da5ed7d2fd2ff9c16e5e9fb5e13e314035c428d | BYTES: 2457 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift LinguaBridge/MediaSubtitle.swift Tests/Build110Stage16I4Fix7Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/RegionPiPPreview.swift').read_text()
+retire=s[s.index('private func beginRetirementRecovery'):s.index('private func finishRetirement')]
+close=s[s.index('private func close(nativeTerminal:'):s.index('private func beginRetirementRecovery')]
+restore=s[s.index('private func restoreAudio()'):s.index('func pictureInPictureControllerDidStart')]
+reset=s[s.index('func mediaServicesReset()'):s.index('func enteredBackground()')]
+checks={
+ 'single model-owned notification':s.count('publisher(for: AVAudioSession.mediaServicesWereResetNotification)')==1,
+ 'observer installed during acquisition':s.index('audioOwner = owner; audioRoot')<s.index('observeAudioReset(owner: owner)')<s.index('try session.setCategory(.playback'),
+ 'preparation revalidates ownership after native calls':s.count('guard !terminated, audioOwner == owner else { return }')==2,
+ 'old reset fenced': 'audioResetFence.accepts(owner), audioOwner == owner' in s,
+ 'retired reset discards snapshot':'if retiring { oldAudio = nil; return }' in reset,
+ 'observer kept through retirement':'audioResetObservation?.cancel()' not in close and 'audioResetObservation?.cancel()' not in retire,
+ 'terminal clears before restoration': restore.index('audioResetFence.clear()')<restore.index('let previous = oldAudio'),
+ 'deferred attach checks lifetime':'view.attachmentLifetime.valid, let model' in s,
+ 'dismantle invalidates before callback':s.index('uiView.attachmentLifetime.invalidate()')<s.index('let cleanup = uiView.onDismantle'),
+ 'detach verifies layer identity':'guard videoLayer === layer, !terminated else { return }' in s,
+ 'failed-start terminal gated':'close(nativeTerminal: terminal)' in s and 'RegionPiPRetirementPolicy.canReleaseFailedStart(pending: starting' in s,
+ 'stale playback reports paused':'controller !== pictureInPictureController || terminated || !playing' in s,
+ 'no guessed release': 'finishRetirement(' not in retire and 'restoreAudio(' not in retire,
+}
+for label, ok in checks.items(): assert ok, label
+print(f'PASS {len(checks)} PiP source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix7-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix8-smoke.sh | SHA256: 40a1c0ab98bfc264572fac8691b8ef1136e95b0e20751bcbc5a758d52320c4cc | BYTES: 294 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,PhraseTools,Backup}.swift Tests/Build110Stage16I4Fix8Smoke.swift -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage16i4fix8-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage16i4fix9-smoke.sh | SHA256: 65829e80d81248425dd073068d7292b0707cdac20c2a27357fcf4f0d37dbf9d7 | BYTES: 1460 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swiftc -swift-version 5 -strict-concurrency=complete -warnings-as-errors LinguaBridge/{API,MediaSubtitle,PositionedTranslation,LiveProtocol}.swift Tests/Build110Stage16I4Fix9Smoke.swift -o "$work/smoke"
+"$work/smoke"
+python3 - <<'PY'
+from pathlib import Path
+s=Path('LinguaBridge/Speech.swift').read_text(); m=Path('LinguaBridge/MediaTranslationView.swift').read_text(); v=Path('LinguaBridge/LiveVideoAudio.swift').read_text()
+checks=[ 'let imageWorker = imageWorkers[lane]' in s, 'admission.abandon(ticket, nativeCancel: needsNativeCancel)' in s, 'defer { ImageOCR.admission.nativeCancelFinished(ticket) }' in s, 'try await recognize(waitForDrain: true)' in s, 'SpeechStallPolicy.action(' in s, 'stallRecoveryUsed = true' in s, 'self.stallRecoveryUsed = false' in s, 'MediaSpeechRetry.run(onDevice: onDevice, authorize: authorize)' in m, 'let timedOut = MediaSpeechAttemptTimeout()' in m, m.index('if recognition.state != .completed {\n      transferred = true') < m.index('return try outcome.get()'), 'onDevice: plan.onDevice, owner: owner) {\n        try check(id); try verifyAuthorization(plan)' in m, 'onDevice: plan.localSpeech, owner: owner) {\n      try check(id); try verifyAuthorization(plan)' in v]
+assert all(checks), [i+1 for i,c in enumerate(checks) if not c]
+print(f'PASS {len(checks)} source integration checks (not native runtime)')
+PY
+
+===== END FILE: Tests/run-stage16i4fix9-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage9f-smoke.sh | SHA256: dbb7028ac19878b98bb7d90c75b62f2fef453cb971ecbc118e49703e5081c401 | BYTES: 794 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Include the exact production job, gate and worker in the fixture's file (job is private).
+{
+  printf '%s\n' 'import Foundation' 'struct AppError: Error { let message: String }'
+  sed -n '/^private struct OfflineTranslationJob {/,/^}/p' LinguaBridge/OfflineTranslation.swift
+  sed -n '/^@MainActor final class AppleTranslationCallGate {/,/^}/p' LinguaBridge/OfflineTranslation.swift
+  sed -n '/^@MainActor private struct OfflineTranslationWorker: View {/,/^}/p' LinguaBridge/OfflineTranslation.swift
+  cat Tests/Build110Stage9FSmoke.swift
+} > "$work/AppleCalls.swift"
+swiftc -parse-as-library -swift-version 5 -warnings-as-errors "$work/AppleCalls.swift" -o "$work/smoke"
+"$work/smoke"
+
+===== END FILE: Tests/run-stage9f-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage9g-smoke.sh | SHA256: 824805bcc88eb79a84ef18163dbd1b9d6f748b7fb1968a883c153af506231a4e | BYTES: 1642 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Activate the Apple JSON and SSE branches in a scratch copy. The test substitutes
+# a deterministic, lazy byte sequence for URLSession.AsyncBytes, not a server.
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+out = Path(sys.argv[1])
+api = Path("LinguaBridge/API.swift").read_text()
+needle = "#if canImport(Darwin)\n    let (bytes, response) = try await session.bytes(for: r)"
+assert api.count(needle) == 1
+api = api.replace(needle, "#if true\n    let (bytes, response) = try await session.stage9GBytes(for: r)")
+for needle in ["#if canImport(Darwin)\n  private func streamTranslation", "#if canImport(Darwin)\n    if let preview"]:
+    assert api.count(needle) == 1
+    api = api.replace(needle, needle.replace("canImport(Darwin)", "true"))
+assert api.count("session.bytes(for: request)") == 1
+(out / "API.swift").write_text(api.replace("session.bytes(for: request)", "session.stage9GBytes(for: request)"))
+src = Path("LinguaBridge/Live.swift").read_text()
+controller = src[src.index("private final class LiveResourceSafety"):src.index("private final class LiveViewLifetime")]
+(out / "Controller.swift").write_text("import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n" + controller + "\n" + Path("Tests/Build110Stage9GSmoke.swift").read_text())
+PY
+swiftc -swift-version 5 -parse-as-library "$work/API.swift" LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/stage9g-smoke"
+"$work/stage9g-smoke"
+
+===== END FILE: Tests/run-stage9g-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage9j-smoke.sh | SHA256: 7b69ae1b9a4cac98562478ac21ba7056b900ce9b64bb3257388a6a8e4b657626 | BYTES: 848 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Compile the actual host's one-shot actions with a test state wrapper and
+# deterministic mock Apple worker. The filesystem and worker gate are real.
+python3 - "$work/Return.swift" <<'PY'
+from pathlib import Path
+import sys
+view = Path("LinguaBridge/RegionCaptureView.swift").read_text()
+methods = view[view.index("  private func armReturn()"):view.index("  private func pollCapture(")]
+test = Path("Tests/Build110Stage9JSmoke.swift").read_text()
+assert test.count("// HOST_ACTIONS") == 1
+Path(sys.argv[1]).write_text(test.replace("// HOST_ACTIONS",methods))
+PY
+swiftc -warnings-as-errors -swift-version 5 LinguaBridge/{API,RegionCaptureChannel,PositionedTranslation,MediaSubtitle}.swift "$work/Return.swift" -o "$work/check"
+"$work/check"
+
+===== END FILE: Tests/run-stage9j-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage9k-smoke.sh | SHA256: bd7336adb0cd282cfef5818724502ea414a46acd5f3d7c9d85a1210897d58e1b | BYTES: 934 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Extract the exact production controller, substituting only Apple platform
+# imports with mock declarations. No UI, real microphone, or network runs.
+python3 - "$work/Controller.swift" <<'PY'
+import sys
+from pathlib import Path
+src = Path('LinguaBridge/Live.swift').read_text()
+controller = src[src.index('private final class LiveResourceSafety'):src.index('private final class LiveViewLifetime')]
+Path(sys.argv[1]).write_text('import Foundation\n#if canImport(FoundationNetworking)\nimport FoundationNetworking\n#endif\n' + controller + '\n' + Path('Tests/Build110Stage9KSmoke.swift').read_text())
+PY
+swiftc -swift-version 5 LinguaBridge/API.swift LinguaBridge/LiveProtocol.swift LinguaBridge/MediaSubtitle.swift Tests/LockedControllerMocks.swift "$work/Controller.swift" -o "$work/controller-smoke"
+"$work/controller-smoke"
+
+===== END FILE: Tests/run-stage9k-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stage9m-smoke.sh | SHA256: 516e06f30c0e8c0c83881b125bdb7e5d23f46211bc09127b08b47394ec5f1f63 | BYTES: 677 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Include the actual production gate, state and direction wiring. Substitute
+# only the system availability query and the unrelated app error wrapper.
+{
+  printf '%s\n' 'import Foundation' 'struct AppError: Error { let message: String }'
+  sed -n '/^@MainActor final class ApplePackProbeGate</,/^\/\/ Explicit offline selection\./p' LinguaBridge/OfflineTranslation.swift | sed '$d'
+  cat Tests/Build110Stage9MSmoke.swift
+} > "$work/AppleProbes.swift"
+swiftc -parse-as-library -swift-version 5 -warnings-as-errors "$work/AppleProbes.swift" -o "$work/check"
+"$work/check"
+
+===== END FILE: Tests/run-stage9m-smoke.sh =====
+
+===== BEGIN FILE: Tests/run-stream-transport-smoke.sh | SHA256: e76741fd77c2626c94c58d4cdeca777932d3881e3adec9521be71777c728f534 | BYTES: 1046 =====
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Only enable the platform-gated transport in a temporary copy. Linux's mock
+# and macOS both use the same test-only byte adapter; no production source or server is modified.
+python3 - "$work/API.swift" <<'PY'
+import sys
+from pathlib import Path
+s=Path('LinguaBridge/API.swift').read_text()
+s=s.replace('#if canImport(Darwin)\n  private func streamTranslation', '#if true\n  private func streamTranslation')
+s=s.replace('#if canImport(Darwin)\n    if let preview', '#if true\n    if let preview')
+assert s.count('session.bytes(for: request)') == 1
+s=s.replace('session.bytes(for: request)', 'session.fixtureBytes(for: request)')
+# The buffered fixture has no native URLSession.AsyncBytes.task; native cancellation remains device-only.
+s=s.replace('defer { bytes.task.cancel() }', '')
+Path(sys.argv[1]).write_text(s)
+PY
+swiftc -swift-version 5 "$work/API.swift" Tests/StreamTransportSmoke.swift -o "$work/stream-smoke"
+"$work/stream-smoke"
+
+===== END FILE: Tests/run-stream-transport-smoke.sh =====
+
+===== BEGIN FILE: Tests/stage13f-regression-plan.json | SHA256: dcb3226b4779b1f2462fa1661a757f562c90d572a4980892e019b1a851db5f49 | BYTES: 21383 =====
+{
+  "run-stage13f-smoke": [
+    "bash",
+    "Tests/run-stage13f-smoke.sh"
+  ],
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "run-stage13a-smoke": [
+    "bash",
+    "Tests/run-stage13a-smoke.sh"
+  ],
+  "run-stage13b-smoke": [
+    "bash",
+    "Tests/run-stage13b-smoke.sh"
+  ],
+  "run-stage13c-smoke": [
+    "bash",
+    "Tests/run-stage13c-smoke.sh"
+  ],
+  "run-stage13d-smoke": [
+    "bash",
+    "Tests/run-stage13d-smoke.sh"
+  ],
+  "run-stage13e-smoke": [
+    "bash",
+    "Tests/run-stage13e-smoke.sh"
+  ],
+  "run-locked-controller-smoke": [
+    "bash",
+    "Tests/run-locked-controller-smoke.sh"
+  ],
+  "run-stream-transport-smoke": [
+    "bash",
+    "Tests/run-stream-transport-smoke.sh"
+  ],
+  "project-portable": [
+    "bash",
+    "Tests/run-build110-review.sh"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "APISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/APISmoke.swift"
+  ],
+  "Build110Stage11ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ZSmoke.swift"
+  ],
+  "run-stage11z-replay": [
+    "bash",
+    "Tests/run-stage11z-replay.sh"
+  ],
+  "run-stage11u-replay": [
+    "bash",
+    "Tests/run-stage11u-replay.sh"
+  ],
+  "run-stage11v-replay": [
+    "bash",
+    "Tests/run-stage11v-replay.sh"
+  ],
+  "run-stage11w-replay": [
+    "bash",
+    "Tests/run-stage11w-replay.sh"
+  ],
+  "run-stage11x-replay": [
+    "bash",
+    "Tests/run-stage11x-replay.sh"
+  ],
+  "run-stage11y-replay": [
+    "bash",
+    "Tests/run-stage11y-replay.sh"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "Build110Stage10ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage10ASmoke.swift"
+  ],
+  "Build110Stage11ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ASmoke.swift"
+  ],
+  "Build110Stage11BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11BSmoke.swift"
+  ],
+  "Build110Stage11DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11DSmoke.swift"
+  ],
+  "Build110Stage11ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ESmoke.swift"
+  ],
+  "Build110Stage11FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11FSmoke.swift"
+  ],
+  "Build110Stage11GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage11GSmoke.swift"
+  ],
+  "Build110Stage11HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11HSmoke.swift"
+  ],
+  "Build110Stage11ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ISmoke.swift"
+  ],
+  "Build110Stage11JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11JSmoke.swift"
+  ],
+  "Build110Stage11KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11KSmoke.swift"
+  ],
+  "Build110Stage11LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11LSmoke.swift"
+  ],
+  "Build110Stage11MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11MSmoke.swift"
+  ],
+  "Build110Stage11NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11NSmoke.swift"
+  ],
+  "Build110Stage11OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11OSmoke.swift"
+  ],
+  "Build110Stage11PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11PSmoke.swift"
+  ],
+  "Build110Stage11QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11QSmoke.swift"
+  ],
+  "Build110Stage11RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11RSmoke.swift"
+  ],
+  "Build110Stage11SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11SSmoke.swift"
+  ],
+  "Build110Stage11TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11TSmoke.swift"
+  ],
+  "Build110Stage11USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11USmoke.swift"
+  ],
+  "Build110Stage11VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11VSmoke.swift"
+  ],
+  "Build110Stage11WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11WSmoke.swift"
+  ],
+  "Build110Stage11XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11XSmoke.swift"
+  ],
+  "Build110Stage11YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11YSmoke.swift"
+  ],
+  "Build110Stage2Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage2Smoke.swift"
+  ],
+  "Build110Stage3Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage3Smoke.swift"
+  ],
+  "Build110Stage4Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage4Smoke.swift"
+  ],
+  "Build110Stage5Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage5Smoke.swift"
+  ],
+  "Build110Stage6BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6BSmoke.swift"
+  ],
+  "Build110Stage6CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6CSmoke.swift"
+  ],
+  "Build110Stage6DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6DSmoke.swift"
+  ],
+  "Build110Stage6ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6ESmoke.swift"
+  ],
+  "Build110Stage6FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6FSmoke.swift"
+  ],
+  "Build110Stage6Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage6Smoke.swift"
+  ],
+  "Build110Stage7ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7ASmoke.swift"
+  ],
+  "Build110Stage7BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7BSmoke.swift"
+  ],
+  "Build110Stage7CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7CSmoke.swift"
+  ],
+  "Build110Stage7DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7DSmoke.swift"
+  ],
+  "Build110Stage8ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ASmoke.swift"
+  ],
+  "Build110Stage8BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8BSmoke.swift"
+  ],
+  "Build110Stage8CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8CSmoke.swift"
+  ],
+  "Build110Stage8DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8DSmoke.swift"
+  ],
+  "Build110Stage8ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ESmoke.swift"
+  ],
+  "Build110Stage8FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8FSmoke.swift"
+  ],
+  "Build110Stage8GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8GSmoke.swift"
+  ],
+  "Build110Stage8HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8HSmoke.swift"
+  ],
+  "Build110Stage8ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8ISmoke.swift"
+  ],
+  "Build110Stage8JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8JSmoke.swift"
+  ],
+  "Build110Stage8KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8KSmoke.swift"
+  ],
+  "Build110Stage8LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8LSmoke.swift"
+  ],
+  "Build110Stage8MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8MSmoke.swift"
+  ],
+  "Build110Stage8NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8NSmoke.swift"
+  ],
+  "Build110Stage8OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8OSmoke.swift"
+  ],
+  "Build110Stage8PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8PSmoke.swift"
+  ],
+  "Build110Stage8QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8QSmoke.swift"
+  ],
+  "Build110Stage8RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8RSmoke.swift"
+  ],
+  "Build110Stage8SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8SSmoke.swift"
+  ],
+  "Build110Stage8TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8TSmoke.swift"
+  ],
+  "Build110Stage8WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage8WSmoke.swift"
+  ],
+  "Build110Stage8XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8XSmoke.swift"
+  ],
+  "Build110Stage8YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8YSmoke.swift"
+  ],
+  "Build110Stage8ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ZSmoke.swift"
+  ],
+  "Build110Stage9ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9ASmoke.swift"
+  ],
+  "Build110Stage9BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9BSmoke.swift"
+  ],
+  "Build110Stage9CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9CSmoke.swift"
+  ],
+  "Build110Stage9DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage9DSmoke.swift"
+  ],
+  "Build110Stage9ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ESmoke.swift"
+  ],
+  "Build110Stage9HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9HSmoke.swift"
+  ],
+  "Build110Stage9ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ISmoke.swift"
+  ],
+  "Build110Stage9LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9LSmoke.swift"
+  ],
+  "Build110Stage9NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9NSmoke.swift"
+  ],
+  "Build110Stage9OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9OSmoke.swift"
+  ],
+  "Build110Stage9PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9PSmoke.swift"
+  ],
+  "Build110Stage9QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9QSmoke.swift"
+  ],
+  "Build110Stage9RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9RSmoke.swift"
+  ],
+  "Build110Stage9SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9SSmoke.swift"
+  ],
+  "Build110Stage9TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9TSmoke.swift"
+  ],
+  "Build110Stage9USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9USmoke.swift"
+  ],
+  "Build110Stage9VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9VSmoke.swift"
+  ],
+  "Build110Stage9WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9WSmoke.swift"
+  ],
+  "Build110Stage9XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9XSmoke.swift"
+  ],
+  "Build110Stage9YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9YSmoke.swift"
+  ],
+  "Build110Stage9ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ZSmoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ],
+  "HistorySmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/HistoryTools.swift",
+    "Tests/HistorySmoke.swift"
+  ],
+  "PolishSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "Tests/PolishSmoke.swift"
+  ],
+  "Stage11VMix": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Stage11VMix.swift"
+  ],
+  "UsageSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/UsageSmoke.swift"
+  ],
+  "run-apple-feature-bridge-smoke": [
+    "bash",
+    "Tests/run-apple-feature-bridge-smoke.sh"
+  ],
+  "run-speech-controller-smoke": [
+    "bash",
+    "Tests/run-speech-controller-smoke.sh"
+  ],
+  "run-stage9f-smoke": [
+    "bash",
+    "Tests/run-stage9f-smoke.sh"
+  ],
+  "run-stage9g-smoke": [
+    "bash",
+    "Tests/run-stage9g-smoke.sh"
+  ],
+  "run-stage9j-smoke": [
+    "bash",
+    "Tests/run-stage9j-smoke.sh"
+  ],
+  "run-stage9k-smoke": [
+    "bash",
+    "Tests/run-stage9k-smoke.sh"
+  ],
+  "run-stage9m-smoke": [
+    "bash",
+    "Tests/run-stage9m-smoke.sh"
+  ],
+  "run-stage12a-smoke": [
+    "bash",
+    "Tests/run-stage12a-smoke.sh"
+  ],
+  "run-stage12b-smoke": [
+    "bash",
+    "Tests/run-stage12b-smoke.sh"
+  ],
+  "run-stage12c-smoke": [
+    "bash",
+    "Tests/run-stage12c-smoke.sh"
+  ]
+}
+
+===== END FILE: Tests/stage13f-regression-plan.json =====
+
+===== BEGIN FILE: Tests/stage14f-regression-plan.json | SHA256: 2c2d7899697acb94c2f44019ecc4a4a63b2286441decf8445a51687b9c1f4722 | BYTES: 21768 =====
+{
+  "run-stage14a-smoke": [
+    "bash",
+    "Tests/run-stage14a-smoke.sh"
+  ],
+  "run-stage14b-smoke": [
+    "bash",
+    "Tests/run-stage14b-smoke.sh"
+  ],
+  "run-stage14c-smoke": [
+    "bash",
+    "Tests/run-stage14c-smoke.sh"
+  ],
+  "run-stage14d-smoke": [
+    "bash",
+    "Tests/run-stage14d-smoke.sh"
+  ],
+  "run-stage14e-smoke": [
+    "bash",
+    "Tests/run-stage14e-smoke.sh"
+  ],
+  "run-stage13f-smoke": [
+    "bash",
+    "Tests/run-stage13f-smoke.sh"
+  ],
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "run-stage13a-smoke": [
+    "bash",
+    "Tests/run-stage13a-smoke.sh"
+  ],
+  "run-stage13b-smoke": [
+    "bash",
+    "Tests/run-stage13b-smoke.sh"
+  ],
+  "run-stage13c-smoke": [
+    "bash",
+    "Tests/run-stage13c-smoke.sh"
+  ],
+  "run-stage13d-smoke": [
+    "bash",
+    "Tests/run-stage13d-smoke.sh"
+  ],
+  "run-stage13e-smoke": [
+    "bash",
+    "Tests/run-stage13e-smoke.sh"
+  ],
+  "run-locked-controller-smoke": [
+    "bash",
+    "Tests/run-locked-controller-smoke.sh"
+  ],
+  "run-stream-transport-smoke": [
+    "bash",
+    "Tests/run-stream-transport-smoke.sh"
+  ],
+  "project-portable": [
+    "bash",
+    "Tests/run-build110-review.sh"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "APISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/APISmoke.swift"
+  ],
+  "Build110Stage11ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ZSmoke.swift"
+  ],
+  "run-stage11z-replay": [
+    "bash",
+    "Tests/run-stage11z-replay.sh"
+  ],
+  "run-stage11u-replay": [
+    "bash",
+    "Tests/run-stage11u-replay.sh"
+  ],
+  "run-stage11v-replay": [
+    "bash",
+    "Tests/run-stage11v-replay.sh"
+  ],
+  "run-stage11w-replay": [
+    "bash",
+    "Tests/run-stage11w-replay.sh"
+  ],
+  "run-stage11x-replay": [
+    "bash",
+    "Tests/run-stage11x-replay.sh"
+  ],
+  "run-stage11y-replay": [
+    "bash",
+    "Tests/run-stage11y-replay.sh"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "Build110Stage10ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage10ASmoke.swift"
+  ],
+  "Build110Stage11ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ASmoke.swift"
+  ],
+  "Build110Stage11BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11BSmoke.swift"
+  ],
+  "Build110Stage11DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11DSmoke.swift"
+  ],
+  "Build110Stage11ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ESmoke.swift"
+  ],
+  "Build110Stage11FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11FSmoke.swift"
+  ],
+  "Build110Stage11GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage11GSmoke.swift"
+  ],
+  "Build110Stage11HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11HSmoke.swift"
+  ],
+  "Build110Stage11ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ISmoke.swift"
+  ],
+  "Build110Stage11JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11JSmoke.swift"
+  ],
+  "Build110Stage11KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11KSmoke.swift"
+  ],
+  "Build110Stage11LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11LSmoke.swift"
+  ],
+  "Build110Stage11MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11MSmoke.swift"
+  ],
+  "Build110Stage11NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11NSmoke.swift"
+  ],
+  "Build110Stage11OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11OSmoke.swift"
+  ],
+  "Build110Stage11PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11PSmoke.swift"
+  ],
+  "Build110Stage11QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11QSmoke.swift"
+  ],
+  "Build110Stage11RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11RSmoke.swift"
+  ],
+  "Build110Stage11SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11SSmoke.swift"
+  ],
+  "Build110Stage11TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11TSmoke.swift"
+  ],
+  "Build110Stage11USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11USmoke.swift"
+  ],
+  "Build110Stage11VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11VSmoke.swift"
+  ],
+  "Build110Stage11WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11WSmoke.swift"
+  ],
+  "Build110Stage11XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11XSmoke.swift"
+  ],
+  "Build110Stage11YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11YSmoke.swift"
+  ],
+  "Build110Stage2Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage2Smoke.swift"
+  ],
+  "Build110Stage3Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage3Smoke.swift"
+  ],
+  "Build110Stage4Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage4Smoke.swift"
+  ],
+  "Build110Stage5Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage5Smoke.swift"
+  ],
+  "Build110Stage6BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6BSmoke.swift"
+  ],
+  "Build110Stage6CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6CSmoke.swift"
+  ],
+  "Build110Stage6DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6DSmoke.swift"
+  ],
+  "Build110Stage6ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6ESmoke.swift"
+  ],
+  "Build110Stage6FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6FSmoke.swift"
+  ],
+  "Build110Stage6Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage6Smoke.swift"
+  ],
+  "Build110Stage7ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7ASmoke.swift"
+  ],
+  "Build110Stage7BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7BSmoke.swift"
+  ],
+  "Build110Stage7CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7CSmoke.swift"
+  ],
+  "Build110Stage7DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7DSmoke.swift"
+  ],
+  "Build110Stage8ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ASmoke.swift"
+  ],
+  "Build110Stage8BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8BSmoke.swift"
+  ],
+  "Build110Stage8CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8CSmoke.swift"
+  ],
+  "Build110Stage8DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8DSmoke.swift"
+  ],
+  "Build110Stage8ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ESmoke.swift"
+  ],
+  "Build110Stage8FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8FSmoke.swift"
+  ],
+  "Build110Stage8GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8GSmoke.swift"
+  ],
+  "Build110Stage8HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8HSmoke.swift"
+  ],
+  "Build110Stage8ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8ISmoke.swift"
+  ],
+  "Build110Stage8JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8JSmoke.swift"
+  ],
+  "Build110Stage8KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8KSmoke.swift"
+  ],
+  "Build110Stage8LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8LSmoke.swift"
+  ],
+  "Build110Stage8MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8MSmoke.swift"
+  ],
+  "Build110Stage8NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8NSmoke.swift"
+  ],
+  "Build110Stage8OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8OSmoke.swift"
+  ],
+  "Build110Stage8PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8PSmoke.swift"
+  ],
+  "Build110Stage8QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8QSmoke.swift"
+  ],
+  "Build110Stage8RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8RSmoke.swift"
+  ],
+  "Build110Stage8SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8SSmoke.swift"
+  ],
+  "Build110Stage8TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8TSmoke.swift"
+  ],
+  "Build110Stage8WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage8WSmoke.swift"
+  ],
+  "Build110Stage8XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8XSmoke.swift"
+  ],
+  "Build110Stage8YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8YSmoke.swift"
+  ],
+  "Build110Stage8ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ZSmoke.swift"
+  ],
+  "Build110Stage9ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9ASmoke.swift"
+  ],
+  "Build110Stage9BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9BSmoke.swift"
+  ],
+  "Build110Stage9CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9CSmoke.swift"
+  ],
+  "Build110Stage9DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage9DSmoke.swift"
+  ],
+  "Build110Stage9ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ESmoke.swift"
+  ],
+  "Build110Stage9HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9HSmoke.swift"
+  ],
+  "Build110Stage9ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ISmoke.swift"
+  ],
+  "Build110Stage9LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9LSmoke.swift"
+  ],
+  "Build110Stage9NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9NSmoke.swift"
+  ],
+  "Build110Stage9OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9OSmoke.swift"
+  ],
+  "Build110Stage9PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9PSmoke.swift"
+  ],
+  "Build110Stage9QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9QSmoke.swift"
+  ],
+  "Build110Stage9RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9RSmoke.swift"
+  ],
+  "Build110Stage9SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9SSmoke.swift"
+  ],
+  "Build110Stage9TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9TSmoke.swift"
+  ],
+  "Build110Stage9USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9USmoke.swift"
+  ],
+  "Build110Stage9VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9VSmoke.swift"
+  ],
+  "Build110Stage9WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9WSmoke.swift"
+  ],
+  "Build110Stage9XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9XSmoke.swift"
+  ],
+  "Build110Stage9YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9YSmoke.swift"
+  ],
+  "Build110Stage9ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ZSmoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ],
+  "HistorySmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/HistoryTools.swift",
+    "Tests/HistorySmoke.swift"
+  ],
+  "PolishSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "Tests/PolishSmoke.swift"
+  ],
+  "Stage11VMix": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Stage11VMix.swift"
+  ],
+  "UsageSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/UsageSmoke.swift"
+  ],
+  "run-apple-feature-bridge-smoke": [
+    "bash",
+    "Tests/run-apple-feature-bridge-smoke.sh"
+  ],
+  "run-speech-controller-smoke": [
+    "bash",
+    "Tests/run-speech-controller-smoke.sh"
+  ],
+  "run-stage9f-smoke": [
+    "bash",
+    "Tests/run-stage9f-smoke.sh"
+  ],
+  "run-stage9g-smoke": [
+    "bash",
+    "Tests/run-stage9g-smoke.sh"
+  ],
+  "run-stage9j-smoke": [
+    "bash",
+    "Tests/run-stage9j-smoke.sh"
+  ],
+  "run-stage9k-smoke": [
+    "bash",
+    "Tests/run-stage9k-smoke.sh"
+  ],
+  "run-stage9m-smoke": [
+    "bash",
+    "Tests/run-stage9m-smoke.sh"
+  ],
+  "run-stage12a-smoke": [
+    "bash",
+    "Tests/run-stage12a-smoke.sh"
+  ],
+  "run-stage12b-smoke": [
+    "bash",
+    "Tests/run-stage12b-smoke.sh"
+  ],
+  "run-stage12c-smoke": [
+    "bash",
+    "Tests/run-stage12c-smoke.sh"
+  ]
+}
+
+===== END FILE: Tests/stage14f-regression-plan.json =====
+
+===== BEGIN FILE: Tests/stage16h-regression-plan.json | SHA256: 9fe7e969d78b653847d788acb078878942b5cb52735b50af873bfca9ddf2a38f | BYTES: 28372 =====
+{
+  "run-stage14a-smoke": [
+    "bash",
+    "Tests/run-stage14a-smoke.sh"
+  ],
+  "run-stage14b-smoke": [
+    "bash",
+    "Tests/run-stage14b-smoke.sh"
+  ],
+  "run-stage14c-smoke": [
+    "bash",
+    "Tests/run-stage14c-smoke.sh"
+  ],
+  "run-stage14d-smoke": [
+    "bash",
+    "Tests/run-stage14d-smoke.sh"
+  ],
+  "run-stage14e-smoke": [
+    "bash",
+    "Tests/run-stage14e-smoke.sh"
+  ],
+  "run-stage13f-smoke": [
+    "bash",
+    "Tests/run-stage13f-smoke.sh"
+  ],
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "run-stage13a-smoke": [
+    "bash",
+    "Tests/run-stage13a-smoke.sh"
+  ],
+  "run-stage13b-smoke": [
+    "bash",
+    "Tests/run-stage13b-smoke.sh"
+  ],
+  "run-stage13c-smoke": [
+    "bash",
+    "Tests/run-stage13c-smoke.sh"
+  ],
+  "run-stage13d-smoke": [
+    "bash",
+    "Tests/run-stage13d-smoke.sh"
+  ],
+  "run-stage13e-smoke": [
+    "bash",
+    "Tests/run-stage13e-smoke.sh"
+  ],
+  "run-locked-controller-smoke": [
+    "bash",
+    "Tests/run-locked-controller-smoke.sh"
+  ],
+  "run-stream-transport-smoke": [
+    "bash",
+    "Tests/run-stream-transport-smoke.sh"
+  ],
+  "project-portable": [
+    "bash",
+    "Tests/run-build110-review.sh"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "APISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/APISmoke.swift"
+  ],
+  "Build110Stage11ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ZSmoke.swift"
+  ],
+  "run-stage11z-replay": [
+    "bash",
+    "Tests/run-stage11z-replay.sh"
+  ],
+  "run-stage11u-replay": [
+    "bash",
+    "Tests/run-stage11u-replay.sh"
+  ],
+  "run-stage11v-replay": [
+    "bash",
+    "Tests/run-stage11v-replay.sh"
+  ],
+  "run-stage11w-replay": [
+    "bash",
+    "Tests/run-stage11w-replay.sh"
+  ],
+  "run-stage11x-replay": [
+    "bash",
+    "Tests/run-stage11x-replay.sh"
+  ],
+  "run-stage11y-replay": [
+    "bash",
+    "Tests/run-stage11y-replay.sh"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "Build110Stage10ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage10ASmoke.swift"
+  ],
+  "Build110Stage11ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ASmoke.swift"
+  ],
+  "Build110Stage11BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11BSmoke.swift"
+  ],
+  "Build110Stage11DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11DSmoke.swift"
+  ],
+  "Build110Stage11ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ESmoke.swift"
+  ],
+  "Build110Stage11FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11FSmoke.swift"
+  ],
+  "Build110Stage11GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage11GSmoke.swift"
+  ],
+  "Build110Stage11HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11HSmoke.swift"
+  ],
+  "Build110Stage11ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ISmoke.swift"
+  ],
+  "Build110Stage11JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11JSmoke.swift"
+  ],
+  "Build110Stage11KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11KSmoke.swift"
+  ],
+  "Build110Stage11LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11LSmoke.swift"
+  ],
+  "Build110Stage11MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11MSmoke.swift"
+  ],
+  "Build110Stage11NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11NSmoke.swift"
+  ],
+  "Build110Stage11OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11OSmoke.swift"
+  ],
+  "Build110Stage11PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11PSmoke.swift"
+  ],
+  "Build110Stage11QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11QSmoke.swift"
+  ],
+  "Build110Stage11RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11RSmoke.swift"
+  ],
+  "Build110Stage11SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11SSmoke.swift"
+  ],
+  "Build110Stage11TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11TSmoke.swift"
+  ],
+  "Build110Stage11USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11USmoke.swift"
+  ],
+  "Build110Stage11VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11VSmoke.swift"
+  ],
+  "Build110Stage11WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11WSmoke.swift"
+  ],
+  "Build110Stage11XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11XSmoke.swift"
+  ],
+  "Build110Stage11YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11YSmoke.swift"
+  ],
+  "Build110Stage2Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage2Smoke.swift"
+  ],
+  "Build110Stage3Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage3Smoke.swift"
+  ],
+  "Build110Stage4Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage4Smoke.swift"
+  ],
+  "Build110Stage5Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage5Smoke.swift"
+  ],
+  "Build110Stage6BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6BSmoke.swift"
+  ],
+  "Build110Stage6CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6CSmoke.swift"
+  ],
+  "Build110Stage6DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6DSmoke.swift"
+  ],
+  "Build110Stage6ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6ESmoke.swift"
+  ],
+  "Build110Stage6FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6FSmoke.swift"
+  ],
+  "Build110Stage6Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage6Smoke.swift"
+  ],
+  "Build110Stage7ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7ASmoke.swift"
+  ],
+  "Build110Stage7BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7BSmoke.swift"
+  ],
+  "Build110Stage7CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7CSmoke.swift"
+  ],
+  "Build110Stage7DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7DSmoke.swift"
+  ],
+  "Build110Stage8ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ASmoke.swift"
+  ],
+  "Build110Stage8BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8BSmoke.swift"
+  ],
+  "Build110Stage8CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8CSmoke.swift"
+  ],
+  "Build110Stage8DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8DSmoke.swift"
+  ],
+  "Build110Stage8ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ESmoke.swift"
+  ],
+  "Build110Stage8FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8FSmoke.swift"
+  ],
+  "Build110Stage8GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8GSmoke.swift"
+  ],
+  "Build110Stage8HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8HSmoke.swift"
+  ],
+  "Build110Stage8ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8ISmoke.swift"
+  ],
+  "Build110Stage8JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8JSmoke.swift"
+  ],
+  "Build110Stage8KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8KSmoke.swift"
+  ],
+  "Build110Stage8LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8LSmoke.swift"
+  ],
+  "Build110Stage8MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8MSmoke.swift"
+  ],
+  "Build110Stage8NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8NSmoke.swift"
+  ],
+  "Build110Stage8OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8OSmoke.swift"
+  ],
+  "Build110Stage8PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8PSmoke.swift"
+  ],
+  "Build110Stage8QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8QSmoke.swift"
+  ],
+  "Build110Stage8RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8RSmoke.swift"
+  ],
+  "Build110Stage8SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8SSmoke.swift"
+  ],
+  "Build110Stage8TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8TSmoke.swift"
+  ],
+  "Build110Stage8WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage8WSmoke.swift"
+  ],
+  "Build110Stage8XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8XSmoke.swift"
+  ],
+  "Build110Stage8YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8YSmoke.swift"
+  ],
+  "Build110Stage8ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ZSmoke.swift"
+  ],
+  "Build110Stage9ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9ASmoke.swift"
+  ],
+  "Build110Stage9BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9BSmoke.swift"
+  ],
+  "Build110Stage9CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9CSmoke.swift"
+  ],
+  "Build110Stage9DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage9DSmoke.swift"
+  ],
+  "Build110Stage9ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ESmoke.swift"
+  ],
+  "Build110Stage9HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9HSmoke.swift"
+  ],
+  "Build110Stage9ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ISmoke.swift"
+  ],
+  "Build110Stage9LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9LSmoke.swift"
+  ],
+  "Build110Stage9NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9NSmoke.swift"
+  ],
+  "Build110Stage9OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9OSmoke.swift"
+  ],
+  "Build110Stage9PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9PSmoke.swift"
+  ],
+  "Build110Stage9QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9QSmoke.swift"
+  ],
+  "Build110Stage9RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9RSmoke.swift"
+  ],
+  "Build110Stage9SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9SSmoke.swift"
+  ],
+  "Build110Stage9TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9TSmoke.swift"
+  ],
+  "Build110Stage9USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9USmoke.swift"
+  ],
+  "Build110Stage9VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9VSmoke.swift"
+  ],
+  "Build110Stage9WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9WSmoke.swift"
+  ],
+  "Build110Stage9XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9XSmoke.swift"
+  ],
+  "Build110Stage9YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9YSmoke.swift"
+  ],
+  "Build110Stage9ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ZSmoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ],
+  "HistorySmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/HistoryTools.swift",
+    "Tests/HistorySmoke.swift"
+  ],
+  "PolishSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "Tests/PolishSmoke.swift"
+  ],
+  "Stage11VMix": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Stage11VMix.swift"
+  ],
+  "UsageSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/UsageSmoke.swift"
+  ],
+  "run-apple-feature-bridge-smoke": [
+    "bash",
+    "Tests/run-apple-feature-bridge-smoke.sh"
+  ],
+  "run-speech-controller-smoke": [
+    "bash",
+    "Tests/run-speech-controller-smoke.sh"
+  ],
+  "run-stage9f-smoke": [
+    "bash",
+    "Tests/run-stage9f-smoke.sh"
+  ],
+  "run-stage9g-smoke": [
+    "bash",
+    "Tests/run-stage9g-smoke.sh"
+  ],
+  "run-stage9j-smoke": [
+    "bash",
+    "Tests/run-stage9j-smoke.sh"
+  ],
+  "run-stage9k-smoke": [
+    "bash",
+    "Tests/run-stage9k-smoke.sh"
+  ],
+  "run-stage9m-smoke": [
+    "bash",
+    "Tests/run-stage9m-smoke.sh"
+  ],
+  "run-stage12a-smoke": [
+    "bash",
+    "Tests/run-stage12a-smoke.sh"
+  ],
+  "run-stage12b-smoke": [
+    "bash",
+    "Tests/run-stage12b-smoke.sh"
+  ],
+  "run-stage12c-smoke": [
+    "bash",
+    "Tests/run-stage12c-smoke.sh"
+  ],
+  "run-stage15c-smoke": [
+    "bash",
+    "Tests/run-stage15c-smoke.sh"
+  ],
+  "run-stage16b-smoke": [
+    "bash",
+    "Tests/run-stage16b-smoke.sh"
+  ],
+  "run-stage16b2-smoke": [
+    "bash",
+    "Tests/run-stage16b2-smoke.sh"
+  ],
+  "run-stage16b3-smoke": [
+    "bash",
+    "Tests/run-stage16b3-smoke.sh"
+  ],
+  "run-stage16c1-smoke": [
+    "bash",
+    "Tests/run-stage16c1-smoke.sh"
+  ],
+  "run-stage16c2-smoke": [
+    "bash",
+    "Tests/run-stage16c2-smoke.sh"
+  ],
+  "run-stage16c3-smoke": [
+    "bash",
+    "Tests/run-stage16c3-smoke.sh"
+  ],
+  "run-stage16d1-smoke": [
+    "bash",
+    "Tests/run-stage16d1-smoke.sh"
+  ],
+  "run-stage16d2-smoke": [
+    "bash",
+    "Tests/run-stage16d2-smoke.sh"
+  ],
+  "run-stage16d3-smoke": [
+    "bash",
+    "Tests/run-stage16d3-smoke.sh"
+  ],
+  "run-stage16d3b-smoke": [
+    "bash",
+    "Tests/run-stage16d3b-smoke.sh"
+  ],
+  "run-stage16d4-smoke": [
+    "bash",
+    "Tests/run-stage16d4-smoke.sh"
+  ],
+  "run-stage16d4b-smoke": [
+    "bash",
+    "Tests/run-stage16d4b-smoke.sh"
+  ],
+  "run-stage16d5-smoke": [
+    "bash",
+    "Tests/run-stage16d5-smoke.sh"
+  ],
+  "run-stage16d6-smoke": [
+    "bash",
+    "Tests/run-stage16d6-smoke.sh"
+  ],
+  "run-stage16d7-smoke": [
+    "bash",
+    "Tests/run-stage16d7-smoke.sh"
+  ],
+  "run-stage16e1-replay": [
+    "bash",
+    "Tests/run-stage16e1-replay.sh"
+  ],
+  "run-stage16e1-smoke": [
+    "bash",
+    "Tests/run-stage16e1-smoke.sh"
+  ],
+  "run-stage16e2-smoke": [
+    "bash",
+    "Tests/run-stage16e2-smoke.sh"
+  ],
+  "run-stage16e3-smoke": [
+    "bash",
+    "Tests/run-stage16e3-smoke.sh"
+  ],
+  "run-stage16e4-smoke": [
+    "bash",
+    "Tests/run-stage16e4-smoke.sh"
+  ],
+  "run-stage16e5-smoke": [
+    "bash",
+    "Tests/run-stage16e5-smoke.sh"
+  ],
+  "run-stage16e6-smoke": [
+    "bash",
+    "Tests/run-stage16e6-smoke.sh"
+  ],
+  "run-stage16e7-smoke": [
+    "bash",
+    "Tests/run-stage16e7-smoke.sh"
+  ],
+  "run-stage16e7b-smoke": [
+    "bash",
+    "Tests/run-stage16e7b-smoke.sh"
+  ],
+  "run-stage16e7c-smoke": [
+    "bash",
+    "Tests/run-stage16e7c-smoke.sh"
+  ],
+  "run-stage16e7d-smoke": [
+    "bash",
+    "Tests/run-stage16e7d-smoke.sh"
+  ],
+  "run-stage16e7e-smoke": [
+    "bash",
+    "Tests/run-stage16e7e-smoke.sh"
+  ],
+  "run-stage16e7f-smoke": [
+    "bash",
+    "Tests/run-stage16e7f-smoke.sh"
+  ],
+  "run-stage16e7g-smoke": [
+    "bash",
+    "Tests/run-stage16e7g-smoke.sh"
+  ],
+  "run-stage16f1-smoke": [
+    "bash",
+    "Tests/run-stage16f1-smoke.sh"
+  ],
+  "run-stage16f2-smoke": [
+    "bash",
+    "Tests/run-stage16f2-smoke.sh"
+  ],
+  "run-stage16f3-smoke": [
+    "bash",
+    "Tests/run-stage16f3-smoke.sh"
+  ],
+  "run-stage16f4-smoke": [
+    "bash",
+    "Tests/run-stage16f4-smoke.sh"
+  ],
+  "run-stage16g1-smoke": [
+    "bash",
+    "Tests/run-stage16g1-smoke.sh"
+  ],
+  "run-stage16g2-smoke": [
+    "bash",
+    "Tests/run-stage16g2-smoke.sh"
+  ],
+  "run-stage16g3-smoke": [
+    "bash",
+    "Tests/run-stage16g3-smoke.sh"
+  ],
+  "run-stage16g4-smoke": [
+    "bash",
+    "Tests/run-stage16g4-smoke.sh"
+  ],
+  "run-stage16h2-smoke": [
+    "bash",
+    "Tests/run-stage16h2-smoke.sh"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ],
+  "run-stage16i3-smoke": [
+    "bash",
+    "Tests/run-stage16i3-smoke.sh"
+  ],
+  "run-stage16i4fix1-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix1-smoke.sh"
+  ],
+  "run-stage16i4fix10-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix10-smoke.sh"
+  ],
+  "run-stage16i4fix11-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11-smoke.sh"
+  ],
+  "run-stage16i4fix11b-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11b-smoke.sh"
+  ],
+  "run-stage16i4fix11c-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11c-smoke.sh"
+  ],
+  "run-stage16i4fix11d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11d-smoke.sh"
+  ],
+  "run-stage16i4fix11e-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11e-smoke.sh"
+  ],
+  "run-stage16i4fix12a-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12a-smoke.sh"
+  ],
+  "run-stage16i4fix12b-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12b-smoke.sh"
+  ],
+  "run-stage16i4fix12c-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12c-smoke.sh"
+  ],
+  "run-stage16i4fix12d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12d-smoke.sh"
+  ],
+  "run-stage16i4fix12e-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12e-smoke.sh"
+  ],
+  "run-stage16i4fix12f-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12f-smoke.sh"
+  ],
+  "run-stage16i4fix12g-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12g-smoke.sh"
+  ],
+  "run-stage16i4fix12h-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12h-smoke.sh"
+  ],
+  "run-stage16i4fix12i-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12i-smoke.sh"
+  ],
+  "run-stage16i4fix2-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix2-smoke.sh"
+  ],
+  "run-stage16i4fix3-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix3-smoke.sh"
+  ],
+  "run-stage16i4fix4-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix4-smoke.sh"
+  ],
+  "run-stage16i4fix5-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix5-smoke.sh"
+  ],
+  "run-stage16i4fix6-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix6-smoke.sh"
+  ],
+  "run-stage16i4fix7-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix7-smoke.sh"
+  ],
+  "run-stage16i4fix8-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix8-smoke.sh"
+  ],
+  "run-stage16i4fix9-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix9-smoke.sh"
+  ],
+  "run-consolidated-authorization-smoke": [
+    "bash",
+    "Tests/run-consolidated-authorization-smoke.sh"
+  ],
+  "run-consolidated-closure-smoke": [
+    "bash",
+    "Tests/run-consolidated-closure-smoke.sh"
+  ],
+  "run-consolidated-data-safety-smoke": [
+    "bash",
+    "Tests/run-consolidated-data-safety-smoke.sh"
+  ],
+  "run-consolidated-history-bounded-smoke": [
+    "bash",
+    "Tests/run-consolidated-history-bounded-smoke.sh"
+  ],
+  "run-consolidated-live-reliability-smoke": [
+    "bash",
+    "Tests/run-consolidated-live-reliability-smoke.sh"
+  ],
+  "run-consolidated-model-list-smoke": [
+    "bash",
+    "Tests/run-consolidated-model-list-smoke.sh"
+  ],
+  "run-consolidated-preview-smoke": [
+    "bash",
+    "Tests/run-consolidated-preview-smoke.sh"
+  ],
+  "run-consolidated-region-smoke": [
+    "bash",
+    "Tests/run-consolidated-region-smoke.sh"
+  ],
+  "run-consolidated-settings-smoke": [
+    "bash",
+    "Tests/run-consolidated-settings-smoke.sh"
+  ],
+  "run-consolidated-stream-model-smoke": [
+    "bash",
+    "Tests/run-consolidated-stream-model-smoke.sh"
+  ],
+  "run-consolidated-tail-smoke": [
+    "bash",
+    "Tests/run-consolidated-tail-smoke.sh"
+  ]
+}
+
+===== END FILE: Tests/stage16h-regression-plan.json =====
+
+===== BEGIN FILE: Tests/stage16i4-evidence/BackupMergeBoundaryProbe.swift | SHA256: f7f855e294871d26f96c2141b0a7adea7d98982c480c35b8e5b466998e2f43c7 | BYTES: 2340 =====
+import Foundation
+@main struct BackupMergeBoundaryProbe {
+  static func main() throws {
+    let original = Provider(name: "Example", base: "https://api.example.com/v1", model: "m", mode: .chat)
+    let preferences = BackupPreferences(theme: "经典蓝", fontSize: 23, speechRate: 0.5, speechPitch: 1, autoTextDirection: true, flipRemote: true)
+    func backup(_ p: Provider) -> ConfigurationBackup {
+      ConfigurationBackup(providers: [p], favorites: [p.id.uuidString: ["imported"]], phrases: [], preferences: preferences)
+    }
+    let oldStars = [original.id.uuidString: ["existing"]]
+    var altered = original; altered.base = "https://other.example.com/v1"
+    let (other, otherStars) = try backup(altered).mergedProviders(existing: [original], existingFavorites: oldStars)
+    precondition(other.count == 2 && other[0] == original && other[1].id != original.id && otherStars[original.id.uuidString] == ["existing"] && otherStars[other[1].id.uuidString] == ["imported"])
+    print("PASS same UUID with different endpoint receives fresh ID and isolated favorites")
+    altered = original; altered.base = "https://API.EXAMPLE.COM:443/v1/"
+    let (same, sameStars) = try backup(altered).mergedProviders(existing: [original], existingFavorites: oldStars)
+    precondition(same == [original] && sameStars[original.id.uuidString] == ["existing", "imported"])
+    print("PASS equivalent scope retains original provider and merges favorites")
+    altered = original; altered.temperature = 0.8
+    let (changed, changedStars) = try backup(altered).mergedProviders(existing: [original], existingFavorites: oldStars)
+    precondition(changed.count == 2 && changed[0] == original && changed[1].id != original.id && changedStars[original.id.uuidString] == ["existing"])
+    print("PASS different parameters do not overwrite existing provider")
+    altered = original; altered.name = "%73%6B%2D" + String(repeating: "a", count: 20)
+    do { _ = try backup(altered).encoded(); fatalError("percent-encoded secret accepted") } catch { print("PASS percent-encoded known-pattern secret rejected") }
+    altered = original; altered.name = "custom-token-for-probe-only"
+    do { _ = try backup(altered).encoded(knownKeys: [altered.name]); fatalError("known arbitrary key accepted") } catch { print("PASS explicitly known arbitrary key rejected") }
+  }
+}
+
+===== END FILE: Tests/stage16i4-evidence/BackupMergeBoundaryProbe.swift =====

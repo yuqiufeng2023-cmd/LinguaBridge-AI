@@ -1,0 +1,2914 @@
+
+===== BEGIN FILE: Tests/Build110Stage8PSmoke.swift | SHA256: 263f9ce847c04ad1df6ed18124caae0e368a7ee4059439614df3c287cb9ebd25 | BYTES: 5506 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Real API serialization through a mock URLProtocol; no network or credentials.
+final class Stage8PProtocol: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    var data = request.httpBody ?? Data()
+    if data.isEmpty, let stream = request.httpBodyStream {
+      stream.open(); defer { stream.close() }
+      var b = [UInt8](repeating: 0, count: 4096)
+      while true { let n = stream.read(&b, maxLength: b.count); if n <= 0 { break }; data.append(contentsOf: b.prefix(n)) }
+    }
+    let body = String(decoding: data, as: UTF8.self)
+    precondition(body.contains("professional terminology") && body.contains("Stage8P-old-term") && !body.contains("Stage8P-new-term"), "request must use captured preferences")
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data("{\"choices\":[{\"message\":{\"content\":\"translated\"}}]}".utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+@main struct Stage8PSmoke {
+  static func main() async throws {
+    let suite = "Stage8P-" + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("business", forKey: TranslationPreferences.sceneKey)
+    defaults.set("ciao=>Stage8P-old-term", forKey: TranslationPreferences.glossaryKey)
+    let prefs = TranslationPreferences.Snapshot(defaults: defaults)
+    defaults.set("medical", forKey: TranslationPreferences.sceneKey)
+    defaults.set("ciao=>Stage8P-new-term", forKey: TranslationPreferences.glossaryKey)
+    let changed = TranslationPreferences.Snapshot(defaults: defaults)
+    precondition(prefs != changed && prefs.configured(base:"", text:"ciao").contains("Stage8P-old-term"))
+    let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [Stage8PProtocol.self]
+    let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+    let p = Provider(name:"test", base:"https://stage8p.example/v1", model:"test", mode:.chat)
+    let result = try await TranslationAPI(provider:p, key:"fake-stage8p-key", session:session).translate("ciao", from:"Italian", to:"Chinese", preferenceSnapshot:prefs)
+    precondition(result == "translated")
+    func scope(_ engine: FeatureTranslationEngine = .cloud(p), source: String = "it-IT", target: String = "zh-CN", credential: UInt8 = 1, local: Bool = true, custom: String = "", preferences: TranslationPreferences.Snapshot = prefs) -> LiveMediaCacheScope {
+      .init(sourceID:source, targetID:target, engine:engine, credentialDigest:Data([credential]), localSpeech:local, custom:custom, preferences:preferences)
+    }
+    let a = LiveVideoTranslationCache.Key(text:"ciao", previousSource:"", previousTranslation:"")
+    let b = LiveVideoTranslationCache.Key(text:"ciao", previousSource:"prima", previousTranslation:"之前")
+    var cache = LiveVideoSessionCache<LiveMediaCacheScope>()
+    let base = scope(); let first = cache.begin(base)
+    cache.put(a,"你好",run:first); cache.put(b,"再见",run:first)
+    cache.put(a," \n",run:first); precondition(cache.get(a,run:first) == "你好")
+    cache.endRun(); precondition(cache.get(a,run:first) == nil)
+    cache.put(a,"late",run:first)
+    let second = cache.begin(base); precondition(first != second && cache.get(a,run:second) == "你好" && cache.get(b,run:second) == "再见")
+    cache.put(a,"late",run:first); precondition(cache.get(a,run:second) == "你好")
+    var model = p; model.model = "changed"
+    var endpoint = p; endpoint.base = "https://different.example/v1"
+    var temp = p; temp.temperature = 0.3
+    var account = p; account.id = UUID()
+    let changes = [scope(.apple),scope(.cloud(model)),scope(.cloud(endpoint)),scope(.cloud(temp)),scope(.cloud(account)),scope(source:"en-US"),scope(target:"fr-FR"),scope(credential:2),scope(local:false),scope(custom:"different"),scope(preferences:changed)]
+    for different in changes {
+      let old = cache.begin(base); cache.put(a,"old",run:old)
+      let next = cache.begin(different); precondition(cache.count == 0 && cache.get(a,run:next) == nil)
+      cache.put(a,"late",run:old); precondition(cache.count == 0)
+      cache.put(a,"new",run:next)
+      let back = cache.begin(base); precondition(cache.get(a,run:back) == nil)
+    }
+    let current = cache.begin(base)
+    for i in 0..<5000 {
+      let k = LiveVideoTranslationCache.Key(text:"text\(i)", previousSource:String(repeating:"p", count:i%2048), previousTranslation:"")
+      cache.put(k,"译文\(i)",run:current)
+      precondition(cache.count <= 128 && cache.bytes <= 128_000 && cache.get(k,run:current) == "译文\(i)")
+    }
+    cache.reset(); precondition(cache.count == 0 && cache.bytes == 0)
+    cache.put(a,"late",run:current); precondition(cache.count == 0)
+    let newFile = cache.begin(base); precondition(cache.get(a,run:newFile) == nil)
+    print("PASS Stage 8P: exact context, pause/retry reuse, stale-token rejection, 11 configuration isolation cases, 5000 bounded writes, file reset, captured scene/glossary in real API mock")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8PSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8QSmoke.swift | SHA256: 7f7de9f74ae54509c207e70408c20ab739ed134ceed7899343cc960c22fb90dc | BYTES: 3622 =====
+import Foundation
+@main struct Stage8QSmoke {
+  static func main() throws {
+    var anchor = LiveVideoResumeContext<String>()
+    let a = MediaSubtitleCue(startMS: 1000, endMS: 3000, original:"ciao", translated:"你好")
+    let b = MediaSubtitleCue(startMS: 3500, endMS: 5000, original:"grazie", translated:"谢谢")
+    let c = MediaSubtitleCue(startMS: 6000, endMS: 7000, original:"bene", translated:"好")
+    anchor.remember(scope:"A", position: 4500, cues:[a,b,c])
+    precondition(anchor.previous(scope:"A", position:4500) == a)
+    anchor.remember(scope:"A", position:5000, cues:[a,b,c])
+    precondition(anchor.previous(scope:"A", position:5000) == b)
+    precondition(anchor.previous(scope:"B", position:5000) == nil)
+    precondition(anchor.previous(scope:"A", position:5000) == nil)
+    anchor.remember(scope:"A", position:5000, cues:[a,b,c])
+    precondition(anchor.previous(scope:"A", position:5001) == nil)
+    precondition(anchor.previous(scope:"A", position:5000) == nil)
+    anchor.remember(scope:"A", position:10000, cues:[a,b,c])
+    precondition(anchor.previous(scope:"A", position:10000) == c)
+    anchor.remember(scope:"A", position:10001, cues:[a,b,c])
+    precondition(anchor.previous(scope:"A", position:10001) == nil)
+    anchor.remember(scope:"A", position:6000, cues:[])
+    precondition(anchor.previous(scope:"A", position:6000) == nil)
+    var invalid = a; invalid.translated = " "
+    anchor.remember(scope:"A", position:3000, cues:[invalid])
+    precondition(anchor.previous(scope:"A", position:3000) == nil)
+    invalid.translated = String(repeating:"x",count:128001)
+    anchor.remember(scope:"A", position:3000, cues:[invalid])
+    precondition(anchor.previous(scope:"A", position:3000) == nil)
+    anchor.remember(scope:"A", position:5000, cues:[a,b,c]); anchor.clear()
+    precondition(anchor.previous(scope:"A", position:5000) == nil)
+    // Same exact prior context permits the already completed translation to be reused.
+    let next = MediaSubtitleCue(startMS:5200,endMS:5500,original:"prego",translated:"")
+    anchor.remember(scope:"A",position:5000,cues:[a,b,c])
+    let previous = LiveVideoTranslationCache.context(previous:anchor.previous(scope:"A",position:5000),next:next)
+    let key = LiveVideoTranslationCache.Key(text:next.original,previousSource:previous?.original ?? "",previousTranslation:previous?.translated ?? "")
+    var cache = LiveVideoSessionCache<String>(); let first = cache.begin("A")
+    cache.put(key,"不客气",run:first); cache.endRun()
+    let second = cache.begin("A"); precondition(cache.get(key,run:second) == "不客气")
+    let total = 86_400_001
+    var cursor = 0, count = 0
+    while let window = LiveVideoWindow.next(at:cursor,total:total) {
+      let end = window.endMS, start = window.startMS
+      for delta in 0...3 {
+        let observed = max(start,end-delta)
+        precondition(window.resumePosition(observed:observed,reachedNativeEnd:false) == observed)
+        let expected = delta <= 2 ? end : observed
+        precondition(window.resumePosition(observed:observed,reachedNativeEnd:true) == expected || observed == start && end-start <= 2)
+      }
+      precondition(window.resumePosition(observed:start-1,reachedNativeEnd:false) == start)
+      precondition(window.resumePosition(observed:end+1,reachedNativeEnd:false) == end)
+      cursor = end; count += 1
+    }
+    precondition(count == 7201 && cursor == total)
+    print("PASS Stage 8Q: exact automatic resume context, scope/seek invalidation, played-only bounded anchor, cache reuse, \(count) simulated 24h windows with native completion vs manual pause boundaries")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8QSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8RSmoke.swift | SHA256: f04d6f28bae2bd24e8aa4625b9620a37c9813b057faf7c307c330e231db2de18 | BYTES: 2167 =====
+import Foundation
+
+@main struct Stage8RSmoke {
+  enum Failure: Error { case timeout, recognition }
+  static func main() async throws {
+    for _ in 0..<500 {
+      let completion = MediaRecognitionCompletion<Int>()
+      // Concurrent completion attempts: final results, errors and timer.
+      DispatchQueue.concurrentPerform(iterations: 8) { i in
+        if i % 2 == 0 { completion.finish(.success(i)) }
+        else { completion.finish(.failure(Failure.timeout)) }
+      }
+      var iterator = completion.stream.makeAsyncIterator()
+      let first = await iterator.next(); precondition(first != nil)
+      let second = await iterator.next(); precondition(second == nil)
+      precondition(!completion.finish(.success(99)))
+    }
+    let failed = MediaRecognitionCompletion<Int>()
+    precondition(failed.finish(.failure(Failure.recognition)))
+    precondition(!failed.finish(.success(1)))
+    var f = failed.stream.makeAsyncIterator()
+    if case .failure(let error)? = await f.next() { precondition(error is Failure) }
+    else { fatalError("failure was swallowed") }
+    let success = MediaRecognitionCompletion<Int>()
+    precondition(success.finish(.success(42)))
+    precondition(!success.finish(.failure(Failure.timeout)))
+    var s = success.stream.makeAsyncIterator()
+    if case .success(42)? = await s.next() {} else { fatalError("success was overwritten") }
+    let cancelled = MediaRecognitionCompletion<Int>()
+    let consumer = Task {
+      for await _ in cancelled.stream { try Task.checkCancellation() }
+      try Task.checkCancellation()
+    }
+    consumer.cancel()
+    do { try await consumer.value; fatalError("cancellation ignored") } catch is CancellationError {}
+    // A late callback remains isolated to the old completion, not the next request.
+    cancelled.finish(.success(1))
+    let next = MediaRecognitionCompletion<Int>()
+    next.finish(.success(2))
+    var n = next.stream.makeAsyncIterator()
+    if case .success(2)? = await n.next() {} else { fatalError("stale result") }
+    print("PASS Stage 8R: 4,000 concurrent terminal attempts, one result per request, error/success ordering, cancellation and new-request isolation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8RSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8SSmoke.swift | SHA256: 517a26d51161e6977e1931d1ab47e1dd12f32d70afb123d1bfa82d5790f0870f | BYTES: 2083 =====
+import Foundation
+@main struct Stage8SSmoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let parent = fm.temporaryDirectory.appendingPathComponent("Stage8S-test-" + UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: parent, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: parent) }
+    let original = parent.appendingPathComponent("original.m4a")
+    try Data([1, 2, 3]).write(to: original)
+    let oldRoot = parent.appendingPathComponent("LinguaBridge-recognition-v110", isDirectory: true)
+    try fm.createDirectory(at: oldRoot, withIntermediateDirectories: false)
+    let stale = oldRoot.appendingPathComponent("stale.m4a")
+    try Data([4]).write(to: stale)
+    let root = try MediaRecognitionScratch.prepareRoot(in: parent)
+    precondition(!fm.fileExists(atPath: stale.path))
+    var a: MediaRecognitionScratch? = try MediaRecognitionScratch.make(in: root)
+    var b: MediaRecognitionScratch? = try MediaRecognitionScratch.make(in: root)
+    let x = a!.url, y = b!.url
+    precondition(x != y)
+    try Data([1]).write(to: x); try Data([2]).write(to: y)
+    a = nil
+    precondition(!fm.fileExists(atPath: x.deletingLastPathComponent().path))
+    precondition(fm.fileExists(atPath: y.path))
+    b = nil
+    precondition(!fm.fileExists(atPath: y.deletingLastPathComponent().path))
+    let data = try Data(contentsOf: original); precondition(data == Data([1, 2, 3]))
+    for _ in 0..<500 { let scratch = try MediaRecognitionScratch.make(in: root); try Data([1]).write(to: scratch.url) }
+    let remaining = try fm.contentsOfDirectory(atPath: root.path); precondition(remaining.isEmpty)
+    try fm.removeItem(at: root)
+    try fm.createSymbolicLink(at: root, withDestinationURL: parent)
+    do { _ = try MediaRecognitionScratch.prepareRoot(in: parent); fatalError("symlink accepted") } catch is CocoaError {}
+    precondition(fm.fileExists(atPath: original.path))
+    print("PASS Stage 8S: recognition scratch ownership, 500 create/cleanup cycles, stale root cleanup, sibling isolation and symlink rejection")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8SSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8TSmoke.swift | SHA256: d3206e323c4bed9c44e4c5a8e9e97e4609c39e2cbfd23105c59fbb45aa6f3ad8 | BYTES: 2075 =====
+import Foundation
+@main struct Stage8TSmoke {
+  @MainActor static func main() async throws {
+    let gate = MediaWorkerGate()
+    let token = gate.acquire()!
+    precondition(gate.isBusy && gate.acquire() == nil)
+    // Simulate cancellation-ignoring provider: cancellation alone must not release.
+    let retiring = Task { @MainActor in
+      defer { gate.release(token) }
+      let until = ContinuousClock.now.advanced(by: .milliseconds(50))
+      while ContinuousClock.now < until { await Task.yield() }
+    }
+    retiring.cancel()
+    for _ in 0..<100 { precondition(gate.acquire() == nil) }
+    await retiring.value
+    let replacement = gate.acquire()!
+    gate.release(token)
+    precondition(gate.isBusy && gate.acquire() == nil)
+    gate.release(replacement)
+    for _ in 0..<10_000 {
+      let owner = gate.acquire()!
+      precondition(gate.acquire() == nil)
+      gate.release(UUID()); precondition(gate.isBusy)
+      gate.release(owner); precondition(!gate.isBusy)
+    }
+    var budget = MediaPayloadBudget(maxItems: 2, maxBytes: 8)
+    try budget.add("你好"); try budget.add("ab")
+    precondition(budget.bytes == 8 && budget.items == 2)
+    do { try budget.add(""); fatalError("item limit bypassed") } catch is MediaSubtitleError {}
+    var oversized = MediaPayloadBudget(maxItems: 4, maxBytes: 8)
+    do { try oversized.add("你好啊"); fatalError("byte limit bypassed") } catch is MediaSubtitleError {}
+    precondition(oversized.bytes == 0 && oversized.items == 0)
+    try oversized.add("12345678")
+    do { try oversized.add("a"); fatalError("byte limit bypassed") } catch is MediaSubtitleError {}
+    precondition(oversized.items == 1 && oversized.bytes == 8)
+    for _ in 0..<7201 {
+      var window = MediaPayloadBudget(maxItems:512,maxBytes:128_000)
+      for _ in 0..<256 { try window.add("ciao"); try window.add("你好") }
+      precondition(window.items == 512 && window.bytes == 2560)
+    }
+    print("PASS Stage 8T: cancellation-retained gate, stale release, 10000 ownership cycles, UTF-8/item budgets and 7201 simulated window resets")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8TSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8WSmoke.swift | SHA256: 0e95f82274bfb21fff66d36ea5e6a6546cb13fcaeec8ab072afe6732d996f1ea | BYTES: 2682 =====
+import Foundation
+
+@main struct Build110Stage8WSmoke {
+  static func main() throws {
+    let one = Provider(name: "test", base: "https://example.com/v1", model: "model", mode: .chat)
+    let name = "Stage8W-\(UUID())"
+    let defaults = UserDefaults(suiteName: name)!
+    defer { defaults.removePersistentDomain(forName: name) }
+    let initial = TranslationPreferences.Snapshot(defaults: defaults)
+    let config = try RegionCloudConfiguration(provider: one, key: "secret-test-value", preferences: initial)
+    precondition(config.matches(provider: one, key: "secret-test-value", preferences: initial))
+    precondition(!config.matches(provider: one, key: "changed-key", preferences: initial))
+    precondition(!config.matches(provider: one, key: "", preferences: initial))
+    var changed = one; changed.model = "changed-model"
+    precondition(!config.matches(provider: changed, key: "secret-test-value", preferences: initial))
+    defaults.set("business", forKey: TranslationPreferences.sceneKey)
+    let scene = TranslationPreferences.Snapshot(defaults: defaults)
+    precondition(!config.matches(provider: one, key: "secret-test-value", preferences: scene))
+    defaults.set("ciao=>你好", forKey: TranslationPreferences.glossaryKey)
+    let glossary = TranslationPreferences.Snapshot(defaults: defaults)
+    precondition(!config.matches(provider: one, key: "secret-test-value", preferences: glossary))
+    precondition(config.preferences == initial)
+    precondition(config.preferences.configured(base: "", text: "ciao").isEmpty)
+    precondition(!glossary.configured(base: "", text: "ciao").isEmpty)
+    precondition(!String(describing: config).contains("secret-test-value"))
+    precondition(!String(reflecting: config).contains("secret-test-value"))
+    do { _ = try RegionCloudConfiguration(provider: one, key: "", preferences: initial); fatalError("missing credential accepted") } catch is AppError {}
+    do { _ = try FeatureTranslationEngine.resolve("", providers: [changed], current: one); fatalError("stale provider accepted") } catch is AppError {}
+    let resolved = try FeatureTranslationEngine.resolve("", providers: [changed], current: changed)
+    precondition(resolved == .cloud(changed))
+    let explicit = try FeatureTranslationEngine.resolve(one.id.uuidString, providers: [changed], current: one)
+    precondition(explicit == .cloud(changed))
+    let apple = try FeatureTranslationEngine.resolve(FeatureTranslationEngine.appleID, providers: [], current: one)
+    precondition(apple == .apple)
+    print("PASS: frozen credential/provider/preferences, invalid credentials, stale global configuration, explicit/Apple isolation, redacted descriptions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8WSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8XSmoke.swift | SHA256: aed5819a48222b5f95f81e86674d8a875506d0503cf8fb9dcbbcb9db33a572f2 | BYTES: 1866 =====
+import Foundation
+
+@main struct Build110Stage8XSmoke {
+  @MainActor static func main() async {
+    let gate = MediaWorkerGate()
+    let root = gate.acquire()!
+    let child = gate.acquireChild(of: root)!
+    precondition(gate.owns(root) && !gate.owns(child))
+    precondition(gate.acquireChild(of: root) == nil)
+    precondition(gate.acquireChild(of: UUID()) == nil)
+    // Simulate scan or capture session ending before its cancelled request.
+    let worker = Task { @MainActor in
+      defer { gate.release(child) }
+      let until = ContinuousClock.now.advanced(by: .milliseconds(50))
+      while ContinuousClock.now < until { await Task.yield() }
+    }
+    worker.cancel(); gate.release(root); gate.release(root)
+    precondition(!gate.owns(root) && gate.isBusy)
+    precondition(gate.acquireChild(of: root) == nil)
+    for _ in 0..<100 { precondition(gate.acquire() == nil) }
+    await worker.value
+    precondition(!gate.isBusy)
+    for i in 0..<10_000 {
+      let parent = gate.acquire()!
+      let sub = gate.acquireChild(of: parent)!
+      gate.release(root); gate.release(child)
+      precondition(gate.isBusy && gate.owns(parent))
+      if i.isMultiple(of: 2) {
+        gate.release(parent); gate.release(parent)
+        precondition(gate.acquire() == nil && gate.acquireChild(of: parent) == nil)
+        gate.release(sub)
+      } else {
+        gate.release(sub); gate.release(sub)
+        precondition(gate.acquire() == nil && gate.owns(parent))
+        let next = gate.acquireChild(of: parent)!
+        gate.release(sub)
+        precondition(gate.acquireChild(of: parent) == nil)
+        gate.release(parent)
+        precondition(gate.acquire() == nil)
+        gate.release(next)
+      }
+      precondition(!gate.isBusy)
+    }
+    print("PASS Stage 8X: cancellation drain across root/child, stale/duplicate releases, 10000 mixed release cycles")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8XSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8YSmoke.swift | SHA256: cbc3237a849818f92dea94c9fa9b21c26456f0bc428eea72cbad6f1003caa5c3 | BYTES: 1534 =====
+import Foundation
+
+@main struct Build110Stage8YSmoke {
+  @MainActor static func main() {
+    let gate = MediaWorkerGate()
+    // Exercise all combinations of production policy, with actual ownership gate.
+    for _ in 0..<1_000 {
+      for starting in [false, true] {
+        for active in [false, true] {
+          for systemActive in [false, true] {
+            for terminal in [false, true] {
+              let token = gate.acquire()!
+              let waits = RegionPiPRetirementPolicy.requiresAcknowledgement(starting: starting,
+                active: active, systemActive: systemActive, terminalCallback: terminal)
+              precondition(waits == (!terminal && (starting || active || systemActive)))
+              if waits {
+                // Simulate cancellation, an inactive system snapshot, and a late start.
+                precondition(gate.acquire() == nil)
+                precondition(RegionPiPRetirementPolicy.requiresAcknowledgement(starting: true,
+                  active: false, systemActive: false, terminalCallback: false))
+                precondition(gate.acquire() == nil)
+              }
+              // Simulate terminal acknowledgement or no native start request.
+              gate.release(token)
+              let next = gate.acquire()!
+              gate.release(token)
+              precondition(gate.owns(next))
+              gate.release(next)
+            }
+          }
+        }
+      }
+    }
+    print("PASS Stage 8Y: 16000 policy/ownership cases; asynchronous retirement simulation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8YSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage8ZSmoke.swift | SHA256: a0b8417ca546d866217bab599164a8d541703ad377c54a8ed2f4859b7acfb689 | BYTES: 1665 =====
+import Foundation
+@main struct Stage8ZSmoke {
+  static func main() throws {
+    var gate = RegionCaptureWorkGate()
+    precondition(!gate.begin(at: .nan) && !gate.begin(at: -.infinity) && !gate.begin(at: -1))
+    precondition(gate.begin(at: 0)); gate.finish(at: 3)
+    precondition(!gate.begin(at: 0.5) && !gate.begin(at: 3.249))
+    precondition(gate.begin(at: 3.25)); gate.finish(at: 3.3)
+    precondition(!gate.begin(at: 3.749) && gate.begin(at: 3.75))
+    gate.reset(); precondition(gate.begin(at: 0)); gate.finish(at: 0)
+    var count = 0
+    for tick in 1...172800 {
+      let t = Double(tick) * 0.5
+      if gate.begin(at: t) { count += 1; gate.finish(at: t + 0.125) }
+    }
+    precondition(count == 172800)
+    gate.reset(); count = 0
+    for tick in 0..<10000 {
+      let t = Double(tick) * 0.5
+      if gate.begin(at: t) { count += 1; gate.finish(at: t + 1.5) }
+    }
+    precondition(count == 2500)
+    let c = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.1, width: 0.5, height: 0.5, landscape: true, language: "it")
+    let rect = RegionCaptureGeometry.crop(config: c, extent: CGRect(x: 0, y: 0, width: 1920, height: 1080))!
+    precondition(abs(rect.width - 960) < 0.001 && abs(rect.height - 540) < 0.001)
+    for invalid in [CGRect.null, CGRect.infinite, CGRect.zero, CGRect(x: 0, y: 0, width: 9000, height: 1080), CGRect(x: 0, y: 0, width: 1080, height: 1920), CGRect(x: 20000, y: 0, width: 1920, height: 1080)] {
+      precondition(RegionCaptureGeometry.crop(config: c, extent: invalid) == nil)
+    }
+    print("PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks")
+  }
+}
+
+===== END FILE: Tests/Build110Stage8ZSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9ASmoke.swift | SHA256: 8cb6a5768c0e32114a051c64345378887cd1e41e81d4cad3407bc0f86a91d193 | BYTES: 3028 =====
+import Foundation
+@main struct Stage9ASmoke {
+  static func main() {
+    typealias F = RegionOverlayFingerprint
+    precondition(F.key("你好\n世界") == F.key("你 好世界"))
+    precondition(F.key("こん にち は") == F.key("こんにちは"))
+    precondition(F.key("e\u{301}") == F.key("é"))
+    precondition(F.key("New York") != F.key("NewYork"))
+    precondition(F.key("안녕 하세요") != F.key("안녕하세요"))
+    precondition(F.key("中文，测试") != F.key("中文测试"))
+    precondition(F.key("中文! hello") != F.key("中文!hello"))
+    precondition(F.key(String(repeating: "中", count: 1500)).isEmpty)
+    var relay = RegionCaptionRelay()
+    let session = UUID(), generation = UUID()
+    func offer(_ source: String, _ output: String, _ t: Double, frame: Double? = nil, gen: UUID = generation) {
+      relay.update(sessionID: session, generation: gen, expectedSource: source, currentSource: source,
+        translation: output, frameTime: frame ?? t, now: t, uptime: t, foreground: true)
+    }
+    offer("Ciao", "你好世界", 100)
+    precondition(relay.rejectsFeedback("你 好\n世界", uptime: 100))
+    precondition(!relay.rejectsFeedback("你好", uptime: 100))
+    precondition(!relay.rejectsFeedback("你好世界 extra", uptime: 100))
+    precondition(relay.rejectsFeedback("你好世界", uptime: 115))
+    precondition(!relay.rejectsFeedback("你好世界", uptime: 115.001))
+    precondition(relay.rejectsFeedback("你好世界", uptime: .nan))
+    precondition(relay.rejectsFeedback("你好世界", uptime: 99))
+    // Same-frame repeats do not renew the echo lease.
+    for _ in 0..<1000 { offer("Ciao", "你好世界", 103, frame: 100) }
+    precondition(!relay.rejectsFeedback("你好世界", uptime: 115.001))
+    offer("你好世界", "Ciao", 116)
+    precondition(relay.caption?.text == "Ciao")
+    precondition(relay.feedbackCount == 1)
+    offer("alt", "stale", 117, gen: UUID())
+    precondition(!relay.rejectsFeedback("stale", uptime: 117))
+    relay.reset()
+    let long = String(repeating: "中", count: 150)
+    offer("source", long, 120)
+    let clipped = String(repeating: "中 ", count: 119).trimmingCharacters(in: .whitespaces)
+    for variant in [clipped, clipped + "…", clipped + "..."] {
+      precondition(relay.rejectsFeedback(variant, uptime: 120))
+    }
+    precondition(!relay.rejectsFeedback(String(repeating: "中", count: 118), uptime: 120))
+    relay.clear(); precondition(relay.rejectsFeedback(clipped, uptime: 121))
+    relay.reset(); precondition(!relay.rejectsFeedback(clipped, uptime: 121))
+    for i in 0..<20000 {
+      let t = 200 + Double(i) * 0.5
+      offer("source \(i)", "译文 \(i)", t)
+      precondition(relay.feedbackCount <= 8 && relay.rejectsFeedback("译 文 \(i)", uptime: t))
+      precondition(!relay.rejectsFeedback("译 文 \(i) extra", uptime: t))
+    }
+    print("PASS Stage 9A: 20000 updates, 1000 duplicate polls, CJK reflow, full-key/clipped matches, exact boundaries, expiry, reset and generation isolation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9BSmoke.swift | SHA256: fadf8cd21138832ca2dd1397f727fe3e9d8df745496c3f0f3879b636487975fa | BYTES: 3304 =====
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+@main struct Stage9BSmoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: folder) }
+    let channel = RegionCaptureChannel(directory: folder)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    try channel.arm(config)
+    precondition(channel.claim(config, now: 100))
+    let url = channel.sessionDirectory(for: config.id).appendingPathComponent("latest.json")
+    func frame(_ t: Double, _ text: String = "Ciao", state: RegionCaptureSnapshot.State = .running) -> RegionCaptureSnapshot {
+      .init(id: config.id, time: t, state: state, text: text)
+    }
+    func reject(_ item: RegionCaptureSnapshot) {
+      do { try channel.publish(item); preconditionFailure("unexpected write") } catch {}
+    }
+    for i in 0..<2000 {
+      let t = 101 + Double(i)
+      let value = frame(t, "cue \(i)")
+      try channel.publish(value)
+      try channel.publish(value)
+      reject(frame(t, "conflict"))
+      reject(frame(t - 0.25, "late"))
+      precondition(channel.latest(for: config, now: t) == value)
+    }
+    let terminal = frame(2200, "", state: .stopped)
+    try channel.publish(terminal); try channel.publish(terminal)
+    reject(frame(2201)); reject(frame(2199))
+    precondition(channel.latest(for: config, now: 2201) == terminal)
+    // Malformed, huge, empty, nonregular and symlink mailboxes cannot be
+    // read or replaced as if they were a legitimate earlier publication.
+    for data in [Data(), Data("bad json".utf8), Data(repeating: 65, count: 32769)] {
+      try data.write(to: url, options: .atomic)
+      precondition(channel.latest(for: config, now: 2202) == nil)
+      reject(frame(2202))
+    }
+    try fm.removeItem(at: url)
+    let target = folder.appendingPathComponent("external.json")
+    try JSONEncoder().encode(frame(2202)).write(to: target)
+    try fm.createSymbolicLink(at: url, withDestinationURL: target)
+    precondition(channel.latest(for: config, now: 2202) == nil)
+    reject(frame(2202))
+    try fm.removeItem(at: url)
+    precondition(url.path.withCString { mkfifo($0, 0o600) } == 0)
+    precondition(channel.latest(for: config, now: 2202) == nil)
+    reject(frame(2202))
+    try fm.removeItem(at: url)
+    try fm.createDirectory(at: url, withIntermediateDirectories: false)
+    precondition(channel.latest(for: config, now: 2202) == nil)
+    reject(frame(2202))
+    try channel.stop(ifMatching: config)
+    precondition(channel.configurationIsAbsent && fm.fileExists(atPath: target.path))
+    let next = RegionCaptureConfig(id: UUID(), armedAt: 2300, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    try channel.arm(next)
+    try channel.publish(frame(2301))
+    precondition(channel.latest(for: next, now: 2301) == nil)
+    try channel.stop()
+    print("PASS Stage 9B: 2000 atomic replacements, 2000 duplicate writes, 4000 conflicting/late writes, terminal stickiness, malformed/oversize/empty/FIFO/directory/symlink rejection, generation isolation")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9CSmoke.swift | SHA256: 3ebbdb8a045383ef471f1f2485ed90ada1d561ce2a5e925685f4e5de282ba05d | BYTES: 3841 =====
+import Foundation
+@main struct Stage9CSmoke {
+ static func main() throws {
+  let fm = FileManager.default
+  let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try fm.createDirectory(at: folder, withIntermediateDirectories: false)
+  defer { try? fm.removeItem(at: folder) }
+  let channel = RegionCaptureChannel(directory: folder)
+  let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+  let owner = UUID(), replacement = UUID()
+  let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64)
+  try channel.arm(config)
+  func lease(_ t: Double, _ digest: String = a, _ id: UUID = owner) -> RegionFeedbackLease {
+    .init(sessionID: config.id, rendererID: id, created: t, digest: digest)
+  }
+  let url = channel.sessionDirectory(for: config.id).appendingPathComponent("foreground-feedback.json")
+  for i in 0..<2000 {
+   let t = 100 + Double(i) * 20
+   try channel.publishFeedback(lease(t), for: config)
+   precondition(channel.feedbackMatches(digest: a, for: config, uptime: t))
+   precondition(!channel.feedbackMatches(digest: b, for: config, uptime: t))
+   precondition(!channel.feedbackMatches(digest: a, for: config, uptime: t - 0.1))
+   try channel.publishFeedback(lease(t+1), for: config)
+   precondition(channel.feedbackMatches(digest: a, for: config, uptime: t+14.99))
+   precondition(!channel.feedbackMatches(digest: a, for: config, uptime: t+15))
+   try channel.publishFeedback(lease(t+5), for: config)
+   precondition(channel.feedbackMatches(digest: a, for: config, uptime: t+15))
+   do { try channel.publishFeedback(lease(t+4), for: config); preconditionFailure("backwards write") } catch {}
+   try channel.publishFeedback(lease(t+6,b,replacement), for: config)
+   try channel.revokeFeedback(for: config, rendererID: owner)
+   precondition(channel.feedbackMatches(digest: b, for: config, uptime: t+6))
+   try channel.revokeFeedback(for: config, rendererID: replacement)
+   precondition(!channel.feedbackMatches(digest: b, for: config, uptime: t+6))
+  }
+  for invalid in ["", "hello", String(repeating: "z", count: 64), String(repeating: "A", count: 64)] {
+   do { try channel.publishFeedback(lease(50000,invalid), for: config); preconditionFailure("bad digest") } catch {}
+  }
+  try Data("bad data".utf8).write(to: url)
+  precondition(!channel.feedbackMatches(digest: a, for: config, uptime: 50000))
+  try channel.publishFeedback(lease(50000), for: config)
+  precondition(!channel.feedbackMatches(digest: a, for: config, uptime: .nan))
+  let next = RegionCaptureConfig(id: UUID(), armedAt: 50100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it", diagnosticsOnly: true)
+  try channel.arm(next)
+  precondition(!fm.fileExists(atPath: url.path))
+  precondition(!channel.feedbackMatches(digest: a, for: config, uptime: 50001))
+  do { try channel.publishFeedback(.init(sessionID: next.id, rendererID: owner, created: 50100, digest: a), for: next); preconditionFailure("diagnostic allowed") } catch {}
+  try channel.stop()
+  for text in ["你 好\n世界", "こん にち は", "안녕 하세요", "New York", "e\u{301}", "中文，测试", "", String(repeating: "中", count: 1500)] {
+   precondition(RegionFeedbackLease.key(text) == RegionOverlayFingerprint.key(text))
+  }
+  #if canImport(CryptoKit)
+  precondition(RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "你好") == RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "你 好"))
+  precondition(RegionFeedbackLease.nativeDigest(sessionID: config.id, text: "你好") != RegionFeedbackLease.nativeDigest(sessionID: next.id, text: "你好"))
+  #endif
+  print("PASS Stage 9C: 2000 lease/refresh/revoke cycles, owner isolation, expiry, malformed digests, session cleanup, diagnostic rejection, canonical key parity")
+ }
+}
+
+===== END FILE: Tests/Build110Stage9CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9DSmoke.swift | SHA256: c24a176100d550c1afc233ef41b014e00ad62ff705f3d3edd4019d1785aebec9 | BYTES: 2628 =====
+import Foundation
+@main struct Build110Stage9DSmoke {
+ @MainActor static func main() {
+  let gate = MediaWorkerGate()
+  for i in 0..<10_000 {
+   let root = gate.acquire()!, worker = gate.acquireChild(of: root)!, renderer = gate.acquireRenderer(of: root)!
+   precondition(gate.ownsRenderer(renderer, of: root) && gate.holdsRenderer(renderer))
+   precondition(!gate.owns(renderer) && gate.acquireRenderer(of: root) == nil)
+   precondition(gate.acquireChild(of: root) == nil && gate.acquireRenderer(of: UUID()) == nil)
+   if i.isMultiple(of: 2) {
+    gate.release(root); gate.release(worker)
+    precondition(gate.isBusy && !gate.ownsRenderer(renderer, of: root) && gate.holdsRenderer(renderer))
+    precondition(gate.acquire() == nil && gate.acquireRenderer(of: root) == nil)
+    gate.release(renderer)
+   } else {
+    gate.release(renderer); gate.release(renderer)
+    let next = gate.acquireRenderer(of: root)!
+    gate.release(renderer); precondition(gate.ownsRenderer(next, of: root))
+    gate.release(root); gate.release(next)
+    precondition(gate.isBusy && gate.acquire() == nil)
+    gate.release(worker)
+   }
+   precondition(!gate.isBusy)
+  }
+  let session = UUID(), generation = UUID(), other = UUID()
+  for i in 0..<20_000 {
+   let t = Double(i) * 5 + 100, u = t + 1000
+   let caption = RegionCaptionRelay.Caption(sessionID: session, generation: generation, source: "ciao", text: "你好", frameTime: t, receivedUptime: u, expiresUptime: u + 4)
+   func display(published: String? = "你好", id: UUID = session, gen: UUID = generation, now: Double? = nil, uptime: Double? = nil, authorized: Bool = true) -> String? {
+    RegionLivePiPPolicy.display(caption: caption, published: published, sessionID: id, generation: gen, now: now ?? t, uptime: uptime ?? u, authorized: authorized)
+   }
+   precondition(display() == "你好")
+   precondition(display(now: t + 3.9, uptime: u + 3.9) == "你好")
+   precondition(display(uptime: u + 4) == nil && display(now: t + 4.1) == nil)
+   precondition(display(now: t - 0.1) == nil && display(uptime: u - 0.1) == nil)
+   precondition(display(now: .nan) == nil && display(uptime: .infinity) == nil)
+   precondition(display(published: nil) == nil && display(published: "旧字幕") == nil)
+   precondition(display(id: other) == nil && display(gen: other) == nil && display(authorized: false) == nil)
+   precondition(RegionLivePiPPolicy.display(caption: nil, published: "你好", sessionID: session, generation: generation, now: t, uptime: u, authorized: true) == nil)
+  }
+  print("PASS Stage 9D: 10000 dual-child ownership cycles, 20000 live caption authorization/freshness cases")
+ }
+}
+
+===== END FILE: Tests/Build110Stage9DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9ESmoke.swift | SHA256: db38e92afbc2c9392eb2d6aa0eb0ad3acf4c25735fe91c87f6ad479a3bffe864 | BYTES: 3451 =====
+import Foundation
+
+@main struct Build110Stage9ESmoke {
+  final class Image {
+    let caption: String
+    init(_ text: String) { caption = text }
+  }
+  static func main() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? fm.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 10, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    let owner = UUID(), other = UUID(), hash = String(repeating: "1", count: 64)
+    let run = RegionCaptureRun(sessionID: config.id, segmentID: UUID())
+    try channel.arm(config)
+    func permit(_ id: UUID, _ time: Double = 12, _ tick: Double = 21, source: String = "ciao", frame: Double = 11) -> Bool {
+      channel.permitsLiveDisplay(digest: hash, rendererID: id, for: config, run: run, source: source,
+                                 frameTime: frame, now: time, uptime: tick)
+    }
+    func publish(_ id: UUID) throws {
+      try channel.publishFeedback(.init(sessionID: config.id, rendererID: id, created: 20, digest: hash), for: config)
+    }
+    try publish(owner)
+    precondition(!permit(owner))
+    try channel.publish(.init(id: config.id, time: 11, state: .running, text: " ciao\n", segmentID: run.segmentID))
+    precondition(permit(owner) && !permit(other) && !permit(owner, source: "ciao!"))
+    precondition(!permit(owner, frame: 11.1) && !permit(owner, frame: .nan))
+    precondition(!permit(owner, 12, 19.9) && !permit(owner, 12, 35) && !permit(owner, 15.01))
+    try publish(other)
+    precondition(permit(other) && !permit(owner))
+    precondition(channel.feedbackMatches(digest: hash, for: config, uptime: 21))
+    try channel.publish(.init(id: config.id, time: 12, state: .running, text: "altro", segmentID: run.segmentID))
+    precondition(!permit(other))
+    try channel.publish(.init(id: config.id, time: 13, state: .paused, text: "", segmentID: run.segmentID))
+    precondition(!permit(other, 13))
+    try channel.publish(.init(id: config.id, time: 14, state: .running, text: "ciao", segmentID: run.segmentID))
+    precondition(permit(other, 14, frame: 14))
+    let url = channel.sessionDirectory(for: config.id).appendingPathComponent("foreground-feedback.json")
+    try Data("invalid".utf8).write(to: url)
+    precondition(!permit(other, 14, frame: 14))
+    try channel.stop()
+    precondition(!permit(owner))
+    var cache = RegionLiveRasterCache<Image>()
+    var draws = 0
+    func draw(_ s: String) -> Image { draws += 1; return Image(s) }
+    weak var old: Image?
+    for i in 0..<100_000 {
+      let caption = "字幕 \(i / 100)"
+      precondition(cache.select(caption) == i.isMultiple(of: 100))
+      if i.isMultiple(of: 100) { precondition(old == nil) }
+      let image = cache.image(make: draw)!
+      precondition(image.caption == caption)
+      old = image
+    }
+    precondition(draws == 1000)
+    precondition(cache.select(nil) && old == nil)
+    precondition(cache.image(make: { _ in nil }) == nil)
+    precondition(cache.image(make: draw)?.caption == "")
+    precondition(!cache.select(nil) && cache.image(make: draw)?.caption == "" && draws == 1001)
+    print("PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9FSmoke.swift | SHA256: e6246723e5d88b1c3dca294386e2a7891119196d0a8c99b262de53f6bec03378 | BYTES: 12002 =====
+// Run via Tests/run-stage9f-smoke.sh. The suspended operation deliberately
+// ignores cancellation. No Apple SDK, Apple language pack or network is used.
+@MainActor private final class SuspendedTranslation {
+  private var response: CheckedContinuation<String, Never>?
+  var current = true
+  func wait() async -> String {
+    await withCheckedContinuation { reply in
+      precondition(response == nil)
+      response = reply
+    }
+  }
+  func untilStarted() async throws {
+    let end = ContinuousClock().now.advanced(by: .seconds(3))
+    while response == nil {
+      if ContinuousClock().now >= end { throw AppError(message: "operation did not start") }
+      await Task.yield()
+    }
+  }
+  func resume() {
+    guard let reply = response else { fatalError("unbalanced completion") }
+    response = nil; reply.resume(returning: "late")
+  }
+}
+
+// These shims only drive the actual worker's two closures. They do not model
+// SwiftUI rendering, system actor annotations or TranslationSession lifetime.
+private protocol View {}
+@propertyWrapper private final class State<Value> {
+  var wrappedValue: Value
+  init(wrappedValue: Value) { self.wrappedValue = wrappedValue }
+}
+@MainActor private struct Color: View {
+  static var clear: Self { Self() }
+  var probe: (@MainActor () async -> Void)?
+  var translate: (@MainActor (TranslationSession) async -> Void)?
+  func task(_ action: @escaping @MainActor () async -> Void) -> Self {
+    var copy = self; copy.probe = action; return copy
+  }
+  func translationTask(_ config: TranslationSession.Configuration?,
+                       _ action: @escaping @MainActor (TranslationSession) async -> Void) -> Self {
+    var copy = self
+    if config != nil { copy.translate = action }
+    return copy
+  }
+}
+private enum ApplePackState { case installed, supported, unsupported, unknown }
+@MainActor private enum ApplePackProbe {
+  static var result = ApplePackState.installed
+  static var freshResult: ApplePackState?
+  static var freshCalls = 0
+  static func status(from: Locale.Language, to: Locale.Language, fresh: Bool = false) async throws -> ApplePackState {
+    if fresh { freshCalls += 1; return freshResult ?? result }
+    return result
+  }
+}
+@MainActor private final class TranslationSession {
+  struct Configuration { let source: Locale.Language; let target: Locale.Language }
+  struct Response { let targetText: String }
+  var calls = 0, installs = 0
+  var pending: SuspendedTranslation?
+  func prepareTranslation() async throws { installs += 1 }
+  func translate(_ text: String) async throws -> Response {
+    precondition(text == "ciao")
+    calls += 1
+    if let pending { return Response(targetText: await pending.wait()) }
+    return Response(targetText: "  你好  ")
+  }
+}
+
+@main @MainActor private struct Stage9FSmoke {
+  static func runWorker() async throws {
+    for pack in [ApplePackState.installed, .supported, .unsupported, .unknown] {
+      for install in [false, true] {
+        ApplePackProbe.result = pack
+        ApplePackProbe.freshResult = install && pack == .supported ? .installed : nil
+        let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: install)
+        let session = TranslationSession()
+        var replies = [Result<String, Error>]()
+        let worker = OfflineTranslationWorker(job: job, isCurrent: { true }) { id, outcome in
+          precondition(id == job.id); replies.append(outcome)
+        }
+        await (worker.body as! Color).probe?()
+        let prepared = worker.body as! Color
+        await prepared.translate?(session)
+        await prepared.translate?(session)
+        precondition(replies.count == 1)
+        if pack == .installed || (pack == .supported && install) {
+          let output = try replies[0].get()
+          precondition(output == (install ? "" : "你好"))
+          precondition(session.installs == (install ? 1 : 0) && session.calls == (install ? 0 : 1))
+        } else {
+          guard case .failure(let error) = replies[0], error is AppError else { fatalError("pack accepted") }
+          precondition(session.installs == 0 && session.calls == 0)
+        }
+      }
+    }
+    // A preparation can return before the download finishes; a pack may also
+    // disappear between initial probe and native session callback.
+    for (install, initial) in [(true, ApplePackState.supported), (false, .installed)] {
+      for post in [ApplePackState.supported, .unsupported, .unknown] {
+        ApplePackProbe.result = initial; ApplePackProbe.freshResult = post
+        ApplePackProbe.freshCalls = 0
+        let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: install)
+        let session = TranslationSession()
+        var replies = [Result<String, Error>]()
+        let worker = OfflineTranslationWorker(job: job, isCurrent: { true }) { _, result in replies.append(result) }
+        await (worker.body as! Color).probe?()
+        await (worker.body as! Color).translate?(session)
+        precondition(replies.count == 1 && ApplePackProbe.freshCalls == 1 && session.calls == 0)
+        guard case .failure(let error) = replies[0], error is AppError else { fatalError("unconfirmed pack accepted") }
+        precondition(session.installs == (install ? 1 : 0))
+      }
+    }
+    ApplePackProbe.freshResult = nil
+    ApplePackProbe.result = .installed
+    let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: false)
+    let session = TranslationSession(), suspended = SuspendedTranslation()
+    session.pending = suspended
+    var replies = [Result<String, Error>]()
+    let worker = OfflineTranslationWorker(job: job, isCurrent: { suspended.current }) { id, outcome in
+      precondition(id == job.id); replies.append(outcome)
+    }
+    await (worker.body as! Color).probe?()
+    let prepared = worker.body as! Color
+    let active = Task { await prepared.translate?(session) }
+    try await suspended.untilStarted()
+    await prepared.translate?(session)
+    precondition(session.calls == 1 && replies.isEmpty)
+    suspended.current = false; suspended.resume()
+    await active.value
+    guard replies.count == 1, case .failure(let error) = replies[0], error is CancellationError else {
+      fatalError("stale worker result")
+    }
+    print("PASS Stage 9F: extracted worker closures, 8 pack/operation combinations, duplicate callbacks and stale response (mock UI/session)")
+  }
+
+
+  static func main() async throws {
+    try await runWorker()
+    let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: false)
+    precondition(job.matches(input: "ciao", from: "it-IT", to: "zh-CN"))
+    precondition(!job.matches(input: "altro", from: "it-IT", to: "zh-CN"))
+    precondition(!job.matches(input: "ciao", from: "fr-FR", to: "zh-CN"))
+    precondition(!job.matches(input: "ciao", from: "it-IT", to: "zh-TW"))
+    precondition(job.target == Locale.Language(identifier: "zh-Hans"))
+    let install = OfflineTranslationJob(text: String(repeating: "A", count: 100_000), sourceID: "zh-TW", targetID: "it-IT", install: true)
+    precondition(install.text.isEmpty && install.source == Locale.Language(identifier: "zh-Hant"))
+    precondition(install.matches(input: "new", from: "zh-TW", to: "it-IT"))
+    precondition(!install.matches(input: "", from: "zh-CN", to: "it-IT"))
+
+    let gate = AppleTranslationCallGate.shared
+    let installWait = SuspendedTranslation(), translateWait = SuspendedTranslation()
+    let installTask = Task {
+      try await gate.prepare(id: UUID(), isCurrent: { installWait.current }) { _ = await installWait.wait() }
+    }
+    try await installWait.untilStarted()
+    let translateTask = Task {
+      try await gate.translate(id: UUID(), deadline: job.deadline, isCurrent: { true }) { await translateWait.wait() }
+    }
+    try await translateWait.untilStarted()
+    installTask.cancel()
+    for _ in 0..<2_000 {
+      do {
+        try await gate.prepare(id: UUID(), isCurrent: { true }) { fatalError("prepare exceeded shared capacity") }
+        fatalError("prepare accepted while native call draining")
+      } catch let error as AppError { precondition(error.message.contains("等待")) }
+    }
+    installWait.resume()
+    do { try await installTask.value; fatalError("cancelled prepare succeeded") } catch is CancellationError {}
+    try await gate.prepare(id: UUID(), isCurrent: { true }) {}
+    translateWait.resume(); _ = try await translateTask.value
+    print("PASS Stage 11C: 6 unconfirmed postconditions, fresh probe, shared preparation/translation capacity, 2000 rejected preparations during cancelled native drain")
+    let a = SuspendedTranslation(), b = SuspendedTranslation()
+    let first = Task {
+      try await gate.translate(id: job.id, deadline: job.deadline, isCurrent: { a.current }) { await a.wait() }
+    }
+    try await a.untilStarted()
+    do {
+      _ = try await gate.translate(id: job.id, deadline: job.deadline, isCurrent: { true }) {
+        fatalError("duplicate entered")
+      }
+      fatalError("duplicate accepted")
+    } catch let error as AppError { precondition(error.message.contains("等待")) }
+    let second = Task {
+      try await gate.translate(id: UUID(), deadline: job.deadline, isCurrent: { b.current }) { await b.wait() }
+    }
+    try await b.untilStarted()
+    first.cancel()
+    b.current = false
+    for _ in 0..<2_000 {
+      do {
+        _ = try await gate.translate(id: UUID(), deadline: job.deadline, isCurrent: { true }) {
+          fatalError("capacity released before native return")
+        }
+        fatalError("capacity exceeded")
+      } catch let error as AppError { precondition(error.message.contains("等待")) }
+    }
+    a.resume()
+    do { _ = try await first.value; fatalError("cancelled success") } catch is CancellationError {}
+    let recovered = try await gate.translate(id: UUID(), deadline: job.deadline, isCurrent: { true }) { "  你好\n" }
+    precondition(recovered == "你好")
+    b.resume()
+    do { _ = try await second.value; fatalError("obsolete success") } catch is CancellationError {}
+
+    let clock = ContinuousClock()
+    do {
+      _ = try await gate.translate(id: UUID(), deadline: clock.now, isCurrent: { true }) { fatalError("expired call") }
+      fatalError("expired accepted")
+    } catch let error as AppError { precondition(error.message.contains("超时")) }
+    do {
+      _ = try await gate.translate(id: UUID(), deadline: job.deadline, isCurrent: { false }) { fatalError("stale call") }
+      fatalError("stale accepted")
+    } catch is CancellationError {}
+    let late = clock.now.advanced(by: .milliseconds(50))
+    var started = false
+    do {
+      _ = try await gate.translate(id: UUID(), deadline: late, isCurrent: { true }) {
+        started = true
+        try await clock.sleep(until: late)
+        return "too late"
+      }
+      fatalError("late response accepted")
+    } catch let error as AppError { precondition(started && error.message.contains("超时")) }
+
+    enum MockError: Error { case unavailable }
+    // Reusing the same ID in this loop checks cleanup on every exit path.
+    for index in 0..<10_000 {
+      let mode = index % 4
+      do {
+        let answer = try await gate.translate(id: job.id, deadline: job.deadline, isCurrent: { true }) {
+          switch mode {
+          case 0: throw MockError.unavailable
+          case 1: throw CancellationError()
+          case 2: return "   \n\t"
+          default: return "  成功  "
+          }
+        }
+        precondition(mode == 3 && answer == "成功")
+      } catch MockError.unavailable { precondition(mode == 0) }
+      catch is CancellationError { precondition(mode == 1) }
+      catch let error as AppError { precondition(mode == 2 && error.message.contains("未返回")) }
+    }
+    print("PASS Stage 9F: Apple job identity, no original text in install job, duplicate guard, 2000 saturation attempts with cancellation-ignoring operations, deadline checks, stale response rejection, 10000 mixed completions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9GSmoke.swift | SHA256: 0e0981138ef9118387c8acd6c1ec5f81b41d486b14f167ea6f7ff9048d0aebd4 | BYTES: 9294 =====
+// Compiled in the same file as the exact production controller. All fixtures
+// run sequentially. The byte source does not prebuffer the declared length.
+final class ByteMeter {
+  static var current = ByteMeter()
+  var count = 0, requests = 0, stops = 0
+  func cancel() { stops += 1 }
+}
+struct FixtureBytes: AsyncSequence, AsyncIteratorProtocol {
+  typealias Element = UInt8
+  let task: ByteMeter
+  let prefix: [UInt8]
+  let length: Int
+  let failure: URLError.Code?
+  func makeAsyncIterator() -> Self { self }
+  mutating func next() async throws -> UInt8? {
+    guard task.count < length else {
+      if let failure { throw URLError(failure) }
+      return nil
+    }
+    let i = task.count
+    task.count += 1
+    return i < prefix.count ? prefix[i] : 32
+  }
+}
+extension URLSession {
+  func stage9GBytes(for request: URLRequest) async throws -> (FixtureBytes, URLResponse) {
+    let meter = ByteMeter.current
+    meter.requests += 1
+    let url = request.url!
+    precondition(url.host == "fixture.invalid" && request.httpMethod == "POST")
+    let route = url.pathComponents[2]
+    if route == "offline" { throw URLError(.notConnectedToInternet) }
+    var status = 200
+    var length = 8 * 1024 * 1024
+    var failure: URLError.Code?
+    switch route {
+    case "exact": break
+    case "small": length = 23
+    case "huge": length = Int.max
+    case "rate": status = 429; length = 65536
+    case "ambiguous": status = 429; length = Int.max
+    case "busy": status = 503; length = 200
+    case "busyDrop": status = 503; length = 200; failure = .notConnectedToInternet
+    case "hugeBusy": status = 503; length = Int.max
+    case "quotaDrop": status = 429; length = 128; failure = .notConnectedToInternet
+    case "drop": length = 128; failure = .notConnectedToInternet
+    case "cancel": length = 4098; failure = .cancelled
+    case "tls": length = 10; failure = .serverCertificateUntrusted
+    default: fatalError("unexpected route")
+    }
+    let body = status == 200 ? #"{"message":"ok"}"# : #"{"error":{"code":"rate_limit_exceeded"}}"#
+    let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    return (FixtureBytes(task: meter, prefix: Array(body.utf8), length: length, failure: failure), response)
+  }
+}
+extension LiveController {
+  @MainActor static func checkReconnect() async {
+    let from = Language(id: "zh-CN", name: "简体中文", english: "Chinese")
+    let to = Language(id: "it-IT", name: "意大利语", english: "Italian")
+    func fixture(elapsed: Int) -> LiveController {
+      let c = LiveController()
+      c.configuration = Configuration(backend: .openAI, model: "test", key: "fake", from: from, to: to,
+        playback: false, custom: "", noiseReduction: .farField)
+      c.active = true; c.ready = true; c.reconnectEnabled = true
+      c.authorizeConnection = { true }
+      c.sessionBudget = .init(wallStart: Date().addingTimeInterval(3600), start: .now.advanced(by: .seconds(-elapsed)))
+      c.sourceCaption.append("confirmed")
+      return c
+    }
+    let handoff = fixture(elapsed: 5)
+    handoff.ready = false; handoff.attempts = 1; handoff.reconnecting = true
+    handoff.transportFailed(URLError(.dnsLookupFailed), fallback: "end")
+    precondition(handoff.active && handoff.attempts == 2 && handoff.retryTask != nil)
+    handoff.finish()
+    let expired = fixture(elapsed: 590)
+    expired.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    precondition(!expired.active && expired.attempts == 0 && expired.retryTask == nil && expired.source == "confirmed")
+    let live = fixture(elapsed: 400)
+    live.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    precondition(live.active && live.attempts == 1 && live.retryTask != nil && live.source.hasPrefix("confirmed"))
+    let queued = live.retryTask!
+    live.finish()
+    precondition(queued.isCancelled && live.retryTask == nil && !live.active)
+    // Simulate the app returning from suspension after the planned backoff.
+    await expired.start(backend: .openAI, model: "test", key: "fake", from: from, to: to,
+      playback: false, custom: "", autoReconnect: true, resuming: true, authorize: { true })
+    precondition(!expired.active && expired.socket == nil && expired.session == nil &&
+      expired.source == "confirmed" && !MediaWorkerGate.shared.isBusy && expired.status.contains("时限"))
+    print("PASS 9G live controller with mocks: schedule/cancel, delayed restart denied, caption retention and owner release")
+  }
+}
+@main struct Stage9GSmoke {
+  static func main() async throws {
+    let start = ContinuousClock.now
+    let wall = Date(timeIntervalSinceReferenceDate: 10000)
+    let budget = LiveSessionBudget(wallStart: wall, start: start)
+    for i in 0..<10000 {
+      let now = start.advanced(by: .milliseconds(i * 100))
+      let remaining = budget.remaining(wall: wall.addingTimeInterval(-3600), now: now)
+      precondition(abs(remaining - max(0, 600 - Double(i) / 10)) < 1e-8)
+      for attempt in 0...2 {
+        let delay = LiveRetryPolicy.delay(enabled: true, ready: true, finishing: false, attempts: attempt,
+          remaining: remaining, error: URLError(.timedOut))
+        let expected = Double((attempt + 1) * 2)
+        precondition(delay == ((attempt < 2 && remaining > expected + 15) ? expected : nil))
+      }
+    }
+    precondition(budget.remaining(wall: wall.addingTimeInterval(700), now: start) == 0)
+    precondition(budget.remaining(wall: wall, now: start.advanced(by: .seconds(-1))) == 0)
+    precondition(budget.remaining(wall: Date(timeIntervalSinceReferenceDate: .nan), now: start) == 0)
+    for invalid in [Double.infinity, -.infinity, .nan] {
+      precondition(LiveRetryPolicy.delay(enabled: true, ready: true, finishing: false, attempts: 0,
+        remaining: invalid, error: URLError(.timedOut)) == nil)
+    }
+    print("PASS 9G: 10000 rollback/suspension budget cases, 30000 retry boundary checks and invalid time")
+    for code in [URLError.Code.cannotFindHost, .dnsLookupFailed] {
+      for flags in 0..<16 {
+        for attempts in 0...2 {
+          let result = LiveRetryPolicy.delay(enabled: flags & 1 != 0, ready: flags & 2 != 0,
+            finishing: flags & 4 != 0, attempts: attempts, remaining: 100,
+            error: URLError(code), reconnecting: flags & 8 != 0)
+          precondition(result == (flags == 9 && attempts == 1 ? 4 : nil))
+        }
+      }
+    }
+    print("PASS 9G: 96 DNS cases, only the remaining slot of an opted-in reconnect before ready")
+    await LiveController.checkReconnect()
+    let url = URL(string: "https://fixture.invalid")!
+    for status in [429, 503] {
+      for value in ["0", "1", "01", "2", "+1", "-0", "1.0", "1, 0", "invalid"] {
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+          headerFields: ["Retry-After": value])!
+        let result = TranslationRecovery.response(response, remoteError: ["code":"rate_limit_exceeded"])
+        precondition(result == (["0","1","01"].contains(value) ? .retry : .pause))
+      }
+    }
+    let provider = Provider(name: "test", base: "https://fixture.invalid/v1", model: "fixture", mode: .chat)
+    let session = URLSession(configuration: .ephemeral)
+    defer { session.invalidateAndCancel() }
+    let api = TranslationAPI(provider: provider, key: "fake-never-sent", session: session)
+    for (route, count, recovery) in [
+      ("small", 23, nil as TranslationRecovery?), ("exact", 8388608, nil),
+      ("huge", 8388609, .singleFailure), ("rate", 65536, .retry),
+      ("ambiguous", 65537, .pause), ("quotaDrop", 128, .pause),
+      ("busy", 200, .retry), ("hugeBusy", 65537, .pause), ("busyDrop", 200, .singleFailure),
+      ("drop", 128, .singleFailure), ("tls", 10, .pause),
+      ("cancel", 4098, nil), ("offline", 0, .retry)
+    ] {
+      let meter = ByteMeter()
+      ByteMeter.current = meter
+      do {
+        let json = try await api.request(route, body: [:])
+        precondition((route == "exact" || route == "small") && json["message"] as? String == "ok")
+      } catch is CancellationError {
+        precondition(route == "cancel")
+      } catch let error as AppError {
+        precondition(error.recovery == recovery, route)
+      }
+      precondition(meter.count == count && meter.requests == 1 && meter.stops == (route == "offline" ? 0 : 1), route)
+      if ["busy", "hugeBusy", "busyDrop", "rate", "ambiguous", "quotaDrop"].contains(route) {
+        var streamProvider = provider
+        streamProvider.base += "/" + route
+        let streamAPI = TranslationAPI(provider: streamProvider, key: "fake-never-sent", session: session)
+        let streamMeter = ByteMeter()
+        ByteMeter.current = streamMeter
+        do {
+          _ = try await streamAPI.translate("你好", from: "简体中文", to: "意大利语", preview: { _ in fatalError("unexpected preview") })
+          fatalError("rejected SSE returned success")
+        } catch let error as AppError {
+          precondition(error.recovery == recovery, route)
+        }
+        precondition(streamMeter.count == count && streamMeter.requests == 1 && streamMeter.stops == 1, route)
+      }
+    }
+    print("PASS 9G JSON + SSE fixtures: exact body limits, overflow sentinel, no partial replay, cancel, TLS, preflight offline and strict Retry-After")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9GSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9HSmoke.swift | SHA256: d0ccba1237e2bab5f67b7e618cfded71a761d29b87d1ffcca17bc7b46863e176 | BYTES: 5162 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+private final class PartFixture: URLProtocol {
+  static var count = 0
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Self.count += 1
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client!.urlProtocol(self, didLoad: Data(#"{"choices":[{"message":{"content":"Hello"}}],"data":{"translations":[{"translatedText":"Hello"}]}}"#.utf8))
+    client!.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+@main struct Stage9HSmoke {
+  @MainActor static func main() async throws {
+    let conf = URLSessionConfiguration.ephemeral
+    conf.protocolClasses = [PartFixture.self]
+    let session = URLSession(configuration: conf)
+    defer { session.invalidateAndCancel() }
+    let chat = Provider(name: "test", base: "https://fixture.invalid/v1", model: "test", mode: .chat)
+    for provider in [chat, Provider.googleTranslatePreset] {
+      let api = TranslationAPI(provider: provider, key: "test-key", session: session)
+      for size in [4, 4096] {
+        PartFixture.count = 0
+        var checks = 0
+        do {
+          _ = try await api.translate(String(repeating: "a", count: size), from: "Italian", to: "English",
+            authorizePart: { checks += 1; return size == 4096 && checks == 1 })
+          fatalError("revocation ignored")
+        } catch let error as AppError { precondition(error.recovery == .pause) }
+        precondition(checks == (size == 4 ? 1 : 2) && PartFixture.count == checks - 1)
+      }
+    }
+    print("PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)")
+
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let c = RegionCaptureChannel(directory: dir)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    try c.arm(config)
+    var pause = RegionBroadcastPauseState()
+    let owner = UUID(), digest = String(repeating: "a", count: 64)
+    func frame(_ t: Double, _ state: RegionCaptureSnapshot.State = .running, _ text: String = "ciao") -> RegionCaptureSnapshot {
+      .init(id: config.id, time: t, state: state, text: text, segmentID: pause.segmentID)
+    }
+    let initial = frame(100).run!
+    let legacy = RegionCaptureSnapshot(id: config.id, time: 100, state: .running, text: "ciao")
+    try c.publish(legacy)
+    let read = c.latest(for: config, now: 100)
+    precondition(read == legacy && read?.run == nil && !initial.allows(read, for: config, now: 100))
+    precondition(!initial.allows(frame(100), for: config, now: 104.1))
+    precondition(!initial.allows(frame(100), for: config, now: .nan))
+    precondition(!initial.allows(frame(101, .paused, ""), for: config, now: 101))
+    precondition(!RegionCaptureRun(sessionID: UUID(), segmentID: pause.segmentID).allows(frame(101), for: config, now: 101))
+    for index in 0..<500 {
+      let t = 101 + Double(index) * 4
+      try c.publish(frame(t))
+      let approved = c.latest(for: config, now: t)!.run!
+      try c.publishFeedback(.init(sessionID: config.id, rendererID: owner, created: t, digest: digest), for: config)
+      func display(_ now: Double) -> Bool {
+        c.permitsLiveDisplay(digest: digest, rendererID: owner, for: config, run: approved,
+          source: "ciao", frameTime: t, now: now, uptime: now)
+      }
+      precondition(display(t))
+      precondition(pause.transition(to: true))
+      let interrupted = pause.segmentID
+      precondition(!pause.transition(to: true) && pause.segmentID == interrupted)
+      try c.publish(frame(t + 0.1, .paused, ""))
+      precondition(pause.transition(to: false) && !pause.transition(to: false))
+      precondition(pause.segmentID == interrupted && approved.segmentID != interrupted)
+      try c.publish(frame(t + 0.2, .running, ""))
+      try c.publish(frame(t + 0.7))
+      // First host read since approval. The pause and resume were overwritten.
+      let latest = c.latest(for: config, now: t + 0.8)!
+      precondition(!approved.allows(latest, for: config, now: t + 0.8))
+      precondition(latest.run!.allows(latest, for: config, now: t + 0.8))
+      precondition(!display(t + 0.8))
+      try c.publish(frame(t + 1, .running, RegionOverlayGuard.marker))
+      let overlay = c.latest(for: config, now: t + 1)!
+      precondition(overlay.state == .overlayDetected && overlay.run == latest.run)
+      precondition(!latest.run!.allows(overlay, for: config, now: t + 1))
+    }
+    try c.stop()
+    print("PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9HSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9ISmoke.swift | SHA256: b638b642b28b9b209a248ef96b78decce10930abad0dc03b128af2ba572d2faa | BYTES: 5049 =====
+import Foundation
+
+@main struct Build110Stage9ISmoke {
+  typealias Plan = RegionOCRLanguagePlan
+
+  static func config(_ id: String, diagnostic: Bool = false) -> RegionCaptureConfig {
+    RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1,
+                        landscape: true, language: id, diagnosticsOnly: diagnostic)
+  }
+
+  static func main() {
+    // All current app language IDs. Lists are injected; no assertion here
+    // implies a particular Vision language is present on a particular device.
+    let codes = ["zh-CN", "it-IT", "en-US", "zh-TW", "fr-FR", "de-DE", "es-ES",
+                 "pt-PT", "ja-JP", "ko-KR", "ar-SA", "ur-PK", "ru-RU"]
+    for id in codes {
+      var probes: [Plan.Level] = []
+      let fast = Plan.resolve(for: config(id)) { level in
+        probes.append(level)
+        return Array(codes.reversed())
+      }
+      precondition(fast == .fast(id) && probes == [.fast])
+      probes.removeAll()
+      let slow = Plan.resolve(for: config(id)) { level in
+        probes.append(level)
+        return level == .fast ? ["nl-NL"] : codes
+      }
+      precondition(slow == .accurate(id) && probes == [.fast, .accurate])
+      let unsupported = Plan.resolve(for: config(id)) { _ in ["nl-NL", "sv-SE"] }
+      precondition(unsupported == nil)
+    }
+
+    precondition(Plan.resolve(for: config("auto")) { _ in fatalError() } == .automatic)
+    precondition(Plan.resolve(for: config("zh-TW", diagnostic: true)) { _ in fatalError() } == nil)
+    precondition(Plan.resolve(for: config("auto", diagnostic: true)) { _ in fatalError() } == nil)
+    precondition(Plan.resolve(for: config("")) { _ in fatalError() } == nil)
+    precondition(Plan.resolve(for: config("zh-CN")) { _ in ["zh-Hant", "zh-Hans"] } == .fast("zh-Hans"))
+    precondition(Plan.resolve(for: config("zh-TW")) {
+      $0 == .fast ? ["zh-Hans", "zh", "en-US"] : ["zh-Hans", "zh_Hant"]
+    } == .accurate("zh_Hant"))
+    precondition(Plan.resolve(for: config("zh-TW")) { _ in ["zh", "zh-CN", "zh-Hans"] } == nil)
+    precondition(Plan.resolve(for: config("zh-CN")) { _ in ["zh", "zh-TW", "zh-Hant"] } == nil)
+    precondition(Plan.resolve(for: config("zh-TW")) { _ in ["zh-Hans-CN", "zh-Hant-HK"] } == .fast("zh-Hant-HK"))
+    precondition(Plan.resolve(for: config("zh-CN")) { _ in ["zh-Hant-HK", "zh-Hans-CN"] } == .fast("zh-Hans-CN"))
+    precondition(Plan.resolve(for: config("pt-PT")) { _ in ["pt-BR", "pt", "pt-PT"] } == .fast("pt-PT"))
+    precondition(Plan.resolve(for: config("pt-PT")) { _ in ["pt-BR", "pt"] } == .fast("pt"))
+    precondition(Plan.resolve(for: config("pt-PT")) { _ in ["pt-BR"] } == .fast("pt-BR"))
+    precondition(Plan.resolve(for: config("it-IT")) { _ in ["ita-IT", "en-US"] } == nil)
+    precondition(Plan.resolve(for: config("en-US")) { _ in ["en-GB", "en_us"] } == .fast("en_us"))
+    // Unknown capability is distinct from a definite negative. Keep the
+    // pre-9I fast path with the original input on a thrown/empty query.
+    for missing: [String]? in [nil, []] {
+      precondition(Plan.resolve(for: config("zh-TW")) { level in
+        precondition(level == .fast)
+        return missing
+      } == .fast("zh-TW"))
+      precondition(Plan.resolve(for: config("zh-TW")) {
+        $0 == .fast ? ["en-US"] : missing
+      } == .fast("zh-TW"))
+    }
+
+    // One session-level resolution per plan, one admission per accepted
+    // callback. Simulate 24 hours at four callback opportunities/second.
+    var probes = 0
+    let plan = Plan.resolve(for: config("ja-JP")) { level in
+      probes += 1
+      return level == .fast ? ["en-US"] : ["ja-JP"]
+    }!
+    let slow = plan.minimumInterval
+    let fast = Plan.fast("en-US").minimumInterval
+    precondition(slow == 1 && fast == 0.5 && Plan.automatic.minimumInterval == fast)
+    var accurateGate = RegionCaptureWorkGate(), fastGate = RegionCaptureWorkGate()
+    var accurateCount = 0, fastCount = 0
+    for tick in 0..<345_600 {
+      let time = Double(tick) / 4
+      if accurateGate.begin(at: time, minimumInterval: plan.minimumInterval) {
+        accurateCount += 1; accurateGate.finish(at: time + 0.125)
+      }
+      if fastGate.begin(at: time, minimumInterval: fast) {
+        fastCount += 1; fastGate.finish(at: time + 0.125)
+      }
+    }
+    precondition(probes == 2 && accurateCount == 86_400 && fastCount == 172_800)
+    accurateGate.reset()
+    precondition(!accurateGate.begin(at: 0, minimumInterval: .nan))
+    precondition(!accurateGate.begin(at: 0, minimumInterval: .infinity))
+    precondition(!accurateGate.begin(at: 0, minimumInterval: -1))
+    precondition(accurateGate.begin(at: 0, minimumInterval: slow))
+    accurateGate.finish(at: 1.5)
+    precondition(!accurateGate.begin(at: 1.749, minimumInterval: slow))
+    precondition(accurateGate.begin(at: 1.75, minimumInterval: slow))
+    precondition(!accurateGate.begin(at: 2, minimumInterval: 0))
+    print("PASS Stage 9I: 13 app languages, script isolation, probe failures, diagnostic/auto bypass, simulated 24h admissions fast=172800 accurate=86400, slow-work cooldown")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9ISmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9JSmoke.swift | SHA256: 0ec0fd62cfb174bd98bbcd954d350fa701a81ef4509e8b009936f2471fe6dbd6 | BYTES: 7021 =====
+import Foundation
+
+@propertyWrapper private final class Cell<T> {
+  var wrappedValue: T
+  init(wrappedValue: T) { self.wrappedValue = wrappedValue }
+}
+private struct Language {
+  let id: String
+  static let all = [Language(id: "it-IT"), Language(id: "zh-CN")]
+}
+@MainActor private final class AppleMock {
+  var entered = 0, missing = false, suspended = false
+  var pending: CheckedContinuation<String, Never>?
+  func requireInstalled(from: String, to: String) async throws {
+    if missing { throw AppError(message: "missing") }
+  }
+  func translate(_ text: String, from: String, to: String) async throws -> String {
+    precondition(text == "ciao" && from == "it-IT" && to == "zh-CN")
+    entered += 1
+    if suspended { return await withCheckedContinuation { pending = $0 } }
+    return "你好"
+  }
+  func cancel() {} // The underlying worker can ignore cancellation.
+}
+@MainActor private struct Host {
+  let armed: RegionCaptureConfig?
+  let channel: RegionCaptureChannel?
+  let apple = AppleMock()
+  let sourceID = "it-IT", targetID = "zh-CN"
+  let translationEnabled = false, cloudConfirmation = false
+  let pendingCloudRun: RegionCaptureRun? = nil
+  @Cell var engineID = FeatureTranslationEngine.appleID
+  @Cell var foregroundActive = true
+  @Cell var snapshot: RegionCaptureSnapshot? = nil
+  @Cell var translationTask: Task<Void, Never>? = nil
+  @Cell var returnTicket: RegionOfflineReturn? = nil
+  @Cell var returnText: String? = nil
+  @Cell var error = ""
+  @Cell var returnMessage = ""
+  // HOST_ACTIONS
+  func test() async throws {
+    let c = channel!, cfg = armed!
+    let segment = UUID()
+    func begin() throws {
+      let now = Date().timeIntervalSince1970
+      snapshot = RegionCaptureSnapshot(id: cfg.id, time: now - 1, state: .wrongOrientation, text: "", segmentID: segment)
+      try c.publish(snapshot!)
+      armReturn()
+      precondition(returnTicket?.waiting == true)
+      returnTicket?.depart(at: Date().timeIntervalSince1970)
+    }
+    func arrive() async throws {
+      try await Task.sleep(nanoseconds: 20_000_000)
+      let now = Date().timeIntervalSince1970
+      returnTicket?.reenter(at: now, uptime: ProcessInfo.processInfo.systemUptime)
+      let frame = RegionCaptureSnapshot(id: cfg.id, time: now - 0.002, state: .running,
+        text: " ciao ", previousMatchingTime: now - 0.009, segmentID: segment)
+      try c.publish(frame)
+      for _ in 0..<4 { pollReturn(config: cfg, channel: c, frame: frame, now: now) }
+    }
+    try begin()
+    try await arrive()
+    await translationTask?.value
+    precondition(returnText == "你好" && apple.entered == 1 && !MediaWorkerGate.shared.isBusy,
+      "result=\(returnText != nil) called=\(apple.entered) busy=\(MediaWorkerGate.shared.isBusy) reason=\(returnMessage) ticket=\(String(describing:returnTicket))")
+    clearReturn()
+    precondition(returnText == nil && returnTicket == nil)
+    try c.stop(); try c.arm(cfg)
+    apple.missing = true
+    try begin(); try await arrive()
+    await translationTask?.value
+    precondition(apple.entered == 1 && returnText == nil && returnMessage == "missing")
+    apple.missing = false; apple.suspended = true
+    for cancel in [true, false] {
+      try c.stop(); try c.arm(cfg)
+      try begin(); try await arrive()
+      let until = ContinuousClock.now.advanced(by: .seconds(3))
+      while apple.pending == nil { precondition(ContinuousClock.now < until); await Task.yield() }
+      if cancel { clearReturn() }
+      else {
+        try c.publish(.init(id: cfg.id, time: Date().timeIntervalSince1970, state: .running,
+          text: "ciao", segmentID: UUID()))
+      }
+      precondition(MediaWorkerGate.shared.isBusy)
+      apple.pending!.resume(returning: "late"); apple.pending = nil
+      await translationTask?.value
+      precondition(returnText == nil && returnTicket == nil && !MediaWorkerGate.shared.isBusy)
+    }
+    print("PASS 9J host: one Apple call despite duplicate polls; missing pack, cancelled or superseded worker, media ownership drain; actual mailbox and mock session")
+  }
+}
+@main struct ReturnSmoke {
+  @MainActor static func main() async throws {
+    let cfg = RegionCaptureConfig(id: UUID(), armedAt: 1, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT")
+    let segment = UUID()
+    func frame(_ time: Double = 14, prior: Double? = 13, id: UUID? = nil,
+               text: String = "  ciao  ", state: RegionCaptureSnapshot.State = .running) -> RegionCaptureSnapshot {
+      .init(id: cfg.id, time: time, state: state, text: text,
+            previousMatchingTime: prior, segmentID: id ?? segment)
+    }
+    func make(_ apple: Bool = true, source: String = "it-IT", target: String = "zh-CN") -> RegionOfflineReturn? {
+      .init(config: cfg, frame: frame(9, prior: nil), now: 10, source: source, target: target, appleSelected: apple)
+    }
+    precondition(make(false) == nil && make(source: "auto") == nil && make(target: "it-IT") == nil)
+    var ticket = make()!
+    func take(_ input: RegionCaptureSnapshot?, now: Double = 15, tick: Double = 60,
+              target: String = "zh-CN", apple: Bool = true, active: Bool = true) -> String? {
+      ticket.take(config: cfg, frame: input, now: now, uptime: tick, source: "it-IT", target: target,
+        appleSelected: apple, foreground: active)
+    }
+    func ready() {
+      ticket = make()!; ticket.depart(at: 12); ticket.reenter(at: 15, uptime: 60)
+    }
+    precondition(take(frame()) == nil)
+    for invalid in [nil, frame(15), frame(16), frame(prior: nil), frame(prior: 12), frame(id: UUID()),
+                    frame(text: RegionOverlayGuard.marker), frame(text: ""), frame(state: .paused)] {
+      ready(); precondition(take(invalid) == nil && take(frame()) == nil)
+    }
+    ready(); precondition(take(frame(), active: false) == nil)
+    ready(); precondition(take(frame(), target: "it-IT") == nil)
+    ready(); precondition(take(frame(), apple: false) == nil)
+    ready(); precondition(take(frame(), now: 18.01) == nil)
+    ready(); precondition(take(frame(), tick: 59) == nil)
+    ready(); precondition(take(frame(), tick: .nan) == nil)
+    ready(); precondition(take(frame(), tick: 90) == nil)
+    ticket = make()!; ticket.depart(at: 9); ticket.reenter(at: 15, uptime: 60)
+    precondition(take(frame()) == nil)
+    for _ in 0..<10_000 {
+      ready()
+      precondition(take(frame()) == "ciao" && take(frame()) == nil)
+      precondition(!ticket.valid(config: cfg, frame: frame(45, prior: 44), now: 45, uptime: 61,
+        source: "it-IT", target: "zh-CN", appleSelected: true))
+    }
+    print("PASS 9J: 10000 one-use handoffs, stable frame bounds, source, target, Apple opt-in, segment and two-clock rejection")
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let c = RegionCaptureChannel(directory: dir)
+    try c.arm(cfg)
+    try await Host(armed: cfg, channel: c).test()
+  }
+}
+
+===== END FILE: Tests/Build110Stage9JSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9KSmoke.swift | SHA256: f0f7db63a0bec5b0a2706a821941af101efb12769c480b3144926b05b3fb0c36 | BYTES: 2341 =====
+// Extracted controller, deterministic monotonic clock, no socket or audio.
+extension LiveController {
+  @MainActor static func testSetupBoundary() {
+    let end = ContinuousClock.now
+    let current = LiveController()
+    current.active = true; current.authorizeConnection = { true }
+    let id = current.generation
+    for i in 1...10_000 {
+      precondition(current.acceptHandshake(id: id, until: end, now: end.advanced(by: .nanoseconds(-i))))
+      precondition(!current.acceptHandshake(id: UUID(), until: end, now: end))
+    }
+    precondition(current.active && current.generation == id)
+    current.ready = true
+    precondition(!current.acceptHandshake(id: id, until: end, now: end) && current.active)
+    current.ready = false
+    current.sourceCaption.append("confirmed")
+    precondition(!current.acceptHandshake(id: id, until: end, now: end))
+    precondition(!current.active && current.generation != id && current.source == "confirmed")
+    precondition(current.retryTask == nil && current.status.contains("超时"))
+    let retry = LiveController()
+    let from = Language(id: "it-IT", name: "意大利语", english: "Italian")
+    let to = Language(id: "zh-CN", name: "简体中文", english: "Chinese")
+    retry.configuration = Configuration(backend: .openAI, model: "test", key: "fake",
+      from: from, to: to, playback: false, custom: "", noiseReduction: .farField)
+    retry.authorizeConnection = { true }; retry.sessionBudget = .init()
+    retry.active = true; retry.reconnecting = true; retry.attempts = 1; retry.reconnectEnabled = true
+    let old = retry.generation
+    precondition(!retry.acceptHandshake(id: old, until: end, now: end.advanced(by: .seconds(1))))
+    precondition(retry.attempts == 2 && retry.retryTask != nil && retry.active)
+    let queued = retry.retryTask!
+    precondition(!retry.acceptHandshake(id: old, until: end, now: end))
+    precondition(retry.attempts == 2 && retry.retryTask == queued && !queued.isCancelled)
+    retry.finish()
+    precondition(!retry.active && queued.isCancelled && !MediaWorkerGate.shared.isBusy)
+    print("PASS 9K: 10000 timely and 10000 stale generation checks, exact/late expiry, no timer double count, caption retention and cancellation of last retry")
+  }
+}
+@main struct Stage9KSmoke {
+  @MainActor static func main() { LiveController.testSetupBoundary() }
+}
+
+===== END FILE: Tests/Build110Stage9KSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9LSmoke.swift | SHA256: 2491f30924805c2943488c101add00b8341f43cd9c85878f2126a2fd822f5fe5 | BYTES: 4002 =====
+import Foundation
+@main struct ReturnTransitionSmoke {
+  static func main() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let ch = RegionCaptureChannel(directory: dir)
+    let cfg = RegionCaptureConfig(id: UUID(), armedAt: 1, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    try ch.arm(cfg)
+    let sid = UUID()
+    func frame(_ t: Double, _ text: String = "ciao", _ state: RegionCaptureSnapshot.State = .running,
+               segment: UUID? = nil, evidence: Bool = true) -> RegionCaptureSnapshot {
+      .init(id: cfg.id, time: t, state: state, text: text,
+        previousMatchingTime: evidence && state == .running ? t - 0.6 : nil, segmentID: segment ?? sid)
+    }
+    let first = frame(3)
+    func ticket(_ f: RegionCaptureSnapshot?) -> RegionOfflineReturn {
+      var value = RegionOfflineReturn(config: cfg, frame: first, now: 3, source: "it", target: "zh", appleSelected: true)!
+      value.depart(at: 4)
+      value.reenter(at: 101, uptime: 99, config: cfg, frame: f)
+      return value
+    }
+    let last = frame(100)
+    let host = frame(101.1, "host")
+    var value = ticket(last)
+    func take(_ live: RegionCaptureSnapshot?, now: Double = 101.2, uptime: Double = 99.2,
+              apple: Bool = true, foreground: Bool = true) -> String? {
+      value.take(config: cfg, frame: live, now: now, uptime: uptime,
+        source: "it", target: "zh", appleSelected: apple, foreground: foreground)
+    }
+    for invalid in [nil, frame(99), frame(100,"conflict"), frame(101.1, "", .paused),
+                    frame(101.1, "", .stopped), frame(101.1, segment: UUID()), frame(102)] {
+      value = ticket(last)
+      precondition(take(invalid) == nil && take(host) == nil)
+    }
+    for bad in [nil, frame(100, evidence: false), frame(100, RegionOverlayGuard.marker),
+                frame(101), frame(100, segment: UUID()), frame(100, "", .wrongOrientation)] {
+      value = ticket(bad)
+      precondition(take(host) == nil)
+    }
+    value = ticket(last); precondition(take(host, uptime: 102.01) == nil)
+    value = ticket(last); precondition(take(host, now: 104.01) == nil)
+    value = ticket(last); precondition(take(host, apple: false) == nil)
+    value = ticket(last); precondition(take(host, foreground: false) == nil)
+    value = ticket(last); value.discardTransitionFrame(); precondition(take(host) == nil)
+    value = ticket(last); precondition(take(frame(100.5, "nuovo")) == "nuovo")
+    value = ticket(last); precondition(take(frame(100.5, evidence: false)) == nil)
+    value = ticket(last); precondition(take(last, uptime: 102.1) == nil)
+    for i in 0..<10_000 {
+      value = ticket(last)
+      let next = i.isMultiple(of: 2) ? host : frame(101.1, "", .wrongOrientation)
+      precondition(take(next) == "ciao" && take(next) == nil)
+      precondition(value.recoveryFrame(config: cfg, latest: next, now: 101.2, uptime: 99.2) == nil)
+    }
+    var life = RegionCaptureLifecycle()
+    precondition(life.observe(expected: cfg, actual: cfg, snapshot: first, now: 3, uptime: 1) == .live)
+    life.suspend()
+    try ch.publish(last)
+    value = ticket(ch.latest(for: cfg, now: 101))
+    try ch.publish(frame(101.1, "", .wrongOrientation))
+    let newest = ch.latest(for: cfg, now: 101.2)
+    let retained = value.recoveryFrame(config: cfg, latest: newest, now: 101.2, uptime: 99.2)
+    precondition(life.observe(expected: cfg, actual: ch.config(), snapshot: retained, now: 101.2, uptime: 99.2) == .live)
+    precondition(life.observe(expected: cfg, actual: ch.config(), snapshot: newest, now: 101.2, uptime: 99.2) == .paused)
+    precondition(take(newest) == "ciao")
+    try ch.stop()
+    print("PASS 9L: 10000 one-shot transitions, real mailbox overwrite after long suspension, orientation, conflicts, clear, dual clocks, segment and permission")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9LSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9MSmoke.swift | SHA256: 8a9b091952884bd3cfeafa0ca86ea352775ee0fc71f24365a667a5db77e0f45d | BYTES: 8499 =====
+// Run via Tests/run-stage9m-smoke.sh. Observations here are test-only, in the
+// same source file as the private production state. No system packs are used.
+private extension ApplePackProbeGate {
+  var probes: Int { running.count }
+  var subscribers: Int { running.values.reduce(0) { $0 + $1.waiters.count } }
+}
+
+@MainActor private final class SuspendedProbe<Value: Sendable> {
+  private(set) var started = 0
+  private var replies: [Int: CheckedContinuation<Value, Never>] = [:]
+  private(set) var cancelled: Set<Int> = []
+  func call() async -> Value {
+    // Deliberately ignore cancellation until the fixture releases the call.
+    started += 1
+    let token = started
+    let value = await withCheckedContinuation { replies[token] = $0 }
+    if Task.isCancelled { cancelled.insert(token) }
+    return value
+  }
+  func release(_ token: Int, _ value: Value) {
+    guard let reply = replies.removeValue(forKey: token) else { fatalError("unknown or repeated release") }
+    reply.resume(returning: value)
+  }
+}
+
+@MainActor private struct LanguageAvailability {
+  enum Status: Sendable { case installed, supported, unsupported }
+  static let system = SuspendedProbe<Status>()
+  static var queried: [(Locale.Language, Locale.Language)] = []
+  func status(from: Locale.Language, to: Locale.Language) async -> Status {
+    Self.queried.append((from, to))
+    return await Self.system.call()
+  }
+}
+
+@MainActor @main private struct Stage9MSmoke {
+  static let it = Locale.Language(identifier: "it-IT")
+  static let hans = Locale.Language(identifier: "zh-Hans")
+  static let hant = Locale.Language(identifier: "zh-Hant")
+  static func until(_ condition: () -> Bool) async throws {
+    let end = ContinuousClock.now.advanced(by: .seconds(3))
+    while !condition() {
+      if ContinuousClock.now >= end { throw AppError(message: "test condition timed out") }
+      await Task.yield()
+    }
+  }
+  static func checkCancellation<Value>(_ task: Task<Value, Error>) async throws {
+    task.cancel()
+    do { _ = try await task.value; fatalError("cancelled subscriber returned") }
+    catch is CancellationError {}
+  }
+  static func wiring() async throws {
+    let system = LanguageAvailability.system, gate = ApplePackProbe.gate
+    let original = Task { try await ApplePackProbe.status(from: it, to: hans) }
+    try await until { system.started == 1 }
+    let reverse = Task { try await ApplePackProbe.status(from: hans, to: it) }
+    try await until { system.started == 2 }
+    precondition(LanguageAvailability.queried[0] == (it, hans))
+    precondition(LanguageAvailability.queried[1] == (hans, it))
+    do {
+      _ = try await ApplePackProbe.status(from: it, to: hant)
+      fatalError("different script merged or capacity exceeded")
+    } catch let error as AppError { precondition(error.message.contains("仍在等待")) }
+    let followers = (0..<15).map { _ in Task { try await ApplePackProbe.status(from: it, to: hans) } }
+    try await until { gate.subscribers == 17 }
+    precondition(system.started == 2 && gate.probes == 2)
+    do {
+      _ = try await ApplePackProbe.status(from: it, to: hans)
+      fatalError("subscriber bound exceeded")
+    } catch let error as AppError { precondition(error.message.contains("仍在等待")) }
+    try await checkCancellation(original)
+    try await checkCancellation(followers[0])
+    precondition(gate.subscribers == 15)
+    system.release(2, .unsupported)
+    let backward = try await reverse.value
+    precondition(backward == .unsupported && gate.probes == 1)
+    system.release(1, .installed)
+    for task in followers.dropFirst() {
+      let result = try await task.value
+      precondition(result == .installed)
+    }
+    precondition(system.cancelled.isEmpty && gate.probes == 0 && gate.subscribers == 0)
+    // An installation can disappear between requests. No completed result may
+    // be used in place of another check, even for the exact same direction.
+    let fresh = Task { try await ApplePackProbe.status(from: it, to: hans) }
+    try await until { system.started == 3 }
+    system.release(3, .supported)
+    let refreshed = try await fresh.value
+    precondition(refreshed == .supported && gate.probes == 0)
+    // A postcondition check must not join an already-running same-pair probe.
+    let older = Task { try await ApplePackProbe.status(from: it, to: hans) }
+    try await until { system.started == 4 }
+    let independent = Task { try await ApplePackProbe.status(from: it, to: hans, fresh: true) }
+    try await until { system.started == 5 }
+    precondition(gate.probes == 2 && gate.subscribers == 2)
+    system.release(5, .supported)
+    let independentResult = try await independent.value
+    precondition(independentResult == .supported && gate.probes == 1)
+    system.release(4, .installed)
+    let olderResult = try await older.value
+    precondition(olderResult == .installed && gate.probes == 0)
+    print("PASS Stage 11C: real probe wiring, independent same-direction postcondition does not join older probe")
+    print("PASS Stage 9M: production direction wiring, reverse and script isolation, 16 subscribers per probe, independent cancellation, no installed-state cache")
+  }
+
+  static func deadlines() async throws {
+    let gate = ApplePackProbeGate<Int>(timeout: .milliseconds(1000), capacity: 1)
+    let direction = ApplePackProbeGate<Int>.Direction(from: it, to: hans)
+    let system = SuspendedProbe<Int>()
+    let a = Task { try await gate.check(direction: direction) { await system.call() } }
+    try await until { system.started == 1 }
+    try await Task.sleep(for: .milliseconds(500))
+    let b = Task { try await gate.check(direction: direction) { await system.call() } }
+    try await until { gate.subscribers == 2 }
+    do { _ = try await a.value; fatalError("initial deadline renewed") }
+    catch let error as AppError { precondition(error.message.contains("超时")) }
+    precondition(gate.subscribers == 1 && gate.probes == 1)
+    // The later subscriber may still receive a timely reply. A new request
+    // after the initial deadline cannot prolong this slow probe indefinitely.
+    do {
+      _ = try await gate.check(direction: direction) { fatalError("slot released too soon") }
+      fatalError("expired join window")
+    } catch let error as AppError { precondition(error.message.contains("仍在等待")) }
+    system.release(1, 42)
+    let response = try await b.value
+    precondition(response == 42 && system.started == 1 && system.cancelled.isEmpty && gate.probes == 0)
+    print("PASS Stage 9M: staggered independent deadlines, finite join window, timely second response")
+  }
+
+  static func cancellationAndDrain() async throws {
+    let gate = ApplePackProbeGate<Int>()
+    let direction = ApplePackProbeGate<Int>.Direction(from: it, to: hans)
+    let system = SuspendedProbe<Int>()
+    for index in 0..<500 {
+      let first = index * 2 + 1
+      let a = Task { try await gate.check(direction: direction) { await system.call() } }
+      let b = Task { try await gate.check(direction: direction) { await system.call() } }
+      try await until { gate.subscribers == 2 && system.started == first }
+      try await checkCancellation(a)
+      try await checkCancellation(b)
+      precondition(gate.subscribers == 0 && gate.probes == 1)
+      let replacement = Task { try await gate.check(direction: direction) { await system.call() } }
+      try await until { system.started == first + 1 }
+      let follower = Task { try await gate.check(direction: direction) { await system.call() } }
+      try await until { gate.subscribers == 2 }
+      do {
+        _ = try await gate.check(direction: .init(from: hans, to: it)) { fatalError("third probe entered") }
+        fatalError("capacity released while draining")
+      } catch let error as AppError { precondition(error.message.contains("仍在等待")) }
+      system.release(first, -1)
+      try await until { gate.probes == 1 }
+      precondition(system.cancelled.contains(first) && gate.subscribers == 2)
+      system.release(first + 1, index)
+      let x = try await replacement.value, y = try await follower.value
+      precondition(x == index && y == index && gate.subscribers == 0 && gate.probes == 0)
+    }
+    precondition(system.started == 1000 && system.cancelled.count == 500)
+    print("PASS Stage 9M: 500 complete-cancellation, occupied-slot, late-return and same-direction replacement cycles")
+  }
+
+  static func main() async throws {
+    try await wiring()
+    try await deadlines()
+    try await cancellationAndDrain()
+  }
+}
+
+===== END FILE: Tests/Build110Stage9MSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9NSmoke.swift | SHA256: becc004b97f58e5d3b2bf40922e726c6bad270a51b5d29b539abee2f760c60f1 | BYTES: 3775 =====
+import Foundation
+@main struct Build110Stage9NSmoke {
+ static func main() throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let channel = RegionCaptureChannel(directory: dir)
+  let config = RegionCaptureConfig(id: UUID(), armedAt: 1, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+  let run = RegionCaptureRun(sessionID: config.id, segmentID: UUID())
+  try channel.arm(config)
+  var producer = RegionFrameStability(), consumer = RegionCaptureConsumer(requireCueID: true)
+  var time = 2.0
+  func frame(_ text: String, disk: Bool = false, feed: Bool = true) throws {
+   time += 0.5
+   let prior = producer.observe(text: text, time: time, pts: time)
+   let v = RegionCaptureSnapshot(id: config.id, time: time, state: .running, text: text, previousMatchingTime: prior, segmentID: run.segmentID, cueID: producer.cueID)
+   if disk { try channel.publish(v) }
+   if feed {
+    let read = disk ? channel.latest(for: config, now: time)! : v
+    consumer.observe(text: read.text, time: read.time, previousMatchingTime: read.previousMatchingTime, cueID: read.cueID)
+   }
+  }
+  try frame("Ciao", disk: true); let first = producer.cueID!
+  try frame(" Ciao ", disk: true); precondition(first == producer.cueID)
+  let old = consumer.nextRequest()!, oldTime = time
+  let owner = UUID(), digest = String(repeating: "a", count: 64)
+  try channel.publishFeedback(.init(sessionID: config.id, rendererID: owner, created: 1, digest: digest), for: config)
+  func permit() -> Bool { channel.permitsLiveDisplay(digest: digest, rendererID: owner, for: config, run: run, source: "Ciao", frameTime: oldTime, now: time, uptime: 2, cueID: first) }
+  precondition(permit())
+  try frame("B", disk: true, feed: false); try frame("Ciao", disk: true, feed: false); try frame("Ciao", disk: true, feed: false)
+  precondition(first != producer.cueID && !permit() && !consumer.permits(old, cueID: producer.cueID))
+  let latest = channel.latest(for: config, now: time)!
+  consumer.observe(text: latest.text, time: latest.time, previousMatchingTime: latest.previousMatchingTime, cueID: latest.cueID)
+  precondition(consumer.nextRequest() == nil && !consumer.finish(old, output: "stale"))
+  precondition(consumer.gate.cacheCount == 0)
+  let fresh = consumer.nextRequest()!; precondition(consumer.finish(fresh, output: "你好"))
+  try frame("B"); try frame("Ciao"); precondition(consumer.gate.translation.isEmpty)
+  try frame("Ciao"); precondition(consumer.gate.translation == "你好")
+  consumer.observe(text: nil, time: nil); precondition(consumer.currentCueID == nil && consumer.gate.translation.isEmpty)
+  consumer.observe(text: "legacy", time: time+1); consumer.observe(text: "legacy", time: time+2); precondition(consumer.nextRequest() == nil)
+  var p = RegionFrameStability(); _ = p.observe(text: "a", time: 1, pts: 1); let a = p.cueID
+  _ = p.observe(text: "a", time: 4, pts: 4); precondition(a != p.cueID)
+  _ = p.observe(text: "a", time: 4, pts: 5); precondition(p.cueID == nil)
+  consumer.reset(); producer.reset(); time = 100
+  for i in 0..<10_000 {
+   let text = "cue \(i)"
+   try frame(text); try frame(text); let req = consumer.nextRequest()!
+   try frame("B", feed: false); try frame(text, feed: false); try frame(text)
+   precondition(!consumer.finish(req, output: "stale"))
+   let next = consumer.nextRequest()!; precondition(consumer.finish(next, output: "fresh"))
+   precondition(consumer.gate.cacheCount <= 128)
+  }
+  print("PASS Stage 9N: real mailbox invisible A-B-A, render identity, stale cache rejection, legacy/clock resets, 10000 cue transitions and bounded cache")
+ }
+}
+
+===== END FILE: Tests/Build110Stage9NSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9OSmoke.swift | SHA256: fcff49e34463a1e5afed0001b63b9eb1a545cd02f7fdcdda31784279556c3f01 | BYTES: 3964 =====
+import Foundation
+@main struct Build110Stage9OSmoke {
+  static func main() throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 1, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it")
+    let run = RegionCaptureRun(sessionID: config.id, segmentID: UUID())
+    let owner = UUID(), generation = UUID(), hash = String(repeating: "a", count: 64)
+    try channel.arm(config)
+    try channel.publishFeedback(.init(sessionID: config.id, rendererID: owner, created: 1, digest: hash), for: config)
+    var now = 2.0
+    func publish(_ cue: UUID, _ text: String) throws {
+      now += 0.5
+      try channel.publish(.init(id: config.id, time: now, state: .running, text: text, segmentID: run.segmentID, cueID: cue))
+    }
+    func read() -> RegionLiveRenderCue? {
+      guard let latest = channel.latest(for: config, now: now), let cue = latest.cueID,
+        channel.permitsLiveDisplay(digest: hash, rendererID: owner, for: config, run: run, source: latest.text, frameTime: latest.time, now: now, uptime: 2, cueID: cue) else { return nil }
+      return .init(run: run, generation: generation, rendererID: owner, cueID: cue, text: "你好")
+    }
+    let a = UUID(), b = UUID()
+    var gate = RegionLiveRenderGate(), raster = RegionLiveRasterCache<String>()
+    try publish(a, "ciao")
+    let first = read()!
+    precondition(gate.select(first) && raster.select(first.text))
+    precondition(raster.image(make: { $0 }) == first.text)
+    // Source changes while the raster is being made, with identical translated pixels.
+    try publish(b, "salve")
+    let second = read()!
+    precondition(first.text == second.text && first != second)
+    precondition(!gate.permits(first, current: second, allowed: true))
+    precondition(gate.select(second) && !raster.select(second.text))
+    precondition(gate.permits(second, current: read(), allowed: true))
+    precondition(!gate.permits(second, current: read(), allowed: false))
+    try channel.revokeFeedback(for: config, rendererID: owner)
+    precondition(read() == nil && !gate.permits(second, current: read(), allowed: true))
+    precondition(gate.select(nil) && raster.select(nil))
+    precondition(gate.permits(nil, current: nil, allowed: true))
+    precondition(!gate.permits(nil, current: first, allowed: true))
+    precondition(!gate.permits(nil, current: nil, allowed: false))
+    let changedOwner = RegionLiveRenderCue(run: run, generation: generation, rendererID: UUID(), cueID: b, text: second.text)
+    let changedGeneration = RegionLiveRenderCue(run: run, generation: UUID(), rendererID: owner, cueID: b, text: second.text)
+    let changedRun = RegionLiveRenderCue(run: .init(sessionID: run.sessionID, segmentID: UUID()), generation: generation, rendererID: owner, cueID: b, text: second.text)
+    for different in [changedOwner, changedGeneration, changedRun] {
+      _ = gate.select(second)
+      precondition(!gate.permits(second, current: different, allowed: true))
+    }
+    var builds = 0
+    _ = gate.select(nil); _ = raster.select(nil)
+    for _ in 0..<20_000 {
+      let cue = RegionLiveRenderCue(run: run, generation: generation, rendererID: owner, cueID: UUID(), text: "same")
+      precondition(gate.select(cue))
+      _ = raster.select(cue.text)
+      precondition(raster.image(make: { builds += 1; return $0 }) == "same")
+      precondition(gate.permits(cue, current: cue, allowed: true))
+      precondition(!gate.permits(cue, current: nil, allowed: true))
+    }
+    precondition(builds == 1)
+    print("PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9OSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9PSmoke.swift | SHA256: cc880f49701ddea7dc578d0e003543d6061b707c6fda5a4a115e35f53e7a9bff | BYTES: 2840 =====
+import Foundation
+
+@main struct Build110Stage9PSmoke {
+  @MainActor static func main() async throws {
+    var gate = RegionSubtitleGate(strictRevision: true)
+    func stable(_ text: String) { gate.observe(text); gate.observe(text) }
+    stable("A"); let a = gate.nextRequest()!
+    stable(" A "); precondition(!gate.needsCancellation && gate.isCurrent(a))
+    stable("B"); stable("A")
+    precondition(gate.needsCancellation && !gate.isCurrent(a) && gate.nextRequest() == nil)
+    precondition(!gate.finish(a, output: "stale") && gate.cacheCount == 0)
+    let next = gate.nextRequest()!; precondition(gate.finish(next, output: "valid"))
+    stable("B"); stable("A"); precondition(gate.translation == "valid" && gate.nextRequest() == nil)
+    for i in 0..<20_000 {
+      stable("cue \(i)"); let old = gate.nextRequest()!
+      gate.observe(""); stable("cue \(i)")
+      precondition(gate.needsCancellation && gate.nextRequest() == nil)
+      gate.fail(old)
+      let fresh = gate.nextRequest()!
+      gate.fail(old); precondition(gate.isCurrent(fresh))
+      precondition(gate.finish(fresh, output: "valid \(i)") && gate.cacheCount <= 128)
+    }
+    var c = RegionCaptureConsumer(requireCueID: true)
+    let first = UUID(), second = UUID()
+    c.observe(text: "A", time: 1, cueID: first)
+    c.observe(text: "A", time: 1.5, cueID: first)
+    let old = c.nextRequest()!
+    c.observe(text: "A", time: 2, cueID: first)
+    precondition(!c.needsCancellation)
+    // Same text, new producer identity, even when the intermediate cue is lost.
+    c.observe(text: "A", time: 3, previousMatchingTime: 2.5, cueID: second)
+    precondition(c.needsCancellation && c.nextRequest() == nil)
+    c.fail(old); let fresh = c.nextRequest()!
+    c.fail(old); precondition(c.permits(fresh, cueID: second))
+    c.observe(text: nil, time: nil)
+    precondition(c.needsCancellation && !c.finish(fresh, output: "stale") && c.gate.cacheCount == 0)
+    // A cooperative cancellation fixture: physical worker still holds the gate
+    // until its defer executes, then a newly stable subtitle becomes eligible.
+    gate.reset(); stable("slow"); let slow = gate.nextRequest()!
+    var entered = false, exited = false
+    let worker = Task { @MainActor in
+      defer { gate.fail(slow); exited = true }
+      entered = true
+      do { try await Task.sleep(nanoseconds: 10_000_000_000); fatalError("not cancelled") }
+      catch { precondition(Task.isCancelled) }
+    }
+    while !entered { await Task.yield() }
+    stable("new"); precondition(gate.needsCancellation)
+    worker.cancel()
+    precondition(!exited && gate.nextRequest() == nil)
+    await worker.value
+    precondition(exited && gate.nextRequest()?.source == "new")
+    print("PASS Stage 9P: 20000 strict revision cycles, cache and stale cleanup, capture identity, cooperative cancellation and drain")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9PSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9QSmoke.swift | SHA256: 149aa737bae7d181756ff4659db2740e39efd6ed78eee3970b9bed2a1bf19f10 | BYTES: 2547 =====
+import Foundation
+@main struct Build110Stage9QSmoke {
+  static func main() {
+    var evidence = RegionVideoFrameEvidence()
+    var gate = RegionSubtitleGate(strictRevision: true)
+    func feed(_ text: String, _ pts: Double, _ now: Double) {
+      switch evidence.record(pts: pts, uptime: now) {
+      case .duplicate: break
+      case .invalid: gate.observe("")
+      case .newSequence: gate.observe(""); gate.observe(text)
+      case .newFrame: gate.observe(text)
+      }
+    }
+    feed("ciao", 1, 10)
+    for i in 1...1000 {
+      feed("ciao", 1, 10 + Double(i)/1000)
+      precondition(gate.nextRequest() == nil)
+    }
+    precondition(evidence.permits(playbackTime: 1.5, uptime: 11, playing: true))
+    feed("ciao", 1.5, 11.1)
+    let pending = gate.nextRequest()!
+    precondition(!evidence.permits(playbackTime: 1.5, uptime: 11.2, playing: false))
+    precondition(!evidence.permits(playbackTime: 3.1, uptime: 11.2, playing: true))
+    precondition(!evidence.permits(playbackTime: 1.5, uptime: 13.2, playing: true))
+    feed("ciao", 1.5, 13.2)
+    precondition(gate.needsCancellation && !gate.finish(pending, output: "旧译文"))
+    feed("ciao", 1.5, 13.3)
+    precondition(gate.nextRequest() == nil)
+    feed("ciao", 2, 13.8)
+    let resumed = gate.nextRequest()!
+    precondition(gate.finish(resumed, output: "你好"))
+    feed("ciao", 8, 14)
+    precondition(gate.translation.isEmpty)
+    feed("ciao", 8.5, 14.5)
+    precondition(gate.translation == "你好")
+    feed("non ciao", 8.6, 14.6)
+    precondition(gate.translation.isEmpty && gate.nextRequest() == nil)
+    feed("non ciao", 8.7, 14.7)
+    let different = gate.nextRequest()!
+    feed("ciao", 8.0, 14.8)
+    precondition(gate.needsCancellation && !gate.finish(different, output: "stale"))
+    precondition(evidence.classify(pts: .nan, uptime: 16) == .invalid)
+    precondition(evidence.classify(pts: 1, uptime: .infinity) == .invalid)
+    precondition(evidence.classify(pts: -1, uptime: 16) == .invalid)
+    evidence.reset(); gate.reset()
+    for i in 0..<20_000 {
+      let t = Double(i)*4 + 20
+      let cue = "cue \(i)"
+      feed(cue, t, t)
+      precondition(gate.nextRequest() == nil)
+      feed(cue, t, t+0.1)
+      precondition(gate.nextRequest() == nil)
+      feed(cue, t+0.5, t+0.5)
+      let req = gate.nextRequest()!
+      precondition(gate.finish(req, output: "译文 \(i)"))
+      precondition(gate.cacheCount <= 128)
+    }
+    print("PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9QSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9RSmoke.swift | SHA256: 6022bc45f6ae2a65e44683bd3431d16dd533e399b095c064f1b9a419fab02020 | BYTES: 3157 =====
+import Foundation
+
+@main struct Build110Stage9RSmoke {
+  static func main() async {
+    var recovery = RegionVideoRecovery()
+    precondition(!recovery.recovering)
+    precondition(recovery.retryDelay(recoverable: false) == nil)
+    precondition(recovery.retryDelay(recoverable: true) == 450_000_000)
+    precondition(!recovery.acceptedFrame())
+    recovery.interruptEvidence() // Pause, invalid frame, or discontinuity.
+    precondition(!recovery.acceptedFrame())
+    precondition(recovery.retryDelay(recoverable: true) == 900_000_000)
+    precondition(recovery.retryDelay(recoverable: true) == 1_800_000_000)
+    for _ in 0..<1000 { // No success or duplicate evidence may refill budget.
+      precondition(recovery.retryDelay(recoverable: true) == nil)
+    }
+    precondition(recovery.failures == 3)
+    // A real recovery is two accepted distinct fresh frames; duplicates do not
+    // call acceptedFrame in the production loop.
+    for _ in 0..<20_000 {
+      var budget = RegionVideoRecovery()
+      precondition(budget.retryDelay(recoverable: true) == 450_000_000)
+      precondition(!budget.acceptedFrame())
+      precondition(budget.acceptedFrame())
+      precondition(!budget.recovering)
+      precondition(budget.retryDelay(recoverable: true) == 450_000_000)
+      precondition(budget.retryDelay(recoverable: false) == nil)
+    }
+    // Exercise production evidence and revision gate through a failure.
+    var frame = RegionVideoFrameEvidence()
+    var gate = RegionSubtitleGate(strictRevision: true)
+    for i in 0..<1000 {
+      let t = Double(i * 4 + 1)
+      frame.reset(); gate.reset(); recovery = RegionVideoRecovery()
+      precondition(frame.record(pts: t, uptime: t) == .newFrame)
+      gate.observe("ciao")
+      precondition(frame.record(pts: t + 0.5, uptime: t + 0.5) == .newFrame)
+      gate.observe("ciao")
+      let pending = gate.nextRequest()!
+      frame.reset(); gate.observe("")
+      precondition(recovery.retryDelay(recoverable: true) != nil)
+      precondition(gate.needsCancellation && !frame.permits(playbackTime: t + 0.5, uptime: t + 0.5, playing: true))
+      precondition(!gate.finish(pending, output: "过期"))
+      precondition(frame.record(pts: t + 1, uptime: t + 1) == .newFrame)
+      gate.observe("ciao"); precondition(!recovery.acceptedFrame())
+      precondition(frame.record(pts: t + 1, uptime: t + 1.1) == .duplicate)
+      precondition(gate.nextRequest() == nil && recovery.recovering)
+      precondition(frame.record(pts: t + 1.5, uptime: t + 1.5) == .newFrame)
+      gate.observe("ciao"); precondition(recovery.acceptedFrame())
+      precondition(gate.translation.isEmpty)
+      let fresh = gate.nextRequest()!
+      precondition(gate.finish(fresh, output: "你好"))
+    }
+    let sleeper = Task { () -> Bool in
+      do { try await Task.sleep(nanoseconds: RegionVideoRecovery.retryDelays[2]); return false }
+      catch { return Task.isCancelled }
+    }
+    sleeper.cancel()
+    let cancelled = await sleeper.value
+    precondition(cancelled)
+    print("PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9RSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9SSmoke.swift | SHA256: f29b16db8102249fed64f04060941478024dbc6e6508041f8dd6c995c086c226 | BYTES: 2109 =====
+import Foundation
+
+@main struct Build110Stage9SSmoke {
+  static func main() async {
+    var watch = RegionVideoOperationWatch()
+    precondition(!watch.expired(uptime: .nan))
+    precondition(watch.begin(.frame, uptime: .nan) == nil)
+    for i in 0..<20_000 {
+      let t = Double(i * 30 + 1)
+      let a = watch.begin(.frame, uptime: t)!
+      precondition(watch.begin(.ocr, uptime: t) == nil)
+      precondition(watch.permits(a, uptime: t + 9.99))
+      precondition(!watch.expired(uptime: t + 9.99))
+      precondition(watch.expired(uptime: t + 10))
+      precondition(!watch.permits(a, uptime: t + 10))
+      precondition(watch.expired(uptime: t - 1))
+      precondition(watch.expired(uptime: .infinity))
+      watch.reset()
+      let b = watch.begin(.ocr, uptime: t + 11)!
+      watch.finish(a)
+      precondition(watch.current == b)
+      precondition(!watch.permits(a, uptime: t + 11))
+      precondition(watch.permits(b, uptime: t + 11))
+      watch.finish(b)
+      precondition(watch.current == nil)
+    }
+    var evidence = RegionVideoFrameEvidence()
+    var gate = RegionSubtitleGate(strictRevision: true)
+    for i in 0..<1000 {
+      let t = Double(i * 30 + 1)
+      evidence.reset(); gate.reset()
+      precondition(evidence.record(pts: t, uptime: t) == .newFrame)
+      gate.observe("ciao")
+      precondition(evidence.record(pts: t + 0.5, uptime: t + 0.5) == .newFrame)
+      gate.observe("ciao")
+      let pending = gate.nextRequest()!
+      let ticket = watch.begin(.ocr, uptime: t + 0.5)!
+      // Independent evidence expiry revokes the caption even before timeout.
+      precondition(!evidence.permits(playbackTime: t + 3, uptime: t + 3, playing: true))
+      evidence.reset(); gate.observe("")
+      precondition(gate.needsCancellation)
+      precondition(!gate.finish(pending, output: "旧译文"))
+      precondition(watch.permits(ticket, uptime: t + 3))
+      precondition(watch.expired(uptime: t + 10.5))
+      watch.finish(ticket)
+    }
+    print("PASS Stage 9S: 20000 deadline/identity cycles; 1000 stale caption sequences; expiry, invalid clock, reset and late completion")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9SSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9TSmoke.swift | SHA256: 3fcc743ad00221fc1d3c3b6366850337dec7bacf1c9ed386a223c2f33f64715a | BYTES: 1595 =====
+import Foundation
+
+@main struct Build110Stage9TSmoke {
+  static func main() {
+    var life = RegionVideoLifecycle()
+    precondition(!life.requestSelection(active: true))
+    precondition(!life.permitsWork(active: true))
+    for i in 0..<20_000 {
+      life.appear()
+      precondition(life.permitsWork(active: true))
+      precondition(!life.permitsWork(active: false))
+      precondition(!life.requestSelection(active: false))
+      precondition(life.requestSelection(active: true))
+      precondition(!life.requestSelection(active: true))
+      switch i % 4 {
+      case 0: // ordinary picker callback, single use
+        precondition(life.consumeSelection(active: true))
+        precondition(!life.consumeSelection(active: true))
+      case 1: // memory pressure or background revokes pending picker
+        life.revokeSelection()
+        precondition(!life.consumeSelection(active: true))
+      case 2: // dismissal, including callback after reappearance
+        life.disappear()
+        precondition(!life.permitsWork(active: true))
+        life.appear()
+        precondition(!life.consumeSelection(active: true))
+      default: // callback while inactive is rejected, not replayed later
+        precondition(!life.consumeSelection(active: false))
+        precondition(!life.consumeSelection(active: true))
+      }
+      precondition(!life.pendingSelection)
+      life.disappear()
+      precondition(!life.permitsWork(active: true))
+    }
+    print("PASS Stage 9T: 20000 lifecycle/selection cycles; memory/background revocation, dismissal, inactive callback, single-use acceptance")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9TSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9USmoke.swift | SHA256: c4877ee94ecd17e3dbf9557a6adbae435461941690b9fe829d27193f1c9eebae | BYTES: 4925 =====
+import Foundation
+
+@main struct Build110Stage9USmoke {
+  static func main() throws {
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.2, width: 0.5, height: 0.3, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true)
+    var frameOnly = config; frameOnly.ocrDiagnostic = nil
+    var invalid = config; invalid.diagnosticsOnly = nil
+    precondition(config.valid && config.isDiagnostic && config.isOCRDiagnostic && config.performsOCR)
+    precondition(frameOnly.valid && !frameOnly.performsOCR && !invalid.valid)
+    let extent = CGRect(x: 0, y: 0, width: 1920, height: 1080)
+    precondition(RegionCaptureGeometry.crop(config: config, extent: extent) != nil)
+    precondition(RegionCaptureGeometry.crop(config: frameOnly, extent: extent) == nil)
+    precondition(RegionCaptureGeometry.crop(config: config, extent: CGRect(x: 0, y: 0, width: 1080, height: 1920)) == nil)
+    precondition(RegionOCRLanguagePlan.resolve(for: config, supported: { _ in ["it"] }) == .fast("it"))
+    precondition(RegionOCRLanguagePlan.resolve(for: frameOnly, supported: { _ in preconditionFailure("unexpected Vision probe") }) == nil)
+    let segment = UUID()
+    func frame(_ t: Double, _ state: RegionCaptureSnapshot.State = .running, complete: Bool = true) -> RegionCaptureSnapshot {
+      .init(id: config.id, time: t, state: state, text: "", diagnosticFrame: complete ? true : nil, segmentID: segment, diagnosticOCRCompleted: complete ? true : nil)
+    }
+    let good = frame(101)
+    let legacy = RegionCaptureSnapshot(id: config.id, time: 101, state: .running, text: "", diagnosticFrame: true, segmentID: segment)
+    let leaked = RegionCaptureSnapshot(id: config.id, time: 102, state: .running, text: "private text", diagnosticFrame: true, segmentID: segment, diagnosticOCRCompleted: true)
+    let cue = RegionCaptureSnapshot(id: config.id, time: 102, state: .running, text: "", diagnosticFrame: true, segmentID: segment, cueID: UUID(), diagnosticOCRCompleted: true)
+    let wrong = frame(102, .paused)
+    precondition(good.current(for: config, now: 101))
+    precondition(!legacy.current(for: config, now: 101) && legacy.current(for: frameOnly, now: 101))
+    precondition(!good.current(for: frameOnly, now: 101))
+    precondition(!leaked.current(for: config, now: 102) && !cue.current(for: config, now: 102) && !wrong.current(for: config, now: 102))
+    precondition(good.run?.allows(good, for: config, now: 101) == false)
+    let encoded = try JSONEncoder().encode(config)
+    let decoded = try JSONDecoder().decode(RegionCaptureConfig.self, from: encoded)
+    precondition(decoded == config)
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let channel = RegionCaptureChannel(directory: folder)
+    try channel.arm(config)
+    precondition(channel.claim(config, now: 100))
+    try channel.publish(good)
+    for rejected in [legacy, leaked, cue, wrong] { try channel.publish(rejected); precondition(channel.latest(for: config, now: 102) == good) }
+    let mailbox = try String(contentsOf: channel.sessionDirectory(for: config.id).appendingPathComponent("latest.json"), encoding: .utf8)
+    precondition(!mailbox.contains("private text"))
+    let failure = frame(103, .unavailable, complete: false)
+    try channel.publish(failure)
+    precondition(channel.latest(for: config, now: 103) == failure)
+    var probe = RegionPiPProbeLifecycle()
+    func tick(_ t: Double, _ snapshot: RegionCaptureSnapshot?) -> String? {
+      probe.label(expected: config, actual: config, snapshot: snapshot, now: t, uptime: t)
+    }
+    precondition(tick(100, nil) != nil)
+    precondition(tick(101, good) == "区域 OCR 已完成（无文字共享）")
+    precondition(tick(102, good) != nil)
+    precondition(tick(103, failure) != nil)
+    precondition(tick(112, frame(112, .running, complete: false)) != nil)
+    precondition(tick(113.01, frame(113.01)) == nil && probe.ended)
+    probe = .init()
+    precondition(tick(100, nil) != nil)
+    precondition(tick(219, RegionCaptureSnapshot(id: config.id, time: 219, state: .running, text: "", diagnosticFrame: true)) != nil)
+    precondition(tick(220.01, frame(220.01)) == nil)
+    probe = .init()
+    for i in 0..<20_000 {
+      let t = 100 + Double(i) * 0.5
+      precondition(tick(t, frame(t)) == "区域 OCR 已完成（无文字共享）")
+    }
+    let t = 10100.0
+    precondition(tick(t, frame(t, .stopped, complete: false)) == nil)
+    try channel.stop(ifMatching: config)
+    precondition(channel.configurationIsAbsent)
+    print("PASS Stage 9U: 20000 OCR completion heartbeats, mode isolation, actual mailbox rejects text/cue and legacy frames, no translation authorization, stale/failed/lifecycle deadline, ROI and language checks")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9USmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9VSmoke.swift | SHA256: fe2301fd9fef2eb25203a05cded164dc9d224eda4b3e066d34a33b7bd8177c12 | BYTES: 4413 =====
+import Foundation
+
+@main struct Build110Stage9VSmoke {
+  static func main() throws {
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.2, width: 0.8, height: 0.5, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true, fixtureDiagnostic: true)
+    var statusOnly = config; statusOnly.fixtureDiagnostic = nil
+    var ordinary = statusOnly; ordinary.diagnosticsOnly = nil; ordinary.ocrDiagnostic = nil
+    var invalid = config; invalid.ocrDiagnostic = nil
+    var wrongLanguage = config
+    wrongLanguage = .init(id: config.id, armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "en", diagnosticsOnly: true, ocrDiagnostic: true, fixtureDiagnostic: true)
+    precondition(config.valid && config.isFixtureDiagnostic && config.performsOCR && !invalid.valid && !wrongLanguage.valid)
+    precondition(RegionFixtureCue.match("Grazie  mille") == .thanks)
+    for raw in ["grazie mille", "Grazie mille!", "Grazie mille private text", "非常感谢", "Grazie mille LBPIP6E", String(repeating: "a", count: 4097), ""] { precondition(RegionFixtureCue.match(raw) == nil) }
+    var gate = RegionFixtureGate()
+    for i in 0..<20_000 {
+      let cue = RegionFixtureCue.allCases[i % 3]
+      let t = 100 + Double(i) * 3
+      precondition(gate.observe(cue.source, time: t, pts: t) == nil)
+      precondition(gate.observe(cue.source, time: t+0.5, pts: t+0.5) == cue)
+      precondition(gate.observe(cue.source, time: t+0.5, pts: t+0.5) == nil)
+      precondition(gate.observe(cue.caption, time: t+1, pts: t+1) == nil)
+      precondition(gate.observe(cue.source, time: t+1.5, pts: t+1.5) == nil)
+      gate.reset()
+    }
+    let segment = UUID()
+    func frame(_ t: Double, _ cue: RegionFixtureCue? = nil, text: String = "", completed: Bool = true, state: RegionCaptureSnapshot.State = .running) -> RegionCaptureSnapshot {
+      .init(id: config.id, time: t, state: state, text: text, diagnosticFrame: completed ? true : nil, segmentID: segment, diagnosticOCRCompleted: completed ? true : nil, fixtureCue: cue)
+    }
+    let first = frame(101, .greeting)
+    precondition(first.current(for: config, now: 101))
+    precondition(!first.current(for: statusOnly, now: 101) && !first.current(for: ordinary, now: 101))
+    let bad = [frame(102, .thanks, text: "private text"), frame(102, .thanks, completed: false), frame(102, .thanks, state: .paused)]
+    for item in bad { precondition(!item.current(for: config, now: 102)) }
+    precondition(first.run?.allows(first, for: config, now: 101) == false)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    try channel.arm(config); precondition(channel.claim(config, now: 100))
+    try channel.publish(first)
+    for item in bad { try channel.publish(item); precondition(channel.latest(for: config, now: 102) == first) }
+    let path = channel.sessionDirectory(for: config.id).appendingPathComponent("latest.json")
+    let raw = try String(contentsOf: path, encoding: .utf8)
+    precondition(raw.contains("greeting") && !raw.contains("Buongiorno") && !raw.contains("早上好") && !raw.contains("private text"))
+    var lifecycle = RegionPiPProbeLifecycle()
+    func tick(_ t: Double, _ snap: RegionCaptureSnapshot?) -> String? { lifecycle.label(expected: config, actual: config, snapshot: snap, now: t, uptime: t) }
+    precondition(tick(100, nil) != nil)
+    precondition(tick(101, first) == "固定测试译文：早上好")
+    let blank = frame(102)
+    try channel.publish(blank)
+    precondition(tick(102, channel.latest(for: config, now: 102)) == "未匹配稳定测试句")
+    let thanks = frame(103, .thanks); try channel.publish(thanks)
+    precondition(tick(103, channel.latest(for: config, now: 103)) == "固定测试译文：非常感谢")
+    precondition(tick(108, thanks) == "暂无新鲜视频帧；等待恢复")
+    precondition(tick(115.01, frame(115.01, .arrival)) == nil && lifecycle.ended)
+    try channel.stop(ifMatching: config); precondition(channel.configurationIsAbsent)
+    print("PASS Stage 9V: 20000 fixture transitions, duplicate and feedback rejection, mode isolation, actual mailbox enum only, blank/stale/expired cue clearing")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9VSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9WSmoke.swift | SHA256: fee986ec0d018e5668249475aa7ef303cdfc3bdc3e7962d03d839b99fab263f2 | BYTES: 5622 =====
+import Foundation
+
+@main struct Build110Stage9WSmoke {
+  static func main() throws {
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.2, width: 0.8, height: 0.5, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true)
+    var status = config; status.appleDynamicDiagnostic = nil
+    var fixture = status; fixture.fixtureDiagnostic = true
+    var ordinary = status; ordinary.diagnosticsOnly = nil; ordinary.ocrDiagnostic = nil
+    var invalid = config; invalid.fixtureDiagnostic = true
+    var invalid2 = config; invalid2.ocrDiagnostic = nil
+    precondition(config.valid && config.isAppleDynamicDiagnostic && !invalid.valid && !invalid2.valid)
+    for value in ["", "你好", "Hello 中文", "LBPIP6E", "12345", String(repeating: "a", count: 513)] {
+      precondition(RegionDynamicAppleText.source(value) == nil)
+    }
+    precondition(RegionDynamicAppleText.source("Perché  no?") == "Perché no?")
+    precondition(RegionDynamicAppleText.target("Hello") == nil)
+    precondition(RegionDynamicAppleText.target("你好 LBPIP6E") == nil)
+    precondition(RegionDynamicAppleText.preview(String(repeating: "你", count: 130))?.count == 120)
+    let segment = UUID()
+    func frame(_ t: Double, _ text: String, _ id: UUID? = nil, evidence: Bool = true, run: UUID? = segment) -> RegionCaptureSnapshot {
+      .init(id: config.id, time: t, state: .running, text: text,
+        previousMatchingTime: evidence && !text.isEmpty ? t-0.5 : nil,
+        diagnosticFrame: true, segmentID: run, cueID: id, diagnosticOCRCompleted: true)
+    }
+    func cue(_ snap: RegionCaptureSnapshot, at time: Double? = nil) -> RegionDynamicAppleCue? {
+      .current(snap, config: config, now: time ?? snap.time)
+    }
+    let a = frame(101,"Come stai?", UUID())
+    precondition(cue(a) != nil && cue(a, at: 105.001) == nil)
+    for old in [status, fixture, ordinary] { precondition(!a.current(for: old, now: a.time)) }
+    for bad in [frame(102,"A", UUID(), evidence: false), frame(102,"A"), frame(102,"中文", UUID()), frame(102,"A  B", UUID()), frame(102,"A", UUID(), run: nil), frame(102,"", UUID())] {
+      precondition(cue(bad) == nil && !bad.compatible(with: config))
+    }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    try channel.arm(config); precondition(channel.claim(config, now: 100))
+    try channel.publish(a); precondition(channel.latest(for: config, now: 101) == a)
+    let lease = RegionFeedbackLease(sessionID: config.id, rendererID: UUID(), created: 101, digest: String(repeating: "a", count: 64))
+    try channel.publishFeedback(lease, for: config)
+    precondition(channel.feedbackMatches(digest: lease.digest, for: config, uptime: 102))
+    try channel.revokeFeedback(for: config, rendererID: lease.rendererID)
+    precondition(!channel.feedbackMatches(digest: lease.digest, for: config, uptime: 102))
+    let blank = frame(102, "")
+    try channel.publish(blank); precondition(channel.latest(for: config, now: 102) == blank && cue(blank) == nil)
+    let again = frame(103,"Come stai?",UUID()); try channel.publish(again)
+    precondition(cue(again) != cue(a))
+    let raw = try String(contentsOf: channel.sessionDirectory(for: config.id).appendingPathComponent("latest.json"), encoding: .utf8)
+    precondition(raw.contains("Come stai?") && !raw.contains("你好"))
+    var lifecycle = RegionPiPProbeLifecycle()
+    precondition(lifecycle.label(expected: config, actual: config, snapshot: a, now: 101, uptime: 101) != nil)
+    precondition(lifecycle.label(expected: config, actual: config, snapshot: again, now: 103, uptime: 103) != nil)
+    precondition(lifecycle.label(expected: config, actual: config, snapshot: again, now: 116, uptime: 116) == nil)
+    try channel.stop(ifMatching: config); precondition(channel.configurationIsAbsent && channel.latest(for: config, now: 103) == nil)
+    var gate = RegionDynamicAppleGate()
+    for i in 0..<20_000 {
+      let t = 100 + Double(i)*5
+      let a = cue(frame(t+0.5,"Come stai?",UUID()))!
+      let b = cue(frame(t+1,"Dove sei?",UUID()))!
+      let a2 = cue(frame(t+1.5,"Come stai?",UUID()))!
+      gate.select(a); let first = gate.begin()!
+      precondition(gate.authorizes(first, current: a) && gate.begin() == nil)
+      gate.select(b); gate.select(a2)
+      precondition(!gate.authorizes(first, current: a2) && gate.begin() == nil)
+      precondition(!gate.finish(first, result: "你好", current: a2))
+      let next = gate.begin()!
+      precondition(gate.finish(next, result: "你好", current: a2))
+      precondition(gate.visible(current: a2)?.text == "你好" && gate.visible(current: b) == nil && gate.begin() == nil)
+      gate.select(b); let paused = gate.begin()!
+      gate.select(nil); gate.select(b)
+      precondition(!gate.authorizes(paused, current: b) && !gate.finish(paused, result: "你在哪儿？", current: b))
+      let resumed = gate.begin()!
+      precondition(!gate.finish(paused, result: "旧结果", current: b))
+      precondition(gate.pending == resumed && gate.finish(resumed, result: "你在哪儿？", current: b))
+      gate.select(nil); precondition(gate.visible(current: b) == nil)
+    }
+    print("PASS Stage 9W: 20000 simulated latest-only transitions, cancellation ownership, same-cue revocation, strict stable source & target, dynamic-only real mailbox, digest lease, watchdog & cleanup")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9WSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9XSmoke.swift | SHA256: 56eeaa6115dc41acc3a6c5cea3e2e621f9fc30e8ebd46b1f8a9a0263d645deae | BYTES: 4373 =====
+import Foundation
+
+@main struct Build110Stage9XSmoke {
+  static func main() throws {
+    let legacy = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.2, width: 0.8, height: 0.5, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true)
+    precondition(legacy.valid && legacy.appleDynamicPair == .init(source: .italian, target: .simplified))
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    var pairCount = 0
+    for source in RegionDynamicApplePair.Source.allCases {
+      for target in RegionDynamicApplePair.Target.allCases {
+        let pair = RegionDynamicApplePair(source: source, target: target)
+        let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0.1, y: 0.2, width: 0.8, height: 0.5, landscape: true, language: source.rawValue, diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true, appleDynamicTarget: target.rawValue)
+        precondition(config.valid && config.appleDynamicPair == pair)
+        let roundtrip = try JSONDecoder().decode(RegionCaptureConfig.self, from: JSONEncoder().encode(config))
+        precondition(roundtrip == config)
+        precondition(RegionOCRLanguagePlan.resolve(for: config, supported: { _ in [source.rawValue] }) == .fast(source.rawValue))
+        precondition(RegionOCRLanguagePlan.resolve(for: config, supported: { _ in ["ja-JP"] }) == nil)
+        try channel.arm(config); precondition(channel.claim(config, now: 100))
+        let frame = RegionCaptureSnapshot(id: config.id, time: 101, state: .running, text: "A valid caption", previousMatchingTime: 100.5, diagnosticFrame: true, segmentID: UUID(), cueID: UUID(), diagnosticOCRCompleted: true)
+        try channel.publish(frame)
+        precondition(RegionDynamicAppleCue.current(channel.latest(for: config, now: 101), config: config, now: 101) != nil)
+        var switched = config; switched.appleDynamicTarget = target == .simplified ? "zh-TW" : "zh-CN"
+        precondition(switched.valid && switched != config && channel.latest(for: switched, now: 101) == nil)
+        for bad in ["en-US", "auto", "zh", "zh-Hant", "", "ja-JP"] {
+          var malformed = config; malformed.appleDynamicTarget = bad; precondition(!malformed.valid)
+        }
+        var ordinary = config; ordinary.diagnosticsOnly = nil; ordinary.ocrDiagnostic = nil; ordinary.appleDynamicDiagnostic = nil
+        precondition(!ordinary.valid)
+        var missing = config; missing.appleDynamicTarget = nil; precondition(!missing.valid)
+        var wrong = config; wrong.fixtureDiagnostic = true; precondition(!wrong.valid)
+        try channel.stop(ifMatching: switched); precondition(channel.config() == config)
+        try channel.stop(ifMatching: config); precondition(channel.configurationIsAbsent)
+        pairCount += 1
+      }
+    }
+    precondition(pairCount == 12)
+    for value in ["auto", "zh-CN", "ja-JP", "it", "xx", "ru-RU"] {
+      precondition(RegionDynamicApplePair.resolve(source: value, target: "zh-CN") == nil)
+    }
+    let a = RegionDynamicApplePair(source: .italian, target: .simplified)
+    let b = RegionDynamicApplePair(source: .english, target: .traditional)
+    for _ in 0..<20_000 {
+      let first = RegionDynamicPackTicket(pair: a), second = RegionDynamicPackTicket(pair: b), third = RegionDynamicPackTicket(pair: a)
+      precondition(first.permits(current: first, selected: a, foregroundReady: true))
+      precondition(!first.permits(current: nil, selected: a, foregroundReady: true))
+      precondition(!first.permits(current: first, selected: a, foregroundReady: false))
+      precondition(!first.permits(current: first, selected: b, foregroundReady: true))
+      precondition(!first.permits(current: second, selected: b, foregroundReady: true))
+      precondition(!first.permits(current: third, selected: a, foregroundReady: true))
+      precondition(third.permits(current: third, selected: a, foregroundReady: true))
+    }
+    print("PASS Stage 9X: 12 configured pairs, actual mailbox roundtrip and pair tampering, legacy and invalid modes, OCR capability policy, 20000 pack ticket cancellation/ABA transitions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9XSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9YSmoke.swift | SHA256: 8ab29beffa6a1b50f86e06cf1288381e1131eb7d47579e665e5063a044c7d23b | BYTES: 6690 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+private final class DynamicFixture: URLProtocol {
+  static var count = 0
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    Self.count += 1
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client!.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client!.urlProtocol(self, didLoad: Data(#"{"choices":[{"message":{"content":"你好"}}],"status":"completed","output_text":"你好","candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"你好"}]}}]}"#.utf8))
+    client!.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+@main struct Stage9YSmoke {
+  @MainActor static func main() async throws {
+    let id = UUID(), provider = Provider(name: "fixture", base: "https://fixture.invalid/v1", model: "test", mode: .chat)
+    let secret = "test-secret-never-send-real"
+    let authorization = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: secret)
+    var changed = provider; changed.model = "changed"
+    for _ in 0..<20_000 {
+      precondition(authorization.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: secret))
+      precondition(!authorization.matches(sessionID: UUID(), sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: secret))
+      precondition(!authorization.matches(sessionID: id, sourceID: "en-US", targetID: "zh-CN", provider: provider, key: secret))
+      precondition(!authorization.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-TW", provider: provider, key: secret))
+      precondition(!authorization.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: changed, key: secret))
+      precondition(!authorization.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: nil, key: secret))
+      precondition(!authorization.matches(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: provider, key: "other"))
+    }
+    precondition(!String(reflecting: authorization).contains(secret))
+    for bad in [Provider(name: "bad", base: "http://fixture.invalid/v1", model: "test", mode: .chat), Provider.ollamaPreset] {
+      do { _ = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: bad, key: secret); fatalError("bad provider accepted") } catch is AppError {}
+    }
+    let config = RegionCaptureConfig(id: id, armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it-IT", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true, appleDynamicTarget: "zh-CN", cloudDynamicDiagnostic: true)
+    precondition(config.valid && config.isCloudDynamicDiagnostic)
+    let bytes = try JSONEncoder().encode(config)
+    let serialized = String(decoding: bytes, as: UTF8.self)
+    precondition(!serialized.contains(secret) && !serialized.contains(provider.base) && !serialized.contains(provider.id.uuidString))
+    let decoded = try JSONDecoder().decode(RegionCaptureConfig.self, from: bytes); precondition(decoded == config)
+    var apple = config; apple.cloudDynamicDiagnostic = nil; precondition(apple.valid && !apple.isCloudDynamicDiagnostic && apple != config)
+    var bad = config; bad.appleDynamicDiagnostic = nil; precondition(!bad.valid)
+    bad = config; bad.appleDynamicTarget = nil; precondition(!bad.valid)
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let channel = RegionCaptureChannel(directory: dir)
+    try channel.arm(config); precondition(channel.claim(config, now: 100))
+    let frame = RegionCaptureSnapshot(id: id, time: 101, state: .running, text: "Buongiorno", previousMatchingTime: 100.5, diagnosticFrame: true, segmentID: UUID(), cueID: UUID(), diagnosticOCRCompleted: true)
+    try channel.publish(frame)
+    precondition(channel.latest(for: apple, now: 101) == nil)
+    let cue = RegionDynamicAppleCue.current(channel.latest(for: config, now: 101), config: config, now: 101)!
+    var gate = RegionDynamicAppleGate(); gate.select(cue); let work = gate.begin()!
+    let conf = URLSessionConfiguration.ephemeral; conf.protocolClasses = [DynamicFixture.self]
+    let session = URLSession(configuration: conf); defer { session.invalidateAndCancel() }
+    // Denial before request and denial between wrapper and transport admission.
+    for deniedAt in [1, 2, 3] {
+      DynamicFixture.count = 0; var checks = 0
+      do {
+        _ = try await authorization.translate(cue.source, from: "Italian", to: "Simplified Chinese", session: session) { checks += 1; return checks < deniedAt }
+        fatalError("revocation ignored")
+      } catch let error as AppError { precondition(error.recovery == .pause) }
+      precondition(DynamicFixture.count == (deniedAt == 3 ? 1 : 0))
+    }
+    DynamicFixture.count = 0
+    let result = try await authorization.translate(cue.source, from: "Italian", to: "Simplified Chinese", session: session) { true }
+    precondition(result == "你好" && DynamicFixture.count == 1)
+    for configured in [
+      Provider(name: "OpenAI", base: "https://api.openai.com/v1", model: "gpt-4.1-mini", mode: .responses),
+      Provider(name: "Gemini", base: "https://generativelanguage.googleapis.com/v1beta", model: "gemini-2.5-flash", mode: .gemini),
+      Provider(name: "DeepSeek", base: "https://api.deepseek.com/v1", model: "deepseek-chat", mode: .chat)
+    ] {
+      let approved = try RegionDynamicCloudAuthorization(sessionID: id, sourceID: "it-IT", targetID: "zh-CN", provider: configured, key: secret)
+      DynamicFixture.count = 0
+      let output = try await approved.translate(cue.source, from: "Italian", to: "Simplified Chinese", session: session) { true }
+      precondition(output == "你好" && DynamicFixture.count == 1)
+    }
+    print("PASS Stage 9Y: OpenAI Responses, Gemini native, DeepSeek Chat mock responses")
+    gate.select(nil); precondition(!gate.finish(work, result: result, current: cue)); precondition(gate.visible(current: cue) == nil)
+    try channel.stop(ifMatching: config); precondition(channel.configurationIsAbsent)
+    print("PASS Stage 9Y: 20000 consent identity rounds, HTTPS and redaction, real mailbox mode isolation, mock HTTP preflight/late revocation and stale result rejection")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9YSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage9ZSmoke.swift | SHA256: 3aada8107395e7ebeb9dbe1a8c82457d830e349ddeca88ffac1c2c299cab4fea | BYTES: 4537 =====
+import Foundation
+
+@main struct Build110Stage9ZSmoke {
+  static func main() {
+    let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+    let nextRun = RegionCaptureRun(sessionID: run.sessionID, segmentID: UUID())
+    func cue(_ source: String, _ scope: RegionCaptureRun? = nil) -> RegionDynamicAppleCue {
+      .init(run: scope ?? run, cueID: UUID(), source: source)
+    }
+    func caption(_ cue: RegionDynamicAppleCue, _ text: String = "你好") -> RegionDynamicAppleCaption {
+      .init(cue: cue, text: text)
+    }
+    var policy = RegionDynamicReusePolicy(), gate = RegionDynamicAppleGate()
+    let a = cue("Come stai?"), b = cue("Come stai!"), again = cue("Come stai?")
+    gate.select(a); let work = gate.begin()!
+    precondition(!gate.canBegin && !gate.reuse("你好", current: a))
+    precondition(gate.finish(work, result: "你好", current: a))
+    policy.remember(gate.caption!, now: 1)
+    gate.select(b); precondition(policy.lookup(b, now: 2) == nil)
+    gate.select(again); precondition(gate.visible(current: again) == nil)
+    let hit = policy.lookup(again, now: 3)!
+    precondition(!gate.reuse(hit, current: a))
+    precondition(gate.reuse(hit, current: again) && gate.caption?.cue == again && !gate.canBegin)
+    precondition(gate.visible(current: a) == nil)
+    precondition(policy.lookup(again, now: 300.99) == "你好")
+    precondition(policy.lookup(again, now: 301) == nil && policy.count == 0)
+    policy.remember(caption(again), now: 302)
+    precondition(policy.lookup(cue(again.source, nextRun), now: 303) == nil && policy.count == 0)
+    policy.remember(caption(again), now: 304)
+    policy.tick(now: 604, activeRun: nil); precondition(policy.count == 0)
+    policy.remember(caption(again), now: 605)
+    policy.tick(now: 606, activeRun: nextRun); precondition(policy.count == 0)
+    policy.remember(caption(again), now: 607)
+    precondition(policy.lookup(again, now: .nan) == nil && policy.count == 0)
+    precondition(!policy.admit(cloud: true, now: 606))
+    precondition(policy.admit(cloud: true, now: 608))
+    precondition(!policy.admit(cloud: true, now: 608.99))
+    precondition(policy.admit(cloud: false, now: 608.99))
+    policy.clearCache(); precondition(!policy.admit(cloud: true, now: 608.999))
+    precondition(policy.admit(cloud: true, now: 609))
+    policy.remember(caption(cue("Bad target"), "not Chinese"), now: 609)
+    precondition(policy.count == 0)
+    var lru = RegionDynamicReusePolicy()
+    for i in 0..<64 { lru.remember(caption(cue("Line \(i)")), now: Double(i)) }
+    precondition(lru.count == 64 && lru.lookup(cue("Line 0"), now: 64) != nil)
+    lru.remember(caption(cue("Line 64")), now: 65)
+    precondition(lru.count == 64 && lru.lookup(cue("Line 1"), now: 65) == nil && lru.lookup(cue("Line 0"), now: 65) != nil)
+    // Same cue reappears after a different cue. Reuse creates a fresh display
+    // identity; cancelled work cannot fill cache, even if its text is identical.
+    var simulation = RegionDynamicReusePolicy(), state = RegionDynamicAppleGate()
+    var misses = 0, hits = 0
+    for i in 0..<20_000 {
+      let now = Double(i) * 2
+      let selected = cue("Subtitle \(i % 8)")
+      state.select(selected)
+      if let cached = simulation.lookup(selected, now: now) {
+        precondition(state.reuse(cached, current: selected)); hits += 1
+      } else {
+        precondition(simulation.admit(cloud: true, now: now))
+        let pending = state.begin()!; misses += 1
+        precondition(state.finish(pending, result: "测试译文", current: selected))
+        simulation.remember(state.caption!, now: now)
+      }
+      precondition(state.visible(current: selected)?.cue == selected && simulation.count <= 64 && !state.canBegin)
+      state.select(nil); precondition(state.visible(current: selected) == nil)
+    }
+    // Each of eight keys recurs every 16 seconds; TTL expires on its 19th recurrence.
+    let expectedMisses = 8 * ((2500 + 18) / 19)
+    precondition(misses == expectedMisses && hits == 20_000 - expectedMisses)
+    state.select(a); let obsolete = state.begin()!
+    state.select(b); state.select(again)
+    precondition(!state.reuse("你好", current: again) && !state.finish(obsolete, result: "旧译文", current: again))
+    precondition(state.reuse("你好", current: again) && state.caption?.cue == again)
+    print("PASS Stage 9Z: 20000 simulated cues (\(hits) cache hits, \(misses) misses), exact matching, new cue identity, LRU/TTL/run isolation, pause cleanup, monotonic rate admission, stale completion protection")
+  }
+}
+
+===== END FILE: Tests/Build110Stage9ZSmoke.swift =====
+
+===== BEGIN FILE: Tests/ConsolidatedClosureSmoke.swift | SHA256: 1b7b92a287e835a4546a97d170e32dd3e532354f4ae30f439c1546f26cd99317 | BYTES: 6645 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+@main struct ConsolidatedClosureSmoke {
+  static func main() throws {
+    var count = 0
+    func check(_ condition: Bool, _ why: String) { guard condition else { print("FAIL: \(why)"); exit(1) }; count += 1 }
+    let stop = #"{"choices":[{"index":0,"delta":{"content":"ciao"},"finish_reason":"stop"}]}"#
+    let allowed = [#"{"choices":[{"index":0,"delta":{}}]}"#, #"{"choices":[{"index":0,"delta":{"content":""},"finish_reason":null,"logprobs":null}]}"#, #"{"choices":[{"index":0,"delta":{"content":null}}]}"#, #"{"choices":[],"usage":{"total_tokens":10}}"#]
+    let denied = [#"{"choices":[{"index":1,"delta":{}}]}"#, #"{"choices":[{"index":false,"delta":{}}]}"#, #"{"choices":[{"index":0,"delta":{"content":"x"}}]}"#, #"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#, #"{"choices":[{"index":0,"delta":{"role":"assistant"}}]}"#, #"{"choices":[{"index":0,"delta":{"refusal":"no"}}]}"#, #"{"choices":[{"index":0,"delta":{"tool_calls":[{}]}}]}"#, #"{"choices":[{"index":0,"delta":{},"logprobs":{"x":1}}]}"#, #"{"choices":[{"index":0,"delta":{},"finish_reason":2}]}"#, #"{"choices":[{"index":0,"delta":{"content":"SECRET"}}]}"#]
+    for mode in [Provider.Mode.chat, .localChat] {
+      var acc = TranslationStreamAccumulator(mode: mode, key: "SECRET")
+      try acc.accept(stop)
+      for event in allowed { try acc.accept(event); check(acc.text == "ciao", "empty tail must not mutate text") }
+      try acc.accept("[DONE]"); let result = try acc.result(); check(result == "ciao", "complete result")
+      for event in denied {
+        var bad = TranslationStreamAccumulator(mode: mode, key: "SECRET"); try bad.accept(stop)
+        do { try bad.accept(event); check(false, "unsafe tail accepted") } catch { count += 1 }
+      }
+      do { try acc.accept(allowed[0]); check(false, "tail after DONE accepted") } catch { count += 1 }
+    }
+    // Differential decoder test across UTF-8, CRLF and chunk boundaries.
+    let wire = Array((": keepalive\r\ndata: 你好 😀\r\ndata: second\r\n\r\ndata: " + String(repeating: "x", count: 8193) + "\n\ndata: [DONE]\n\n").utf8)
+    var oldDecoder = TranslationSSEDecoder(), expected = [String]()
+    for byte in wire { if let payload = try oldDecoder.push(byte) { expected.append(payload) } }
+    try oldDecoder.verifyEnd()
+    for size in [1, 2, 3, 5, 127, 4096] {
+      var staged = TranslationSSEDecoder(), actual = [String](), bytes = [UInt8]()
+      for byte in wire {
+        bytes.append(byte)
+        if byte == 10 || bytes.count == size {
+          if let payload = try staged.pushLineChunk(bytes) { actual.append(payload) }
+          bytes.removeAll(keepingCapacity: true)
+        }
+      }
+      check(bytes.isEmpty, "fixture complete")
+      try staged.verifyEnd()
+      check(actual == expected, "chunk and byte parser equivalence")
+    }
+    var incomplete = TranslationSSEDecoder()
+    _ = try incomplete.pushLineChunk(Array("data: unfinished".utf8))
+    do { try incomplete.verifyEnd(); check(false, "truncated chunk accepted") } catch { count += 1 }
+    var malformed = TranslationSSEDecoder()
+    let malformedChunks: [[UInt8]] = [[], [10, 10], Array(repeating: 65, count: 4097), [255, 10]]
+    for bytes in malformedChunks {
+      do { _ = try malformed.pushLineChunk(bytes); check(false, "malformed chunk accepted") } catch { count += 1 }
+    }
+    var bounded = TranslationSSEDecoder()
+    for _ in 0..<128 { _ = try bounded.pushLineChunk(Array(repeating: 65, count: 4096)) }
+    do { _ = try bounded.pushLineChunk([65]); check(false, "line cap bypass") } catch { count += 1 }
+    let term = "Prato => 唯一测试词"
+    func includes(_ source: String) -> Bool {
+      TranslationPreferences.prompt(base: "", text: source, scene: .general, glossary: term, from: "Italian", to: "Simplified Chinese").contains("唯一测试词")
+    }
+    check(includes("a Prato.") && includes("PRATO"), "term boundary accepted")
+    for source in ["comprato", "xPrato", "Prato2", "Prato_"] { check(!includes(source), "term inside identifier rejected") }
+    for i in 0..<150 {
+      let word = "fixture\(i)"
+      check(TranslationPreferences.prompt(base: "", text: word, scene: .general, glossary: word + " => 测试词", from: "Italian", to: "Simplified Chinese").contains("测试词"), "regex cache eviction path")
+    }
+    check(includes("Prato"), "matching after eviction")
+    let statusIssue = CredentialLookupIssue.systemStatus(-34018)
+    check(statusIssue.message.contains("-34018") && statusIssue.error.diagnosticCode == "LB-credential", "safe OSStatus")
+    check(CredentialLookupIssue.scopeMismatch.message != CredentialLookupIssue.invalidItem.message, "classified key errors")
+    let glossary = "ciao => 你好\nCIAO => 再见\narrivederci => 你好\ninvalid=bad"
+    let review = TranslationPreferences.reviewGlossary(glossary)
+    check(review.validCount == 3 && review.ignoredCount == 1, "glossary count")
+    check(Set(review.conflicts) == Set(["ciao", "你好"]), "bidirectional conflict")
+    check(TranslationPreferences.builtInGlossary(.general).isEmpty, "general has no builtins")
+    check(TranslationPreferences.builtInGlossary(.publicServices).contains { $0.source == "questura" }, "readonly builtin")
+    let valid = "ciao => 你好\nquestura => 警察局"
+    let imported = try TranslationPreferences.importedGlossary(Data(valid.utf8)); check(imported == valid, "roundtrip")
+    for data in [Data(), Data([0xff]), Data(glossary.utf8), Data(String(repeating: "a", count: 4001).utf8), Data((0..<41).map { "k\($0) => v\($0)" }.joined(separator:"\n").utf8)] {
+      do { _ = try TranslationPreferences.importedGlossary(data); check(false, "invalid import accepted") } catch { count += 1 }
+    }
+    for (status, code) in [(401,TranslationErrorCode.authentication),(403,.authentication),(402,.quota),(429,.rateLimit),(400,.request),(503,.server),(0,.invalidResponse)] { check(TranslationErrorCode.http(status) == code, "HTTP category") }
+    check(TranslationErrorCode.network(.timedOut) == .timeout, "timeout")
+    check(TranslationErrorCode.network(.serverCertificateUntrusted) == .tls, "TLS")
+    check(AppError(message: "private SECRET", code: .credential).diagnosticCode == "LB-credential", "diagnostic must not include message")
+    check(LockedFactReview.findings(source: "100 euro", target: "200欧元", from: "it-IT", to: "zh-CN").contains(.amount), "fact regex preserved")
+    check(LockedFactReview.findings(source: String(repeating: "a", count: 9000), target: "x", from: "it-IT", to: "zh-CN").isEmpty, "fact cap")
+    print("PASS C12: \(count) checks")
+  }
+}
+
+===== END FILE: Tests/ConsolidatedClosureSmoke.swift =====
+
+===== BEGIN FILE: Tests/ConsolidatedDataSafetySmoke.swift | SHA256: 79c9479497cf5908dd1b455bfe9e6bbf7dd10486663c8dc7b8e62c7519ddf823 | BYTES: 7497 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+@main struct ConsolidatedDataSafetySmoke {
+  static func main() async throws {
+    var count = 0
+    func check(_ ok: Bool, _ why: String) { precondition(ok, why); count += 1 }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = "LinguaBridge.C11.\(UUID().uuidString)"
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? FileManager.default.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let store = LocalJSONStorage(directory: root, defaults: defaults)
+    let io = HistoryIO(storage: store)
+    var current = [Entry]()
+    for i in 0..<32 {
+      let entry = Entry(original: "ciao \(i)", translated: "你好", from: "it", to: "zh", model: "fixture")
+      current = try await io.commit(HistoryTools.mergingNew([entry], into: current), previous: current)
+      check(try HistoryTools.load(in: store) == current, "committed snapshot")
+    }
+    let snapshot = current
+    do { _ = try await io.commit([], previous: []); fatalError("stale commit accepted") }
+    catch is HistoryConflictError { count += 1 }
+    check(try HistoryTools.load(in: store) == snapshot, "stale commit preserved disk")
+    let first = current[0]; current = try await io.commit(HistoryTools.deleting(current, ids: [first.id]), previous: current)
+    check(current.count == 31 && !current.contains(first), "delete exactly one")
+    try store.synchronizeFiles(["history"]); count += 1
+    do { try store.synchronizeFiles(["missing"]); fatalError("missing barrier passed") } catch { count += 1 }
+    check(try HistoryTools.load(in: store) == current, "failed barrier preserves data")
+    let p = Provider.presets[0]
+    let prefs = BackupPreferences(theme: "经典蓝", fontSize: 23, speechRate: 0.5, speechPitch: 1, autoTextDirection: true, flipRemote: true)
+    var backup = ConfigurationBackup(providers: [p], favorites: [:], phrases: [], preferences: prefs)
+    let plain = try backup.encoded()
+    check(try !BackupEncryption.isEncrypted(plain), "legacy compatibility")
+    check(try ConfigurationBackup.decode(plain).providers == [p], "legacy decode")
+    let hidden = "fixture-orphan-key-123456"
+    backup.providers[0].name = hidden
+    let secretPlain = try backup.encoded()
+    do { _ = try ConfigurationBackup.decode(secretPlain, knownKeys: [hidden]); fatalError("import leaked known key") } catch { count += 1 }
+    do { _ = try backup.encoded(knownKeys: [hidden]); fatalError("export leaked known key") } catch { count += 1 }
+    backup.providers[0].name = "prefix%66ixture-orphan-key-123456"
+    do { _ = try backup.encoded(knownKeys: [hidden]); fatalError("encoded secret escaped check") } catch { count += 1 }
+    check(!BackupEncryption.validPassword("short"), "short password")
+    check(!BackupEncryption.validPassword(String(repeating: " ", count: 12)), "blank password")
+    check(BackupEncryption.validPassword("fixture-password-1234"), "valid password")
+    let envelope = BackupEncryption.Envelope(format: BackupEncryption.format, salt: Data(repeating: 3, count: 16), sealed: Data(repeating: 5, count: 28))
+    let encoded = try JSONEncoder().encode(envelope)
+    check(try BackupEncryption.isEncrypted(encoded), "envelope detection")
+    let malformed = BackupEncryption.Envelope(format: "v99", salt: envelope.salt, sealed: envelope.sealed)
+    do { _ = try BackupEncryption.isEncrypted(JSONEncoder().encode(malformed)); fatalError("unknown format accepted") } catch { count += 1 }
+    if BackupEncryption.available {
+      let password = "fixture-password-1234"
+      let sealed = try BackupEncryption.seal(plain, password: password)
+      let sealed2 = try BackupEncryption.seal(plain, password: password)
+      check(sealed != sealed2, "random salt and nonce")
+      check(try BackupEncryption.open(sealed, password: password) == plain, "native crypto roundtrip")
+      do { _ = try BackupEncryption.open(sealed, password: "wrong-password-1234"); fatalError("wrong password accepted") } catch { count += 1 }
+    } else {
+      do { _ = try BackupEncryption.seal(plain, password: "fixture-password-1234"); fatalError("plaintext fallback") } catch { count += 1 }
+    }
+    check(TranslationAPI.shortCredentialWarning(p, key: "abc") != nil, "short cloud key warning")
+    check(TranslationAPI.shortCredentialWarning(p, key: "long-fixture-key") == nil, "long cloud key no warning")
+    check(TranslationAPI.shortCredentialWarning(p, key: "") == nil, "empty key warning handled separately")
+    check(TranslationAPI.localKeyIssue("abc") != nil, "local key still restricted")
+    check(TranslationStreamAccumulator.safePreview("abc", keys: ["abc"]).isEmpty, "short key still redacted")
+    print("PASS C11 data safety: \(count) assertions (native encryption exercised: \(BackupEncryption.available))")
+
+    guard CommandLine.arguments.count == 2, let base = URL(string: CommandLine.arguments[1]) else { fatalError("local fixture URL required") }
+    let config = URLSessionConfiguration.ephemeral
+    config.timeoutIntervalForRequest = 4; config.timeoutIntervalForResource = 5
+    config.httpShouldSetCookies = false; config.urlCache = nil
+    let session = BoundedJSONReceiver.session(configuration: config)
+    defer { session.invalidateAndCancel() }
+    func request(_ route: String) -> URLRequest { URLRequest(url: base.appendingPathComponent(route)) }
+    let (ok, response) = try await BoundedJSONReceiver.receive(request("ok"), session: session, limit: 32)
+    check(ok == Data("0123456789".utf8) && (response as? HTTPURLResponse)?.statusCode == 200, "exact decoded data")
+    let (atLimit, _) = try await BoundedJSONReceiver.receive(request("limit"), session: session, limit: 32)
+    check(atLimit.count == 32, "exact limit accepted")
+    do { _ = try await BoundedJSONReceiver.receive(request("large"), session: session, limit: 32); fatalError("oversized accepted") }
+    catch let error as AppError { check(error.message.contains("过大"), "bounded chunk rejection") }
+    do { _ = try await BoundedJSONReceiver.receive(request("overload"), session: session); fatalError("truncated overload accepted") }
+    catch let error as AppError { check(error.recovery == .pause, "overload fails closed") }
+    let (rejected, rejection) = try await BoundedJSONReceiver.receive(request("rejected"), session: session)
+    check(rejected.isEmpty && (rejection as? HTTPURLResponse)?.statusCode == 401, "large nonretryable body discarded")
+    let (_, redirect) = try await BoundedJSONReceiver.receive(request("redirect"), session: session)
+    check((redirect as? HTTPURLResponse)?.statusCode == 302, "redirect refused")
+    let slow = request("slow")
+    let task = Task { try await BoundedJSONReceiver.receive(slow, session: session) }
+    try await Task.sleep(nanoseconds: 80_000_000); task.cancel()
+    do { _ = try await task.value; fatalError("cancelled request accepted") } catch is CancellationError { count += 1 }
+    try await withThrowingTaskGroup(of: Bool.self) { group in
+      for _ in 0..<12 {
+        group.addTask {
+          let (value, _) = try await BoundedJSONReceiver.receive(URLRequest(url: base.appendingPathComponent("ok")), session: session, limit: 32)
+          return value == Data("0123456789".utf8)
+        }
+      }
+      for try await valid in group { check(valid, "concurrent task isolation") }
+    }
+    print("PASS C11 combined data and local HTTP: \(count) assertions")
+  }
+}
+
+===== END FILE: Tests/ConsolidatedDataSafetySmoke.swift =====
+
+===== BEGIN FILE: Tests/ConsolidatedHistoryBoundedSmoke.swift | SHA256: d5a044d7edb87ecf00a7d585762a130f6c88744c0702f620b11ab17ed8dca523 | BYTES: 3341 =====
+import Foundation
+
+@main struct HistoryBoundedSmoke {
+  static func main() throws {
+    var checks = 0
+    func check(_ condition: Bool, _ why: String) { precondition(condition, why); checks += 1 }
+    func rejects(_ work: () throws -> Void) {
+      do { try work(); fatalError("oversized history accepted") }
+      catch is HistoryValidationError { checks += 1 }
+      catch { fatalError("unexpected \(error)") }
+    }
+    let encoder = JSONEncoder(), decoder = JSONDecoder()
+    let samples = ["", "中文、意大利语", "é e\u{301}", "👩‍👩‍👧‍👦", "\u{0}\u{1}\t\n\r", "https://example.test/\"\\", String(repeating: "a", count: 10000)]
+    for (index, text) in samples.enumerated() {
+      let a = Entry(date: Date(timeIntervalSinceReferenceDate: Double(index) + 0.125), original: text, translated: text, from: "it", to: "zh", model: "m", starred: index % 2 == 0 ? true : nil)
+      for entries in [[Entry](), [a], [a, Entry(original: "b", translated: "c", from: "it", to: "zh", model: "m")]] {
+        let expected = try encoder.encode(entries)
+        let data = try HistoryTools.encodeBounded(entries, maximumBytes: expected.count)
+        let actual = try decoder.decode([Entry].self, from: data)
+        check(actual == entries, "semantic equality")
+        check(data.count == expected.count, "exact encoded length")
+        rejects { _ = try HistoryTools.encodeBounded(entries, maximumBytes: expected.count - 1) }
+      }
+    }
+    let fm = FileManager.default, dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let suite = UUID().uuidString, defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: dir); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: dir, defaults: defaults)
+    let a = Entry(original: "原始记录", translated: "originale", from: "zh", to: "it", model: "m", starred: true)
+    let previous = try HistoryTools.commit([a], previous: [], in: storage)
+    let before = try Data(contentsOf: storage.url("history"))
+    let large = String(repeating: "x", count: 2 * 1024 * 1024)
+    let oversized = (0..<5).map { _ in Entry(original: large, translated: large, from: "it", to: "zh", model: "m") }
+    try HistoryTools.validate(oversized) // valid per field, invalid aggregate
+    rejects { _ = try HistoryTools.commit(oversized, previous: previous, in: storage) }
+    let after = try Data(contentsOf: storage.url("history")); check(after == before, "failed size check leaves disk unchanged")
+    let escaped = String(repeating: "\u{1}", count: 2 * 1024 * 1024)
+    let escapedRows = [Entry(original: escaped, translated: escaped, from: "it", to: "zh", model: "m")]
+    rejects { _ = try HistoryTools.commit(escapedRows, previous: previous, in: storage) }
+    let afterEscape = try Data(contentsOf: storage.url("history")); check(afterEscape == before, "escaped oversized data leaves disk unchanged")
+    let new = Entry(original: "nuovo", translated: "新", from: "it", to: "zh", model: "m")
+    _ = try HistoryTools.commit([new,a], previous: previous, in: storage)
+    let loaded = try HistoryTools.load(in: storage); check(loaded == [new,a], "retry valid commit preserves favorite")
+    print("PASS Consolidated4: \(checks) exact encoded bounds, Unicode, escaped data, and real-file assertions")
+  }
+}
+
+===== END FILE: Tests/ConsolidatedHistoryBoundedSmoke.swift =====

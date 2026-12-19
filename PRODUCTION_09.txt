@@ -1,0 +1,2793 @@
+
+===== BEGIN FILE: LinguaBridge/RegionCaptureView.swift | SHA256: 2987ab3dc1195bdac67b15bb536a418c6389bf139809b0fa0e37d1fe2e1f084d | BYTES: 74943 =====
+import SwiftUI
+import ReplayKit
+import UIKit
+import Combine
+
+// Always read current UIKit traits at the authorization boundary. Unlike a
+// captured SwiftUI value, this remains current inside an attached PiP callback.
+// This is an app-scene check, not a system-wide recording detector.
+@MainActor private enum RegionSceneCaptureStatus {
+  static var permitsIndependentCapture: Bool {
+    let states: [RegionSceneCaptureEvidence] = UIApplication.shared.connectedScenes.compactMap { scene in
+      guard let windowScene = scene as? UIWindowScene else { return nil }
+      switch windowScene.traitCollection.sceneCaptureState {
+      case .inactive: return .inactive
+      case .active: return .active
+      case .unspecified: return .unknown
+      @unknown default: return .unknown
+      }
+    }
+    return RegionSceneCapturePolicy.permitsIndependentCapture(states)
+  }
+}
+
+struct RegionSystemPicker: UIViewRepresentable {
+  let extensionID: String
+  func makeUIView(context: Context) -> RPSystemBroadcastPickerView {
+    let view = RPSystemBroadcastPickerView(frame: .zero)
+    view.preferredExtension = extensionID
+    view.showsMicrophoneButton = false
+    return view
+  }
+  func updateUIView(_ uiView: RPSystemBroadcastPickerView, context: Context) { uiView.preferredExtension = extensionID }
+}
+private enum RegionPiPSelection: Identifiable {
+  case demo(UUID)
+  case caption(RegionPiPCaption)
+  case probe(RegionCaptureConfig, RegionDynamicCloudAuthorization?)
+  var id: UUID { switch self { case .demo(let id): return id; case .caption(let caption): return caption.id; case .probe(let config, _): return config.id } }
+}
+private struct RegionCapturePollKey: Equatable {
+  let id: UUID?
+  let phase: ScenePhase
+}
+@MainActor struct RegionCaptureView: View {
+  @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var store: Store
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.isSceneCaptured) private var sceneCaptured
+  let crop: ScreenCropRegion
+  @AppStorage("regionSourceV110") private var sourceID = "it-IT"
+  @AppStorage("regionTargetV110") private var targetID = "zh-CN"
+  @AppStorage("regionEngineV110") private var regionEngineID = FeatureTranslationEngine.currentID
+  @AppStorage("broadcastRegionEngineV110") private var independentEngineID = FeatureTranslationEngine.appleID
+  @AppStorage("broadcastFollowsRegionV110") private var followsRegion = true
+  private var engineID: String {
+    RegionEngineLink.selection(region: regionEngineID, independent: independentEngineID, followsRegion: followsRegion)
+  }
+  private var resolvedEngine: FeatureTranslationEngine? {
+    try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)
+  }
+  private var engineDescription: String { resolvedEngine?.displayName ?? "已选引擎不可用，请重新选择" }
+  @StateObject private var apple = AppleFeatureTranslator()
+  @State private var consumer = RegionCaptureConsumer(requireCueID: true)
+  @State private var relay = RegionCaptionRelay()
+  @State private var captionRenderer = RegionForegroundCaptionRenderer()
+  @State private var translationTask: Task<Void, Never>?
+  @State private var translationDeadline: RegionForegroundRequestDeadline?
+  @State private var translationRetiring = false
+  @State private var returnTicket: RegionOfflineReturn?
+  @State private var returnText: String?
+  @State private var returnMessage = ""
+  @State private var translationOwner: UUID?
+  @State private var translationGeneration = UUID()
+  @State private var translationEnabled = false
+  @State private var selectedEngine: FeatureTranslationEngine?
+  @State private var selectedTargetID: String?
+  @State private var selectedCloud: RegionCloudConfiguration?
+  @State private var pendingCloud: RegionCloudConfiguration?
+  @State private var status = "翻译未启动"
+  @State private var cloudConfirmation = false
+  @State private var pendingCloudEngine: FeatureTranslationEngine?
+  @State private var pendingCloudTargetID: String?
+  @State private var pendingCloudRun: RegionCaptureRun?
+  @State private var translationRun: RegionCaptureRun?
+  private var foregroundActive: Bool {
+    phase == .active && UIApplication.shared.applicationState == .active
+  }
+  @State private var pendingCloudTicket: UUID?
+  @State private var pipSelection: RegionPiPSelection?
+  @State private var dynamicCloudProviderID = ""
+  @State private var dynamicCloudPending: RegionDynamicCloudAuthorization?
+  @State private var dynamicCloudConfirmation = false
+  @State private var dynamicSource = RegionDynamicApplePair.Source.italian
+  @State private var dynamicTarget = RegionDynamicApplePair.Target.simplified
+  @State private var dynamicPackRequest: RegionDynamicPackTicket?
+  @State private var dynamicPackStatus = ""
+  @State private var showDynamicPacks = false
+  @State private var dynamicFollowsRegion = true
+  private var dynamicPair: RegionDynamicApplePair? {
+    if dynamicFollowsRegion { return RegionDynamicApplePair.resolve(source: sourceID, target: targetID) }
+    return .init(source: dynamicSource, target: dynamicTarget)
+  }
+  private var dynamicProvider: Provider? {
+    RegionEngineLink.dynamicProvider(followsRegion: dynamicFollowsRegion, inherited: resolvedEngine,
+      independentID: dynamicCloudProviderID, providers: store.providers)
+  }
+  private var dynamicAppleAllowed: Bool {
+    RegionEngineLink.allowsDynamicApple(followsRegion: dynamicFollowsRegion, inherited: resolvedEngine)
+  }
+  private var canCheckDynamicPacks: Bool {
+    foregroundActive && !sceneCaptured && armed == nil && !translationEnabled && translationTask == nil && pipSelection == nil && !showDynamicPacks && channel?.configurationIsAbsent == true && RegionSceneCaptureStatus.permitsIndependentCapture
+  }
+  @State private var livePiPRequested = false
+  @State private var landscape = true
+  @State private var contentDeduplication = false
+  #if !targetEnvironment(simulator) && canImport(ScreenCaptureKit) && LINGUABRIDGE_SCK_PROBE
+  @State private var showNativeProbe = false
+  #endif
+  @State private var armed: RegionCaptureConfig?
+  @State private var snapshot: RegionCaptureSnapshot?
+  @State private var captureStatus = "尚未准备"
+  @State private var lifecycle = RegionCaptureLifecycle()
+  @State private var seenCapture = false
+  @State private var error = ""
+  private var channel: RegionCaptureChannel? {
+    let configured = Bundle.main.object(forInfoDictionaryKey: "RegionCaptureGroup") as? String
+    return RegionCaptureChannel.sharedContainer(configured: configured, lookup: {
+      FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+    }).map { RegionCaptureChannel(directory: $0) }
+  }
+  var body: some View {
+    NavigationStack { captureLifecycle }
+  }
+  private var captureForm: some View {
+      Form {
+        captureSection
+        foregroundSection
+        offlineReturnSection
+        livePiPSection
+        independentPiPSection
+        channelSection
+      }.background { AppleFeatureTranslationHost(translator: apple) }
+        .navigationTitle("跨应用区域 OCR")
+  }
+  private var capturePresentation: some View {
+    captureForm
+        .sheet(item: $pipSelection) { selection in
+          switch selection {
+          case .demo: RegionPiPPreview(captureStopped: { channel?.configurationIsAbsent == true && RegionSceneCaptureStatus.permitsIndependentCapture })
+          case .caption(let caption): RegionPiPPreview(caption: caption, captureStopped: { channel?.configurationIsAbsent == true && RegionSceneCaptureStatus.permitsIndependentCapture })
+          case .probe(let config, let cloud):
+            if let channel {
+              RegionPiPPreview(probeConfig: config, probeChannel: channel, dynamicCloud: cloud, cloudStillAuthorized: {
+                dynamicAuthorizationCurrent(config, cloud: cloud)
+              }, captureStopped: {
+                RegionPiPProbe.allows(expected: config, actual: channel.config()) &&
+                  (!config.isAppleDynamicDiagnostic || dynamicAuthorizationCurrent(config, cloud: cloud))
+              })
+            } else { Text("共享容器不可用，请返回重试") }
+          }
+        }
+        .sheet(isPresented: $showDynamicPacks) {
+          if let pair = dynamicPair, dynamicAppleAllowed {
+            OfflineTranslationView(initial: "", fromID: pair.source.rawValue, toID: pair.target.rawValue).environmentObject(store)
+          } else { Text("所选离线语言组合已失效，请返回重新选择") }
+        }
+  }
+  private var captureConfiguration: some View {
+    capturePresentation
+        .task(id: dynamicPackRequest) {
+          guard let ticket = dynamicPackRequest else { return }
+          await checkDynamicPacks(ticket)
+        }
+        .onChange(of: dynamicPair) { _, _ in invalidateDynamicApproval() }
+        .onChange(of: dynamicProvider) { _, _ in invalidateDynamicApproval() }
+        .onChange(of: dynamicAppleAllowed) { _, _ in invalidateDynamicApproval() }
+        .onChange(of: dynamicFollowsRegion) { _, _ in invalidateDynamicApproval() }
+        .onChange(of: sourceID) { _, _ in invalidateRegionLanguages() }
+        .onChange(of: targetID) { _, _ in invalidateRegionLanguages() }
+        .confirmationDialog("允许将识别区域的文字发送到选定云端翻译服务？", isPresented: $cloudConfirmation, titleVisibility: .visible, presenting: pendingCloudTicket) { ticket in
+          Button("允许本次前台测试") { confirmCloudTranslation(ticket: ticket) }
+          Button("取消", role: .cancel) { if pendingCloudTicket == ticket { cancelTranslation() } }
+        } message: { _ in
+          Text("\(pendingCloudEngine?.displayName ?? "翻译服务已失效") · \(armed?.language ?? "—") → \(pendingCloudTargetID ?? "—")")
+        }
+        .onChange(of: engineID) { _, _ in
+          clearReturn(); invalidateDynamicApproval()
+          if pendingCloudRun != nil || translationEnabled {
+            cancelTranslation(); status = "翻译服务已变化；请重新启用翻译"
+          }
+        }
+  }
+  private var captureToolbar: some ToolbarContent {
+    ToolbarItem(placement: .confirmationAction) { Button("完成") { stop(); dismiss() } }
+  }
+  private var captureLifecycle: some View {
+    captureConfiguration
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+          // SwiftUI can deliver scenePhase after a provider continuation.
+          cancelDynamicPackCheck(); dynamicCloudPending = nil; dynamicCloudConfirmation = false
+          lifecycle.suspend()
+          if returnTicket?.claimed == true { clearReturn() }
+          if translationEnabled || pendingCloudRun != nil { cancelTranslation() }
+          snapshot = nil
+        }
+        .onChange(of: phase) { old, value in
+          if value != .active, returnTicket?.claimed == true { clearReturn() }
+          if value == .background { returnTicket?.depart(at: Date().timeIntervalSince1970) }
+          if old == .background {
+            let now = Date().timeIntervalSince1970
+            let tick = ProcessInfo.processInfo.systemUptime
+            // No translation or display until foregroundActive. Reading once
+            // here can beat the next portrait frame from the host itself.
+            if value == .inactive, returnTicket?.away == true, let armed,
+              engineID == FeatureTranslationEngine.appleID {
+              let frame = channel?.latest(for: armed, now: now)
+              returnTicket?.reenter(at: now, uptime: tick, config: armed, frame: frame)
+            } else {
+              returnTicket?.reenter(at: now, uptime: tick)
+            }
+          }
+          if value != .active { cancelDynamicPackCheck(); dynamicCloudPending = nil; dynamicCloudConfirmation = false; lifecycle.suspend(); cancelTranslation(); snapshot = nil; captureStatus = "前台翻译已暂停；系统广播可能仍在运行" }
+        }
+        .toolbar { captureToolbar }
+        .task(id: RegionCapturePollKey(id: armed?.id, phase: phase)) { await pollCurrentCapture() }
+        .onChange(of: sceneCaptured) { _, _ in
+          if phase == .active, let armed, let channel { pollCapture(armed, channel: channel) }
+        }
+        .onDisappear { stop() }
+  }
+  private func pollCurrentCapture() async {
+          if phase == .inactive, let id = returnTicket?.id {
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            if !Task.isCancelled, returnTicket?.id == id { returnTicket?.discardTransitionFrame() }
+            return
+          }
+          guard phase == .active, let armed, let channel else { return }
+          while !Task.isCancelled {
+            guard phase == .active, self.armed == armed else { return }
+            pollCapture(armed, channel: channel)
+            let interval = RegionForegroundPollPolicy.intervalNanoseconds(enabled: translationEnabled,
+              awaitingConfirmation: consumer.gate.awaitingConfirmation, workerActive: translationTask != nil)
+            do { try await Task.sleep(nanoseconds: interval) } catch { return }
+          }
+  }
+  @ViewBuilder private var captureSection: some View {
+        Section("跨应用采集 · 诊断原型") {
+          Text("系统广播可采集其他 App 的画面。采集扩展仅对选定区域执行本机 OCR，不保存屏幕图像、不处理音频、扩展本身不发送网络请求。避免打开含隐私信息的页面。连续前台翻译离开本 App 即停止；下方另有 iOS 26+ 动态离线浮窗实验，后台持续运行尚未验证。")
+            .font(.footnote)
+          if #available(iOS 27.0, *) {
+            Text("默认仍使用兼容广播扩展。iOS 27 的 ScreenCaptureKit 实验路径默认关闭；后台连续翻译与新版字幕浮窗仅在显式实验构建中可选，尚未通过真机验证。")
+              .font(.caption).foregroundStyle(.secondary)
+          }
+          #if !targetEnvironment(simulator) && canImport(ScreenCaptureKit) && LINGUABRIDGE_SCK_PROBE
+          if #available(iOS 27.0, *) {
+            Button("原生采集与本机 OCR / 离线或在线接译（实验）") {
+              guard foregroundActive, armed == nil, pipSelection == nil, translationTask == nil,
+                channel?.configurationIsAbsent == true, RegionSceneCaptureStatus.permitsIndependentCapture else { return }
+              showNativeProbe = true
+            }.disabled(!foregroundActive || sceneCaptured || armed != nil || pipSelection != nil || translationTask != nil)
+            .sheet(isPresented: $showNativeProbe) {
+              RegionNativeCaptureProbeView(ocrConfig: RegionCaptureConfig(id: UUID(), armedAt: Date().timeIntervalSince1970,
+                x: crop.x, y: crop.y, width: crop.width, height: crop.height, landscape: landscape, language: sourceID,
+                diagnosticsOnly: true, ocrDiagnostic: true), translationPair: resolvedEngine == .apple ? RegionDynamicApplePair.resolve(source: sourceID, target: targetID) : nil,
+                cloudPair: nativeCloudProvider == nil ? nil : RegionDynamicApplePair.resolve(source: sourceID, target: targetID),
+                makeCloudAuthorization: { try makeNativeCloudAuthorization() },
+                cloudStillAuthorized: { [store] ticket in
+                  // Read live settings at each request boundary rather than a
+                  // snapshot captured when the SwiftUI sheet was presented.
+                  let defaults = UserDefaults.standard
+                  let source = defaults.string(forKey: "regionSourceV110") ?? "it-IT"
+                  let target = defaults.string(forKey: "regionTargetV110") ?? "zh-CN"
+                  let follows = defaults.object(forKey: "broadcastFollowsRegionV110") == nil || defaults.bool(forKey: "broadcastFollowsRegionV110")
+                  let selection = RegionEngineLink.selection(region: defaults.string(forKey: "regionEngineV110") ?? FeatureTranslationEngine.currentID,
+                    independent: defaults.string(forKey: "broadcastRegionEngineV110") ?? FeatureTranslationEngine.appleID, followsRegion: follows)
+                  guard store.configurationWritable,
+                    case .cloud(let provider)? = try? FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current),
+                    let key = KeyStore.availableKey(provider) else { return false }
+                  return ticket.matches(sessionID: ticket.sessionID, sourceID: source, targetID: target, provider: provider, key: key)
+                }, appleStillAuthorized: { [store] pair in
+                  let defaults = UserDefaults.standard
+                  let source = defaults.string(forKey: "regionSourceV110") ?? "it-IT"
+                  let target = defaults.string(forKey: "regionTargetV110") ?? "zh-CN"
+                  let follows = defaults.object(forKey: "broadcastFollowsRegionV110") == nil || defaults.bool(forKey: "broadcastFollowsRegionV110")
+                  let selection = RegionEngineLink.selection(region: defaults.string(forKey: "regionEngineV110") ?? FeatureTranslationEngine.currentID,
+                    independent: defaults.string(forKey: "broadcastRegionEngineV110") ?? FeatureTranslationEngine.appleID, followsRegion: follows)
+                  guard store.configurationWritable,
+                    case .apple? = try? FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current) else { return false }
+                  return RegionDynamicApplePair.resolve(source: source, target: target) == pair
+                }, acquireLease: {
+                guard foregroundActive, armed == nil, pipSelection == nil, translationTask == nil,
+                  channel?.configurationIsAbsent == true, RegionSceneCaptureStatus.permitsIndependentCapture,
+                  let lease = MediaWorkerGate.shared.acquire() else { return nil }
+                return (root: lease, release: { MediaWorkerGate.shared.release(lease) })
+              })
+            }
+          }
+          #elseif targetEnvironment(simulator) && LINGUABRIDGE_SCK_PROBE
+          Text("原生 ScreenCaptureKit 采集需要 iOS 27 或更新版本的实体设备；当前模拟器仅验证应用、扩展和兼容路径。")
+            .font(.caption).foregroundStyle(.secondary)
+          #endif
+          Text("采集状态只能检测本 App 的场景，不代表其他 App 未在录屏。准备或清理前请在控制中心确认没有其他广播。")
+            .font(.caption).foregroundStyle(.secondary)
+          if channel == nil {
+            Text("共享容器不可用：请检查主 App 与广播扩展的全能签 App Group 权限是否一致。跨应用广播暂不可用；返回屏幕翻译页仍可使用截图区域翻译或本机视频区域翻译。")
+              .font(.footnote).foregroundStyle(.secondary)
+          }
+          Toggle("目标画面为横屏", isOn: $landscape).disabled(armed != nil)
+          Toggle("相同画面减少识别（实验）", isOn: $contentDeduplication)
+            .disabled(armed != nil || pipSelection != nil || dynamicPackRequest != nil || dynamicCloudConfirmation)
+          Text("仅用于普通区域和动态浮窗的快速识别。字幕稳定且选区像素摘要相同时，最多跳过一次识别。画面持续变化时，暂停比对最长 2 秒，照常识别。摘要仅留在扩展内存中。").font(.caption)
+          Text("区域沿用截图校准；方向不匹配时暂停识别。原文：\(sourceID)").font(.caption)
+          Button("准备系统广播") { prepare() }.disabled(channel == nil || !foregroundActive || sceneCaptured || armed != nil || pipSelection != nil)
+          if armed != nil, let bundle = Bundle.main.bundleIdentifier {
+            HStack {
+              Text("点击系统按钮，确认开始广播")
+              Spacer()
+              RegionSystemPicker(extensionID: bundle + ".BroadcastOCR").frame(width: 50, height: 50)
+            }
+            Text("准备后两分钟内启动广播；扩展异常重启需停止并重新准备。持续收到视频帧时无固定时长限制；超过 120 秒无视频回调，恢复时需重新准备。锁屏时共享字幕文件不可读取，可能需要重新开启广播。前台监测连续 12 秒未收到新回调会结束本次识别；离开前台后需重新启用连续翻译。即使主 App 被系统关闭，广播扩展仍可能继续识别；结束时务必在控制中心停止屏幕广播。") .font(.caption)
+            Button("停止识别 / 清理", role: .destructive) { stop() }
+          }
+        }
+  }
+  @ViewBuilder private var foregroundSection: some View {
+        Section("前台翻译诊断 · 区域引擎") {
+          Toggle("跟随区域翻译引擎", isOn: $followsRegion)
+            .disabled(returnTicket != nil || translationEnabled || cloudConfirmation || translationTask != nil || pipSelection != nil)
+          if !followsRegion {
+            FeatureEnginePicker(providers: store.providers, selection: $independentEngineID)
+              .disabled(returnTicket != nil || translationEnabled || cloudConfirmation || translationTask != nil || pipSelection != nil)
+          }
+          Text("实际引擎：\(engineDescription)").font(.caption)
+          Text("默认继承区域页的引擎；关闭跟随后可独立选择。云端仍需单独授权，不会自动切换服务。").font(.caption)
+          Text("\(sourceID) → \(targetID)。Apple 模式使用已下载语言包；云端模式会发送识别文字并可能产生费用。返回此页时可能识别本页内容；当前显示译文的短期摘要用于本机防重复识别，请仅在非隐私画面测试。")
+            .font(.caption).foregroundStyle(.secondary)
+          Text("每条实时字幕翻译最多等待 15 秒；超时停止本轮翻译，需手动重新启用，不限制广播总时长。")
+            .font(.caption).foregroundStyle(.secondary)
+          if translationEnabled {
+            Button("停止翻译", role: .destructive) { cancelTranslation() }
+          } else {
+            Button("启用前台翻译测试") { requestTranslation() }.disabled(returnTicket != nil || armed == nil || snapshot?.state != .running || phase != .active || cloudConfirmation || translationTask != nil)
+          }
+          if returnTicket == nil && !translationEnabled && translationTask != nil { Text("正在等待上一次翻译退出…").font(.caption) }
+          if pendingCloudRun != nil && !cloudConfirmation && !translationEnabled {
+            Button("清除待确认的云端授权", role: .cancel) { cancelTranslation() }
+          }
+          Text(status).font(.caption)
+          if let displayText = currentForegroundDisplay {
+            VStack(alignment: .leading, spacing: 5) {
+              Text(RegionOverlayGuard.marker).font(.caption2).foregroundStyle(.secondary)
+              Text(displayText).font(.title3).textSelection(.enabled)
+            }
+          } else if translationEnabled { Text("等待新鲜译文").font(.caption).foregroundStyle(.secondary) }
+        }
+  }
+  @ViewBuilder private var livePiPSection: some View {
+        Section("连续字幕浮窗 · 仅限本 App 前台") {
+          Text("与当前前台 OCR 会话共用字幕及翻译请求，浮窗本身不另发翻译请求。请将浮窗移出识别区，避免遮挡和重复识别。离开前台即停止；系统可能拒绝并行浮窗。请勿使用敏感画面。 ").font(.caption)
+          if livePiPRequested, let armed, let root = translationOwner, let run = translationRun {
+            let generation = translationGeneration
+            RegionLivePiPControls(input: makeLivePiPInput(armed: armed, root: root, run: run, generation: generation)).id(generation)
+            Button("关闭连续浮窗实验", role: .destructive) { livePiPRequested = false }
+          } else {
+            Button("启用连续浮窗实验") { livePiPRequested = true }
+              .disabled(!translationEnabled || currentCaption == nil || phase != .active || translationOwner == nil)
+          }
+        }
+  }
+  private func makeLivePiPInput(armed: RegionCaptureConfig, root: UUID, run: RegionCaptureRun, generation: UUID) -> RegionLivePiPInput {
+    RegionLivePiPInput(root: root, allowed: {
+              livePiPRequested && translationEnabled && self.armed == armed && translationGeneration == generation &&
+              translationOwner == root && translationRun == run && UIApplication.shared.applicationState == .active && channel?.config() == armed
+            }, cue: {
+              let uptime = ProcessInfo.processInfo.systemUptime
+              guard let owner = captionRenderer.owner, let caption = currentCaption,
+                let text = RegionLivePiPPolicy.display(caption: caption, published: captionRenderer.text,
+                sessionID: armed.id, generation: generation, now: Date().timeIntervalSince1970,
+                uptime: uptime, authorized: livePiPRequested && translationEnabled &&
+                  self.armed == armed && translationGeneration == generation && UIApplication.shared.applicationState == .active),
+                let channel, let cueID = consumer.currentCueID, let digest = RegionFeedbackLease.nativeDigest(sessionID: armed.id, text: text),
+                channel.permitsLiveDisplay(digest: digest, rendererID: owner, for: armed,
+                  run: run, source: caption.source, frameTime: caption.frameTime,
+                  now: Date().timeIntervalSince1970, uptime: ProcessInfo.processInfo.systemUptime, cueID: cueID),
+                currentCaption == caption else { return nil }
+              return RegionLiveRenderCue(run: run, generation: generation, rendererID: owner, cueID: cueID, text: text)
+            })
+  }
+  @ViewBuilder private var independentPiPSection: some View {
+        Section("原生画中画 · 独立实验") {
+          Button("打开字幕浮窗实验") {
+            stop()
+            if error.isEmpty, let channel, channel.configurationIsAbsent { pipSelection = .demo(UUID()) }
+            else if error.isEmpty { error = "无法确认识别配置已清理" }
+          }.disabled(armed != nil || translationEnabled)
+          Button("用当前译文测试浮窗（停止识别）") { previewTranslation() }
+            .disabled(armed == nil || !translationEnabled || currentCaption == nil || phase != .active)
+          Button("系统广播 + 浮窗并行诊断（不识别）") { prepareProbe() }
+            .disabled(armed != nil || translationEnabled)
+          Button("真实区域 OCR + 浮窗并行诊断（仅状态）") { prepareProbe(ocr: true) }
+            .disabled(armed != nil || translationEnabled || pipSelection != nil)
+          Button("意大利语测试句 → 中文浮窗（固定词表实验）") { prepareProbe(ocr: true, fixture: true) }
+            .disabled(armed != nil || translationEnabled || pipSelection != nil)
+          dynamicPiPOptions
+          Text("云端实验仅在系统浮窗确认播放时发起请求；不保证后台持续执行。") .font(.caption)
+          Text("固定词表实验仅传测试句编号，非通用翻译；不同于新增的 Apple 动态离线实验。") .font(.caption)
+          Text("独立真机测试：仅在所选区域执行本机 OCR，浮窗只显示完成状态，不共享识别文字、不翻译、不访问网络。请使用非隐私测试画面。") .font(.caption)
+          Text("原有三种并行诊断分别交换视频帧状态、OCR 完成状态或固定测试句编号，不共享任意识别文字、不调用翻译引擎。新增 Apple 动态实验单独授权。普通演示模式可测试系统后台画中画；原有一次性真实译文预览仍限前台，20 秒后清除。普通演示及一次性真实译文仍不允许与区域录屏并行；连续前台实验使用独立入口。请在控制中心结束系统广播。") .font(.caption)
+        }
+  }
+  @ViewBuilder private var dynamicPiPOptions: some View {
+          Toggle("动态浮窗跟随区域语言及引擎", isOn: $dynamicFollowsRegion)
+            .disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicCloudConfirmation)
+          if dynamicFollowsRegion {
+            Text("实际语言：\(dynamicPair?.label ?? "所选区域语言暂不支持动态浮窗")").font(.caption)
+            Text("实际引擎：\(engineDescription)").font(.caption)
+            if dynamicPair == nil { Text("暂限所支持的拉丁文字原文译为中文；可关闭跟随后明确选择其他受支持组合，不会自动替换语言。").font(.caption).foregroundStyle(.secondary) }
+          } else {
+            Picker("动态浮窗原文", selection: $dynamicSource) {
+              ForEach(RegionDynamicApplePair.Source.allCases, id: \.self) { Text($0.label).tag($0) }
+            }.disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicCloudConfirmation)
+            Picker("动态浮窗译文", selection: $dynamicTarget) {
+              ForEach(RegionDynamicApplePair.Target.allCases, id: \.self) { Text($0.label).tag($0) }
+            }.disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicCloudConfirmation)
+          }
+          #if compiler(>=6.2)
+          if #available(iOS 26.0, *) {
+            Button("下载或管理所选语言包") { showDynamicPacks = true }
+              .disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicPair == nil || !dynamicAppleAllowed || dynamicCloudConfirmation)
+            Button("检查语言包并准备 Apple 动态字幕浮窗") {
+              guard let pair = dynamicPair, dynamicAppleAllowed else { return }
+              dynamicPackStatus = "正在检查所选语言包…"; dynamicPackRequest = .init(pair: pair)
+            }.disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicPair == nil || !dynamicAppleAllowed || dynamicCloudConfirmation)
+            if dynamicPackRequest != nil {
+              Button("取消语言包检查", role: .cancel) { cancelDynamicPackCheck() }
+            }
+            if !dynamicPackStatus.isEmpty { Text(dynamicPackStatus).font(.caption) }
+            Text("仅使用已安装的 Apple 语言包，支持组合以系统检查为准；本机共享最新稳定原文，关闭后清理。暂限拉丁文字原文译为中文，降低浮窗反馈风险。无收费 API；需真机验证后台持续运行。") .font(.caption)
+          }
+          #endif
+          if !dynamicFollowsRegion {
+          Picker("动态浮窗云端引擎", selection: $dynamicCloudProviderID) {
+            Text("请选择服务商").tag("")
+            ForEach(store.providers.filter { TranslationAPI.endpoint($0)?.scheme == "https" && $0.mode != .localChat }) {
+              Text("\($0.name) · \($0.model)").tag($0.id.uuidString)
+            }
+            if !dynamicCloudProviderID.isEmpty && !store.providers.contains(where: { $0.id.uuidString == dynamicCloudProviderID && TranslationAPI.endpoint($0)?.scheme == "https" && $0.mode != .localChat }) {
+              Text("已选引擎不可用").tag(dynamicCloudProviderID)
+            }
+          }.disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicCloudConfirmation)
+          }
+          if dynamicFollowsRegion && !dynamicAppleAllowed && dynamicProvider == nil {
+            Text("当前区域引擎不能用于动态浮窗；请选择有效 HTTPS 云端服务或 Apple 离线翻译。不会自动回退。").font(.caption)
+          }
+          Button("准备动态云端字幕浮窗（实验）") { requestDynamicCloud() }
+            .disabled(!canCheckDynamicPacks || dynamicPackRequest != nil || dynamicPair == nil || dynamicProvider == nil || dynamicCloudConfirmation)
+            .confirmationDialog("允许本次浮窗向所选服务发送区域识别文字？", isPresented: $dynamicCloudConfirmation, titleVisibility: .visible, presenting: dynamicCloudPending) { ticket in
+              Button("允许本次云端浮窗") { confirmDynamicCloud(ticket) }
+              Button("取消", role: .cancel) { dynamicCloudPending = nil }
+            } message: { ticket in
+              Text("\(ticket.cloud.provider.name) · \(ticket.cloud.provider.model)\n\(ticket.cloud.provider.base)\n\(RegionDynamicApplePair.resolve(source: ticket.sourceID, target: ticket.targetID)?.label ?? "无效语言组合")。发送 OCR 原文及翻译请求参数（可能包含匹配的术语设置），不发送屏幕图片或音频，可能产生费用；已发送请求无法撤回。不自动切换服务。同一连续采集内相同原文及译文最多缓存 5 分钟，仅内存；停止时清理。新翻译任务限速不代表费用上限。请勿识别隐私内容。")
+            }
+  }
+  @ViewBuilder private var channelSection: some View {
+        Section("共享通道诊断") {
+          Text(captureStatus).font(.caption)
+          if armed == nil, pipSelection == nil, let channel, !channel.configurationIsAbsent {
+            Button("清理遗留配置（先停止系统广播）", role: .destructive) { clearOrphanedConfiguration() }
+              .disabled(!foregroundActive || sceneCaptured)
+          }
+          if let snapshot {
+            Text(snapshot.state == .overlayDetected ? "检测到实验浮窗标记，已丢弃该帧" : snapshot.state.rawValue).font(.caption)
+            if !translationEnabled && !snapshot.text.isEmpty { Text(snapshot.text).textSelection(.enabled) }
+          } else { Text("无新鲜字幕（App 回到前台时读取；可能采集到本页面）").foregroundStyle(.secondary) }
+          if !error.isEmpty { Text(error).foregroundStyle(.red) }
+        }
+  }
+  @ViewBuilder private var offlineReturnSection: some View {
+    if engineID == FeatureTranslationEngine.appleID, armed != nil {
+      Section("跨应用返回接译 · Apple 离线") {
+        Text("仅本次生效。请先下载语言包，再切到其他 App，保持字幕稳定片刻后返回。返回时可在内存中暂留一条稳定字幕，仅在前台激活后翻译，超过 4 秒不采用。不会保存历史或发送到云端。系统无法确认文字来自哪个 App，请避开敏感内容。")
+          .font(.caption).foregroundStyle(.secondary)
+        if let ticket = returnTicket {
+          if ticket.claimed {
+            if foregroundActive, let result = returnText {
+              Text(RegionOverlayGuard.marker).font(.caption2).foregroundStyle(.secondary)
+              Text("返回前的单条译文 · 非实时").font(.caption)
+              Text(result).textSelection(.enabled)
+            } else { ProgressView("正在本机翻译…") }
+            Text("从返回时起最多显示 30 秒，离开前台清除。").font(.caption)
+          } else { Text("已准备。请切换到目标 App 后再回来。").font(.caption) }
+          Button(returnText == nil ? "取消接译" : "清除接译", role: .cancel) { clearReturn() }
+        } else {
+          Button("下次返回时翻译一条字幕") { armReturn() }
+            .disabled(!foregroundActive || snapshot?.run == nil || translationEnabled ||
+              translationTask != nil || pendingCloudRun != nil || cloudConfirmation)
+        }
+        if !returnMessage.isEmpty { Text(returnMessage).font(.caption) }
+      }
+    }
+  }
+
+  private func armReturn() {
+    guard foregroundActive, let armed, !translationEnabled, translationTask == nil,
+      pendingCloudRun == nil, !cloudConfirmation, returnTicket == nil else { return }
+    let now = Date().timeIntervalSince1970
+    guard Language.all.contains(where: { $0.id == sourceID }),
+      Language.all.contains(where: { $0.id == targetID }),
+      let frame = channel?.latest(for: armed, now: now), frame.run == snapshot?.run,
+      let ticket = RegionOfflineReturn(config: armed, frame: frame, now: now, source: sourceID,
+        target: targetID, appleSelected: engineID == FeatureTranslationEngine.appleID) else {
+      returnMessage = "需要有效的广播及明确、不同的原文和目标语言。"; return
+    }
+    error = ""; returnMessage = ""; returnTicket = ticket
+  }
+  private func clearReturn(_ message: String = "") {
+    if returnTicket?.claimed == true {
+      translationTask?.cancel()
+      apple.cancel()
+    }
+    returnTicket = nil; returnText = nil; returnMessage = message
+  }
+  private func returnIsCurrent(_ id: UUID, config: RegionCaptureConfig, channel: RegionCaptureChannel) -> Bool {
+    guard foregroundActive, armed == config, let ticket = returnTicket, ticket.id == id,
+      ticket.claimed, !Task.isCancelled else { return false }
+    let now = Date().timeIntervalSince1970
+    return ticket.valid(config: config, frame: channel.latest(for: config, now: now), now: now,
+      uptime: ProcessInfo.processInfo.systemUptime, source: sourceID, target: targetID,
+      appleSelected: engineID == FeatureTranslationEngine.appleID)
+  }
+  private func pollReturn(config: RegionCaptureConfig, channel: RegionCaptureChannel,
+                          frame: RegionCaptureSnapshot?, now: TimeInterval) {
+    guard var ticket = returnTicket, !ticket.away, foregroundActive else { return }
+    let uptime = ProcessInfo.processInfo.systemUptime
+    let appleSelected = engineID == FeatureTranslationEngine.appleID
+    guard ticket.valid(config: config, frame: frame, now: now, uptime: uptime,
+      source: sourceID, target: targetID, appleSelected: appleSelected) else {
+      clearReturn("接译已到期或广播已中断。"); return
+    }
+    guard ticket.ready else { return }
+    guard let input = ticket.take(config: config, frame: frame, now: now, uptime: uptime,
+      source: sourceID, target: targetID, appleSelected: appleSelected, foreground: foregroundActive) else {
+      clearReturn("未读到返回前 4 秒内的稳定字幕。请重新开启接译，等字幕稳定后再返回。"); return
+    }
+    guard !translationEnabled, translationTask == nil, pendingCloudRun == nil,
+      let owner = MediaWorkerGate.shared.acquire() else {
+      clearReturn("其他任务仍在处理，本次未翻译。"); return
+    }
+    returnTicket = ticket
+    let id = ticket.id
+    translationTask = Task {
+      // Hold the root through actual task exit, including a cancelled probe.
+      defer { translationTask = nil; MediaWorkerGate.shared.release(owner) }
+      do {
+        guard returnIsCurrent(id, config: config, channel: channel) else { throw CancellationError() }
+        try await apple.requireInstalled(from: sourceID, to: targetID)
+        guard returnIsCurrent(id, config: config, channel: channel) else { throw CancellationError() }
+        let output = try await apple.translate(input, from: sourceID, to: targetID)
+        guard returnIsCurrent(id, config: config, channel: channel) else { throw CancellationError() }
+        guard !output.isEmpty, output.utf8.count <= RegionSubtitleGate.byteLimit,
+          !RegionOverlayGuard.containsMarker(output) else {
+          throw AppError(message: "未取得可显示的离线译文。")
+        }
+        returnText = output
+      } catch {
+        guard returnTicket?.id == id else { return }
+        clearReturn((error as? AppError)?.message ?? "接译已取消或失效。")
+      }
+    }
+  }
+  private func pollCapture(_ expected: RegionCaptureConfig, channel: RegionCaptureChannel) {
+    guard foregroundActive, armed == expected else { return }
+    let now = Date().timeIntervalSince1970
+    let value = channel.latest(for: expected, now: now)
+    let actual = channel.config()
+    let tick = ProcessInfo.processInfo.systemUptime
+    if let pinned = returnTicket?.recoveryFrame(config: expected, latest: value, now: now, uptime: tick) {
+      // Feed the older callback first. A fresh landscape frame may resume
+      // monitoring after a long absence even if the host is now portrait.
+      _ = lifecycle.observe(expected: expected, actual: actual, snapshot: pinned, now: now, uptime: tick)
+    }
+    let outcome = lifecycle.observe(expected: expected, actual: actual, snapshot: value,
+      now: now, uptime: tick)
+    if outcome == .ended {
+      stop(); if error.isEmpty { error = "采集已结束、超时或配置失效，请重新准备系统广播" }; return
+    }
+    snapshot = value
+    if let value {
+      seenCapture = true
+      switch value.state {
+      case .running: captureStatus = value.text.isEmpty ? "采集运行中，等待文字" : "已收到新鲜识别帧"
+      case .paused: captureStatus = "系统广播已暂停"
+      case .wrongOrientation: captureStatus = "画面方向不匹配"
+      case .unavailable: captureStatus = "当前帧不可识别"
+      case .overlayDetected: captureStatus = "检测到实验浮窗，已过滤"
+      case .stopped: return // terminal state handled above
+      }
+    } else { captureStatus = seenCapture ? "暂无新鲜识别帧" : "等待系统广播启动" }
+    if returnTicket != nil {
+      pollReturn(config: expected, channel: channel, frame: value, now: now)
+      return
+    }
+    // Do not keep a provider request or cloud approval alive across a pause
+    // or lost mailbox. Explicit user action is required to resume translation.
+    // A pending approval is only valid during continuously observed live
+    // capture with the same resolved service. An orientation or OCR failure
+    // also invalidates a pending dialog, without stopping an active session.
+    if let run = translationRun ?? pendingCloudRun, value?.run != run {
+      cancelTranslation(); status = "广播中断或识别帧失效；请重新启用翻译"; return
+    }
+    let resolved = try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)
+    if let pendingCloudEngine, !RegionTranslationAuthorization.matches(expected: pendingCloudEngine,
+      current: resolved, live: outcome == .live, foreground: phase == .active) {
+      cancelTranslation(); status = "采集或翻译服务已变化；请重新确认"; return
+    }
+    if translationEnabled, !activeEngineAuthorized {
+      cancelTranslation(); status = "翻译服务、密钥或偏好已变化；请重新启用翻译"; return
+    }
+    if let selectedEngine, !RegionTranslationAuthorization.matches(expected: selectedEngine,
+      current: resolved, live: true, foreground: phase == .active) {
+      cancelTranslation(); status = "翻译服务已变化；请重新启用翻译"; return
+    }
+    if outcome == .stale || (outcome == .paused && value?.state == .paused) {
+      if translationEnabled || pendingCloudRun != nil { cancelTranslation(); status = "采集暂停或失去新鲜帧；请重新启用翻译" }
+    } else if translationEnabled { consume(value) }
+  }
+  // The published raster text may lag the current relay by one UI update.
+  // Reuse the same lease and exact-text check as the native live PiP path.
+  private var currentForegroundDisplay: String? {
+    guard let armed, captionRenderer.owner != nil else { return nil }
+    return RegionLivePiPPolicy.display(caption: currentCaption, published: captionRenderer.text,
+      sessionID: armed.id, generation: translationGeneration, now: Date().timeIntervalSince1970,
+      uptime: ProcessInfo.processInfo.systemUptime, authorized: foregroundActive && phase == .active && translationEnabled)
+  }
+  private var currentCaption: RegionCaptionRelay.Caption? {
+    guard foregroundActive, translationEnabled, activeEngineAuthorized, let armed,
+      let latest = channel?.latest(for: armed, now: Date().timeIntervalSince1970),
+      translationRun?.allows(latest, for: armed, now: Date().timeIntervalSince1970) == true,
+      consumer.matchesCue(latest.cueID), RegionSubtitleGate.normalized(latest.text) == consumer.gate.source,
+      !RegionOverlayGuard.containsMarker(latest.text),
+      !relay.rejectsFeedback(latest.text, uptime: ProcessInfo.processInfo.systemUptime) else { return nil }
+    return relay.visible(sessionID: armed.id, generation: translationGeneration,
+      now: Date().timeIntervalSince1970, uptime: ProcessInfo.processInfo.systemUptime, foreground: phase == .active)
+  }
+  private func refreshRelay(_ value: RegionCaptureSnapshot?, armed: RegionCaptureConfig) {
+    let now = Date().timeIntervalSince1970
+    defer {
+      if let owner = captionRenderer.owner {
+        captionRenderer.update(owner: owner, relay: relay, sessionID: armed.id,
+          generation: translationGeneration, now: Date().timeIntervalSince1970,
+          uptime: ProcessInfo.processInfo.systemUptime, foreground: phase == .active,
+          authorized: translationEnabled && activeEngineAuthorized && self.armed == armed)
+        // Only publish the digest of the actual rendered foreground caption.
+        // On write failure hide the caption; do not silently enable PiP coexistence.
+        if let text = captionRenderer.text {
+          do {
+            guard let channel, let digest = RegionFeedbackLease.nativeDigest(sessionID: armed.id, text: text) else {
+              throw AppError(message: "字幕防反馈通道不可用")
+            }
+            try channel.publishFeedback(.init(sessionID: armed.id, rendererID: owner,
+              created: ProcessInfo.processInfo.systemUptime, digest: digest), for: armed)
+          } catch RegionMailboxLockError.timedOut {
+            // No fresh feedback evidence: hide this display, retain the
+            // translation owner, and let the next validated poll retry.
+            captionRenderer.suppressDisplay(owner: owner)
+          } catch {
+            cancelTranslation(); self.error = error.localizedDescription
+          }
+        }
+      }
+    }
+    guard let value, value.current(for: armed, now: now), value.state == .running,
+      consumer.matchesCue(value.cueID),
+      !RegionOverlayGuard.containsMarker(value.text), !RegionOverlayGuard.containsMarker(consumer.gate.translation), !relay.rejectsFeedback(value.text, uptime: ProcessInfo.processInfo.systemUptime) else { relay.clear(); return }
+    relay.update(sessionID: armed.id, generation: translationGeneration, expectedSource: consumer.gate.source,
+      currentSource: value.text, translation: consumer.gate.translation, frameTime: value.time,
+      now: now, uptime: ProcessInfo.processInfo.systemUptime, foreground: phase == .active && translationEnabled)
+  }
+  // Do not mistake a locked/invalid Keychain entry for a deliberately empty key.
+  private func currentKey(_ provider: Provider) -> String? { KeyStore.availableKey(provider) }
+  private var nativeCloudProvider: Provider? {
+    RegionEngineLink.dynamicProvider(followsRegion: true, inherited: resolvedEngine,
+      independentID: "", providers: store.providers)
+  }
+  private func makeNativeCloudAuthorization() throws -> RegionDynamicCloudAuthorization {
+    guard store.configurationWritable, let provider = nativeCloudProvider, let key = currentKey(provider),
+      let pair = RegionDynamicApplePair.resolve(source: sourceID, target: targetID) else {
+      throw AppError(message: "在线引擎、密钥或语言不可用")
+    }
+    return try .init(sessionID: UUID(), sourceID: pair.source.rawValue, targetID: pair.target.rawValue, provider: provider, key: key)
+  }
+  private var activeEngineAuthorized: Bool {
+    guard let selectedEngine, selectedEngine == resolvedEngine,
+      armed?.language == sourceID, selectedTargetID == targetID else { return false }
+    switch selectedEngine {
+    case .apple: return true
+    case .cloud(let provider):
+      guard store.configurationWritable, let key = currentKey(provider) else { return false }
+      return selectedCloud?.matches(provider: provider, key: key) == true
+    }
+  }
+  private func dynamicAuthorizationCurrent(_ config: RegionCaptureConfig, cloud: RegionDynamicCloudAuthorization?) -> Bool {
+    guard let pair = dynamicPair, pair == config.appleDynamicPair else { return false }
+    if config.isCloudDynamicDiagnostic {
+      guard let cloud, let provider = dynamicProvider, store.configurationWritable, let key = currentKey(provider) else { return false }
+      return cloud.matches(sessionID: config.id, sourceID: pair.source.rawValue,
+        targetID: pair.target.rawValue, provider: provider, key: key)
+    }
+    return cloud == nil && dynamicAppleAllowed
+  }
+  private func invalidateDynamicApproval() {
+    cancelDynamicPackCheck(); dynamicCloudPending = nil; dynamicCloudConfirmation = false; dynamicPackStatus = ""
+  }
+  private func invalidateRegionLanguages() {
+    invalidateDynamicApproval(); clearReturn()
+    if armed != nil { stop(); status = "区域语言已变化；请重新准备广播" }
+    if pipSelection != nil { pipSelection = nil }
+  }
+  private func cancelDynamicPackCheck() {
+    guard dynamicPackRequest != nil else { return }
+    dynamicPackRequest = nil; dynamicPackStatus = "语言包检查已取消，请重新检查"
+  }
+  private func checkDynamicPacks(_ ticket: RegionDynamicPackTicket) async {
+    guard !Task.isCancelled, dynamicPackRequest == ticket else { return }
+    guard ticket.permits(current: dynamicPackRequest, selected: dynamicPair, foregroundReady: canCheckDynamicPacks && dynamicAppleAllowed) else { cancelDynamicPackCheck(); return }
+    let pair = ticket.pair
+    do {
+      try await apple.requireInstalled(from: pair.source.rawValue, to: pair.target.rawValue)
+      guard !Task.isCancelled, dynamicPackRequest == ticket else { return }
+      guard ticket.permits(current: dynamicPackRequest, selected: dynamicPair, foregroundReady: canCheckDynamicPacks && dynamicAppleAllowed) else { cancelDynamicPackCheck(); return }
+      dynamicPackRequest = nil
+      dynamicPackStatus = "所选语言包已安装：\(pair.label)"
+      prepareProbe(ocr: true, dynamicApple: pair)
+    } catch {
+      guard !Task.isCancelled, dynamicPackRequest == ticket else { return }
+      dynamicPackRequest = nil; dynamicPackStatus = error.localizedDescription
+    }
+  }
+  private func requestDynamicCloud() {
+    dynamicCloudPending = nil
+    guard canCheckDynamicPacks, dynamicPackRequest == nil, store.configurationWritable,
+      let pair = dynamicPair, let provider = dynamicProvider, let key = currentKey(provider) else { error = "所选语言、翻译引擎或密钥不可用"; return }
+    do {
+      dynamicCloudPending = try .init(sessionID: UUID(), sourceID: pair.source.rawValue, targetID: pair.target.rawValue, provider: provider, key: key)
+      dynamicCloudConfirmation = true
+    } catch { self.error = error.localizedDescription }
+  }
+  private func confirmDynamicCloud(_ ticket: RegionDynamicCloudAuthorization) {
+    guard dynamicCloudPending == ticket else { return }
+    dynamicCloudPending = nil; dynamicCloudConfirmation = false
+    guard canCheckDynamicPacks, dynamicPackRequest == nil, store.configurationWritable,
+      let pair = dynamicPair, let provider = dynamicProvider, let key = currentKey(provider),
+      ticket.matches(sessionID: ticket.sessionID, sourceID: pair.source.rawValue, targetID: pair.target.rawValue, provider: provider, key: key) else {
+      error = "云端授权或语言配置已变化，请重新确认"; return
+    }
+    prepareProbe(ocr: true, dynamicApple: pair, cloud: ticket)
+  }
+  private func prepareProbe(ocr: Bool = false, fixture: Bool = false, dynamicApple: RegionDynamicApplePair? = nil, cloud: RegionDynamicCloudAuthorization? = nil) {
+    cancelDynamicPackCheck()
+    guard foregroundActive, armed == nil, !translationEnabled, translationTask == nil, pipSelection == nil, let channel,
+      channel.configurationIsAbsent, RegionSceneCaptureStatus.permitsIndependentCapture else {
+      error = "请先结束其他录屏、投屏或区域识别，再开启并行诊断"; return
+    }
+    do {
+      let config = RegionCaptureConfig(id: cloud?.sessionID ?? UUID(), armedAt: Date().timeIntervalSince1970,
+        x: ocr ? crop.x : 0, y: ocr ? crop.y : 0, width: ocr ? crop.width : 1, height: ocr ? crop.height : 1,
+        landscape: landscape, language: dynamicApple?.source.rawValue ?? (fixture ? "it" : (ocr ? sourceID : "auto")), diagnosticsOnly: true, ocrDiagnostic: ocr ? true : nil, fixtureDiagnostic: fixture ? true : nil, appleDynamicDiagnostic: dynamicApple != nil ? true : nil, appleDynamicTarget: dynamicApple?.target.rawValue, cloudDynamicDiagnostic: cloud != nil ? true : nil,
+        contentDeduplication: dynamicApple != nil && contentDeduplication ? true : nil)
+      guard (dynamicApple == nil && cloud == nil) || dynamicAuthorizationCurrent(config, cloud: cloud) else { throw AppError(message: "动态浮窗授权不匹配") }
+      try channel.arm(config, requireAbsent: true); error = ""; pipSelection = .probe(config, cloud)
+    } catch { self.error = error.localizedDescription }
+  }
+  private func previewTranslation() {
+    guard foregroundActive, translationEnabled, let armed, let channel else { return }
+    let now = Date().timeIntervalSince1970
+    guard let currentCaption, let latest = channel.latest(for: armed, now: now),
+      translationRun?.allows(latest, for: armed, now: now) == true,
+      consumer.matchesCue(latest.cueID), currentCaption.source == RegionSubtitleGate.normalized(latest.text),
+      !RegionOverlayGuard.containsMarker(latest.text),
+      let caption = RegionPiPCaption.make(sessionID: armed.id, expectedSource: currentCaption.source,
+        currentSource: latest.text, translation: currentCaption.text,
+        frameAge: now - latest.time, uptime: ProcessInfo.processInfo.systemUptime) else {
+      error = "没有与当前原文匹配的新鲜译文，请等待下一条字幕"; return
+    }
+    // Stop first; do not pass captured text to the renderer if cleanup fails.
+    stop()
+    guard error.isEmpty, channel.configurationIsAbsent else {
+      if error.isEmpty { error = "无法确认识别配置已清理" }; return
+    }
+    pipSelection = .caption(caption)
+  }
+  private func requestTranslation() {
+    guard returnTicket == nil, !cloudConfirmation, !translationEnabled, translationTask == nil else { return }
+    // A dismissed dialog cannot strand the UI or authorize a later attempt.
+    pendingCloud = nil; pendingCloudEngine = nil; pendingCloudTargetID = nil; pendingCloudRun = nil; pendingCloudTicket = nil
+    do {
+      let engine = try FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)
+      let now = Date().timeIntervalSince1970
+      guard let armed, foregroundActive, !lifecycle.ended, let run = snapshot?.run,
+        run.allows(channel?.latest(for: armed, now: now), for: armed, now: now) else {
+        error = "广播已中断或缺少连续采集标识，请等待新帧或重新准备广播"; return
+      }
+      if case .cloud(let provider) = engine {
+        guard store.configurationWritable, let key = currentKey(provider) else { throw AppError(message: "翻译配置或密钥暂不可用") }
+        pendingCloud = try RegionCloudConfiguration(provider: provider, key: key)
+        pendingCloudEngine = engine; pendingCloudTargetID = targetID; pendingCloudRun = run; pendingCloudTicket = UUID(); cloudConfirmation = true
+      } else { enableTranslation(approvedEngine: engine, run: run) }
+    } catch { self.error = error.localizedDescription }
+  }
+  private func confirmCloudTranslation(ticket: UUID) {
+    guard RegionTranslationAuthorization.ticketMatches(expected: pendingCloudTicket, presented: ticket) else { return }
+    defer { pendingCloud = nil; pendingCloudEngine = nil; pendingCloudTargetID = nil; pendingCloudRun = nil; pendingCloudTicket = nil }
+    guard let approved = pendingCloudEngine, let armed, let run = pendingCloudRun, armed.id == run.sessionID,
+      armed.language == sourceID, pendingCloudTargetID == targetID, foregroundActive,
+      let current = try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current),
+      approved == current else { error = "翻译服务或采集会话已变化，请重新确认"; return }
+    enableTranslation(approvedEngine: approved, run: run)
+  }
+  private func enableTranslation(approvedEngine: FeatureTranslationEngine, run: RegionCaptureRun) {
+    guard let armed, foregroundActive, !translationEnabled, translationTask == nil, let channel else { return }
+    pollCapture(armed, channel: channel)
+    guard self.armed == armed, channel.config() == armed, !lifecycle.ended,
+      snapshot?.state == .running, snapshot?.run == run,
+      run.allows(channel.latest(for: armed, now: Date().timeIntervalSince1970),
+        for: armed, now: Date().timeIntervalSince1970) else {
+      error = "采集已失效或暂无新鲜帧，请重新启用翻译"; return
+    }
+    do {
+      guard armed.language == sourceID, sourceID != targetID, targetID != "auto", Language.all.contains(where: { $0.id == targetID }) else { throw AppError(message: "请选择有效且不同的目标语言") }
+      let engine = try FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)
+      guard engine == approvedEngine else { throw AppError(message: "翻译服务已变化，请重新确认") }
+      if case .cloud = engine {
+        guard pendingCloudRun == run, pendingCloudEngine == engine, pendingCloudTargetID == targetID else { throw AppError(message: "云端授权已撤销，请重新确认") }
+      }
+      let approvedCloud: RegionCloudConfiguration?
+      switch engine {
+      case .apple:
+        guard Language.all.contains(where: { $0.id == sourceID && $0.id != "auto" }) else { throw AppError(message: "Apple 翻译需要指定原文语言") }
+        approvedCloud = nil
+      case .cloud(let provider):
+        guard store.configurationWritable, let key = currentKey(provider), let pendingCloud,
+          pendingCloud.matches(provider: provider, key: key) else { throw AppError(message: "云端密钥或翻译偏好已变化，请重新确认") }
+        approvedCloud = pendingCloud
+      }
+      cancelTranslation()
+      guard let owner = MediaWorkerGate.shared.acquire() else { throw AppError(message: "其他任务仍在处理或清理，请稍后重试") }
+      translationOwner = owner; translationRun = run; selectedCloud = approvedCloud; selectedEngine = engine; selectedTargetID = targetID; translationEnabled = true; error = ""; status = "等待两次不同采集帧的稳定字幕"
+      _ = captionRenderer.begin(sessionID: armed.id, generation: translationGeneration,
+                                foreground: foregroundActive, authorized: translationEnabled)
+    } catch { self.error = error.localizedDescription }
+  }
+  // A late response is never useful. Retain the approved run only when a
+  // fresh, authorized producer cue demonstrably replaced the timed-out cue.
+  @discardableResult private func expireTranslationIfNeeded(generation: UUID) -> Bool {
+    let tick = ContinuousClock().now
+    guard translationEnabled, translationGeneration == generation,
+      let deadline = translationDeadline, deadline.expired(generation: generation, now: tick) else { return false }
+    var replacement: RegionCaptureSnapshot?
+    if !translationRetiring, translationTask != nil, let armed, let engine = selectedEngine,
+      foregroundActive, activeEngineAuthorized, channel?.config() == armed, consumer.gate.outstanding != nil,
+      RegionTranslationAuthorization.matches(expected: engine,
+        current: try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current),
+        live: true, foreground: foregroundActive) {
+      let credentialsCurrent: Bool
+      switch engine {
+      case .apple: credentialsCurrent = true
+      case .cloud(let provider):
+        credentialsCurrent = selectedCloud?.matches(provider: provider, key: KeyStore.availableKey(provider)) == true
+      }
+      let now = Date().timeIntervalSince1970
+      if credentialsCurrent, let latest = channel?.latest(for: armed, now: now),
+        translationRun?.allows(latest, for: armed, now: now) == true,
+        !RegionSubtitleGate.normalized(latest.text).isEmpty,
+        !RegionOverlayGuard.containsMarker(latest.text),
+        !relay.rejectsFeedback(latest.text, uptime: ProcessInfo.processInfo.systemUptime) {
+        replacement = latest
+      }
+    }
+    switch deadline.timeoutAction(generation: generation, now: tick,
+      retiring: translationRetiring, validatedLatestCue: replacement?.cueID) {
+    case .none: return false
+    case .waitForExit: return true
+    case .retire:
+      if let latest = replacement, let armed {
+        consumer.observe(text: latest.text, time: latest.time,
+          previousMatchingTime: latest.hasStableEvidence(armedAt: armed.armedAt) ? latest.previousMatchingTime : nil,
+          cueID: latest.cueID)
+        if consumer.matchesCue(latest.cueID), consumer.needsCancellation {
+          translationRetiring = true
+          translationTask?.cancel()
+          refreshRelay(latest, armed: armed)
+          if translationEnabled { status = "旧字幕请求超时，正在清理；已发送请求可能计费" }
+          return true
+        }
+      }
+      // A stale or inconsistent mailbox observation cannot authorize recovery.
+      fallthrough
+    case .stop:
+      cancelTranslation()
+      error = "实时字幕单次翻译超时；请检查翻译服务后重新启用"
+      status = "翻译已停止；不会自动重试或切换服务"
+      return true
+    }
+  }
+  private func requestIsCurrent(_ request: RegionSubtitleGate.Request, armed: RegionCaptureConfig, generation: UUID) -> Bool {
+    guard translationGeneration == generation, foregroundActive, translationEnabled, activeEngineAuthorized,
+      translationDeadline?.permits(generation: generation, now: ContinuousClock().now) == true,
+      self.armed == armed, consumer.gate.outstanding == request, let selectedEngine,
+      RegionTranslationAuthorization.matches(expected: selectedEngine,
+        current: try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current),
+        live: true, foreground: foregroundActive),
+      let latest = channel?.latest(for: armed, now: Date().timeIntervalSince1970),
+      translationRun?.allows(latest, for: armed, now: Date().timeIntervalSince1970) == true,
+      !RegionOverlayGuard.containsMarker(latest.text), !relay.rejectsFeedback(latest.text, uptime: ProcessInfo.processInfo.systemUptime) else { return false }
+    return consumer.permits(request, cueID: latest.cueID) && RegionSubtitleGate.normalized(latest.text) == request.source
+  }
+  private func consume(_ value: RegionCaptureSnapshot?) {
+    guard foregroundActive, translationEnabled, let engine = selectedEngine, let armed else { return }
+    let deadlineBlocked = expireTranslationIfNeeded(generation: translationGeneration)
+    guard !deadlineBlocked || translationRetiring else { return }
+    // Timeout inspection may have observed a newer mailbox than the original
+    // poll. During drainage, never refresh presentation from that older value.
+    let observed: RegionCaptureSnapshot?
+    if deadlineBlocked {
+      let now = Date().timeIntervalSince1970
+      if let latest = channel?.latest(for: armed, now: now),
+        translationRun?.allows(latest, for: armed, now: now) == true { observed = latest }
+      else { observed = nil }
+    } else { observed = value }
+    if let value = observed, value.current(for: armed, now: Date().timeIntervalSince1970), value.state == .running, !relay.rejectsFeedback(value.text, uptime: ProcessInfo.processInfo.systemUptime), !RegionOverlayGuard.containsMarker(value.text) {
+      consumer.observe(text: value.text, time: value.time, previousMatchingTime: value.hasStableEvidence(armedAt: armed.armedAt) ? value.previousMatchingTime : nil, cueID: value.cueID)
+    } else { consumer.observe(text: nil, time: nil) }
+    // Revoke only the superseded request, not the approved run. Keep the
+    // outstanding request and child ownership until its worker actually exits.
+    if consumer.needsCancellation, let task = translationTask { task.cancel() }
+    refreshRelay(observed, armed: armed)
+    guard !deadlineBlocked, translationEnabled, translationTask == nil, let request = consumer.nextRequest() else { return }
+    guard let owner = translationOwner, let child = MediaWorkerGate.shared.acquireChild(of: owner) else {
+      cancelTranslation(); error = "任务所有权失效，请重新启用翻译"; return
+    }
+    let generation = translationGeneration
+    let requestCue = consumer.currentCueID
+    let deadline = RegionForegroundRequestDeadline(generation: generation, worker: child, now: ContinuousClock().now, requestCue: requestCue)
+    translationDeadline = deadline; translationRetiring = false
+    translationTask = Task {
+      // No replacement may start before this Swift worker actually exits.
+      defer {
+        if translationGeneration == generation { consumer.fail(request) }
+        if translationDeadline == deadline { translationDeadline = nil; translationRetiring = false }
+        translationTask = nil; MediaWorkerGate.shared.release(child)
+      }
+      do {
+        if expireTranslationIfNeeded(generation: generation) { return }
+        try Task.checkCancellation()
+        guard requestIsCurrent(request, armed: armed, generation: generation) else {
+          if translationGeneration == generation { consumer.fail(request) }; return
+        }
+        let output: String
+        switch engine {
+        case .apple:
+          try await apple.requireInstalled(from: sourceID, to: targetID)
+          if expireTranslationIfNeeded(generation: generation) { return }
+          try Task.checkCancellation()
+          guard requestIsCurrent(request, armed: armed, generation: generation) else {
+            if translationGeneration == generation { consumer.fail(request) }; return
+          }
+          output = try await apple.translate(request.source, from: sourceID, to: targetID)
+        case .cloud(let provider):
+          guard let selectedCloud, selectedCloud.matches(provider: provider, key: KeyStore.availableKey(provider)) else { throw AppError(message: "云端密钥或翻译偏好已变化，请重新确认") }
+          guard let target = Language.all.first(where: { $0.id == targetID }) else { throw AppError(message: "目标语言无效") }
+          let source = Language.all.first(where: { $0.id == sourceID && $0.id != "auto" })
+          output = try await selectedCloud.translate(request.source, from: source?.english ?? "the automatically detected source language", to: target.english) {
+            guard self.translationGeneration == generation, self.foregroundActive,
+              self.translationEnabled, self.armed == armed,
+              self.consumer.gate.outstanding == request,
+              selectedCloud.matches(provider: provider, key: KeyStore.availableKey(provider)),
+              let current = try? FeatureTranslationEngine.resolve(self.engineID,
+                providers: self.store.providers, current: self.store.current), current == engine else { return false }
+            return self.requestIsCurrent(request, armed: armed, generation: generation)
+          }
+          try Task.checkCancellation()
+          guard selectedCloud.matches(provider: provider, key: KeyStore.availableKey(provider)) else { throw AppError(message: "云端密钥或翻译偏好已变化，请重新确认") }
+        }
+        if expireTranslationIfNeeded(generation: generation) { return }
+        try Task.checkCancellation()
+        guard translationGeneration == generation, foregroundActive, translationEnabled, self.armed == armed, channel?.config() == armed else { return }
+        guard activeEngineAuthorized, RegionTranslationAuthorization.matches(expected: engine,
+          current: try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current),
+          live: true, foreground: foregroundActive) else {
+          cancelTranslation(); status = "翻译服务已变化；请重新启用翻译"; return
+        }
+        guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, output.utf8.count <= RegionSubtitleGate.byteLimit else { throw AppError(message: "译文为空或超过限制") }
+        // Refresh mailbox before publishing to reject a response for an old frame.
+        let latest = channel?.latest(for: armed, now: Date().timeIntervalSince1970)
+        guard let latest, let run = translationRun, latest.run == run, latest.state != .paused,
+          latest.state != .stopped else {
+          cancelTranslation(); status = "广播中断或识别帧失效；请重新启用翻译"; return
+        }
+        if latest.state == .running, !relay.rejectsFeedback(latest.text, uptime: ProcessInfo.processInfo.systemUptime), !RegionOverlayGuard.containsMarker(latest.text) { consumer.observe(text: latest.text, time: latest.time, previousMatchingTime: latest.hasStableEvidence(armedAt: armed.armedAt) ? latest.previousMatchingTime : nil, cueID: latest.cueID) }
+        else { consumer.observe(text: nil, time: nil) }
+        if expireTranslationIfNeeded(generation: generation) { return }
+        if latest.state == .running, consumer.permits(request, cueID: latest.cueID),
+          RegionSubtitleGate.normalized(latest.text) == request.source {
+          _ = consumer.finish(request, output: output)
+        } else { consumer.fail(request) }
+        refreshRelay(latest, armed: armed)
+        guard translationEnabled, translationGeneration == generation else { return }
+        status = "前台翻译测试中；离开前台自动停止翻译"
+      } catch {
+        if expireTranslationIfNeeded(generation: generation) { return }
+        guard translationGeneration == generation, !Task.isCancelled else { return }
+        // A response or error can arrive before the next mailbox poll. Do not
+        // stop the approved run for a genuinely superseded cue, but never
+        // suppress a same-cue error or a change of authorization/credentials.
+        let credentialsCurrent: Bool
+        switch engine {
+        case .apple: credentialsCurrent = true
+        case .cloud(let provider):
+          credentialsCurrent = selectedCloud?.matches(provider: provider, key: KeyStore.availableKey(provider)) == true
+        }
+        if credentialsCurrent, activeEngineAuthorized, foregroundActive, translationEnabled, self.armed == armed,
+          channel?.config() == armed, consumer.gate.outstanding == request,
+          RegionTranslationAuthorization.matches(expected: engine,
+            current: try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current),
+            live: true, foreground: foregroundActive),
+          let latest = channel?.latest(for: armed, now: Date().timeIntervalSince1970),
+          translationRun?.allows(latest, for: armed, now: Date().timeIntervalSince1970) == true,
+          !RegionSubtitleGate.normalized(latest.text).isEmpty,
+          !RegionOverlayGuard.containsMarker(latest.text),
+          !relay.rejectsFeedback(latest.text, uptime: ProcessInfo.processInfo.systemUptime),
+          RegionForegroundPollPolicy.superseded(requestCue: requestCue, latestCue: latest.cueID) {
+          consumer.observe(text: latest.text, time: latest.time,
+            previousMatchingTime: latest.hasStableEvidence(armedAt: armed.armedAt) ? latest.previousMatchingTime : nil,
+            cueID: latest.cueID)
+          consumer.fail(request)
+          refreshRelay(latest, armed: armed)
+          if translationEnabled { status = "字幕已切换，等待新译文；已发送请求可能计费" }
+          return
+        }
+        cancelTranslation(); self.error = error.localizedDescription; status = "翻译停止；不会自动切换服务"
+      }
+    }
+  }
+  private func cancelTranslation() {
+    livePiPRequested = false
+    if let armed, let owner = captionRenderer.owner, let channel {
+      do { try channel.revokeFeedback(for: armed, rendererID: owner) }
+      catch { self.error = "字幕防反馈清理未确认；旧摘要将自动失效" }
+    }
+    captionRenderer.invalidate()
+    translationRun = nil; translationGeneration = UUID(); translationDeadline = nil; translationRetiring = false; translationTask?.cancel()
+    if let owner = translationOwner { translationOwner = nil; MediaWorkerGate.shared.release(owner) }
+    pendingCloud = nil; pendingCloudEngine = nil; pendingCloudTargetID = nil; pendingCloudRun = nil; pendingCloudTicket = nil; cloudConfirmation = false
+    apple.cancel(); consumer.reset(); relay.reset(); selectedEngine = nil; selectedTargetID = nil; selectedCloud = nil; translationEnabled = false; status = "翻译未启动"
+  }
+  private func prepare() {
+    cancelDynamicPackCheck()
+    guard foregroundActive, armed == nil, pipSelection == nil, let channel else { error = "请在前台结束现有会话并确认共享容器可用。"; return }
+    guard channel.configurationIsAbsent, RegionSceneCaptureStatus.permitsIndependentCapture else { error = "请先停止其他系统广播或投屏并清理配置"; return }
+    do {
+      let config = RegionCaptureConfig(id: UUID(), armedAt: Date().timeIntervalSince1970, x: crop.x, y: crop.y,
+        width: crop.width, height: crop.height, landscape: landscape, language: sourceID,
+        contentDeduplication: contentDeduplication ? true : nil)
+      try channel.arm(config, requireAbsent: true); lifecycle = RegionCaptureLifecycle(); _ = lifecycle.observe(expected: config, actual: channel.config(), snapshot: nil, now: config.armedAt, uptime: ProcessInfo.processInfo.systemUptime); armed = config; snapshot = nil; error = ""; seenCapture = false; captureStatus = "等待系统广播启动"
+    } catch { self.error = error.localizedDescription }
+  }
+  private func clearOrphanedConfiguration() {
+    guard foregroundActive, armed == nil, pipSelection == nil, RegionSceneCaptureStatus.permitsIndependentCapture, let channel else {
+      error = "请先在控制中心结束系统广播"; return
+    }
+    do {
+      if let expected = channel.config() { try channel.stop(ifMatching: expected) }
+      else { try channel.stopIfUnowned() }
+      guard channel.configurationIsAbsent else { throw AppError(message: "清理未确认") }; error = ""; captureStatus = "遗留配置已清理" }
+    catch { self.error = error.localizedDescription }
+  }
+  private func stop() {
+    cancelDynamicPackCheck(); dynamicCloudPending = nil; dynamicCloudConfirmation = false
+    clearReturn()
+    cancelTranslation()
+    do {
+      guard let channel else { throw AppError(message: "共享容器不可用，无法确认识别配置已清理") }
+      if let armed { try channel.stop(ifMatching: armed) }
+      guard channel.configurationIsAbsent else { throw AppError(message: "识别配置清理未确认；不会删除其他会话") }
+      error = ""; captureStatus = "识别配置已清理；请在控制中心确认广播已停止"
+    } catch { self.error = error.localizedDescription; captureStatus = "清理未确认，请在控制中心停止系统广播" }
+    armed = nil; snapshot = nil; seenCapture = false; lifecycle = RegionCaptureLifecycle()
+  }
+}
+
+===== END FILE: LinguaBridge/RegionCaptureView.swift =====
+
+===== BEGIN FILE: LinguaBridge/RegionLiveVideo.swift | SHA256: 7093b200a50373fa05a7cd48a7baf2b21484a5bafbb20aa9e45e004f866a6c7e | BYTES: 47107 =====
+import AVFoundation
+import AVKit
+import Combine
+import CoreImage
+import CoreVideo
+import CoreMedia
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import Vision
+
+// Foreground experiment for the OCR pipeline. This reads video frames, NOT audio,
+// and does not claim to capture other apps or overlay their screens.
+private final class RegionVideoLease {
+  let url: URL
+  private let scoped: Bool
+  init(_ url: URL) { self.url = url; scoped = url.startAccessingSecurityScopedResource() }
+  deinit { if scoped { url.stopAccessingSecurityScopedResource() } }
+}
+
+// One output on the existing player item. No rendering suppression, no
+// second player. Restrict initial experiment to unrotated square-pixel video
+// whose encoded, clean-aperture and presentation dimensions agree.
+private struct RegionDirectFrameGeometry {
+  let width: Int
+  let height: Int
+  static func load(_ tracks: [AVAssetTrack]) async -> Self? {
+    guard tracks.count == 1, let track = tracks.first,
+          let transform = try? await track.load(.preferredTransform),
+          let size = try? await track.load(.naturalSize),
+          RegionVideoFrameRoute.eligible(width: Double(size.width), height: Double(size.height),
+                                        identityTransform: transform.isIdentity, plainGeometry: true),
+          let formats = try? await track.load(.formatDescriptions), !formats.isEmpty else { return nil }
+    let width = Int(size.width), height = Int(size.height)
+    for format in formats {
+      let encoded = CMVideoFormatDescriptionGetDimensions(format)
+      let aperture = CMVideoFormatDescriptionGetCleanAperture(format, originIsAtTopLeft: true)
+      let presentation = CMVideoFormatDescriptionGetPresentationDimensions(format, usePixelAspectRatio: true, useCleanAperture: true)
+      guard Int(encoded.width) == width, Int(encoded.height) == height,
+            aperture == CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)),
+            presentation == size else { return nil }
+    }
+    return Self(width: width, height: height)
+  }
+}
+
+// Main-actor result retains the file scope throughout metadata loading and handoff.
+@MainActor private final class RegionOpenedVideo {
+  let lease: RegionVideoLease
+  let asset: AVURLAsset
+  let geometry: RegionDirectFrameGeometry?
+  init(lease: RegionVideoLease, asset: AVURLAsset, geometry: RegionDirectFrameGeometry?) {
+    self.lease = lease; self.asset = asset; self.geometry = geometry
+  }
+}
+
+// A single awaited render on a private serial queue. Cancellation retains the
+// scan owner until this native operation actually returns (same as OCR).
+private final class RegionDirectFrameRenderer: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "LinguaBridge.regionVideo.directFrame", qos: .userInitiated)
+  private let context = CIContext(options: [.cacheIntermediates: false])
+  func render(_ buffer: CVPixelBuffer, width: Int, height: Int) async -> CGImage? {
+    await withCheckedContinuation { continuation in
+      queue.async { [self] in
+        let image = autoreleasepool {
+          context.createCGImage(CIImage(cvPixelBuffer: buffer), from: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        }
+        continuation.resume(returning: image)
+      }
+    }
+  }
+}
+
+@MainActor private final class RegionDirectFrameSource {
+  enum Sample { case frame(CGImage, CMTime), missing, invalid }
+  private let item: AVPlayerItem
+  private let geometry: RegionDirectFrameGeometry
+  private let output: AVPlayerItemVideoOutput
+  private var renderer: RegionDirectFrameRenderer? = RegionDirectFrameRenderer()
+  private var attached = true
+  init(item: AVPlayerItem, geometry: RegionDirectFrameGeometry) {
+    self.item = item; self.geometry = geometry
+    output = AVPlayerItemVideoOutput(pixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    output.suppressesPlayerRendering = false
+    item.add(output)
+  }
+  func detach() {
+    guard attached else { return }; attached = false; item.remove(output); renderer = nil
+  }
+  func sample(at time: CMTime) async -> Sample {
+    guard attached, let renderer else { return .invalid }
+    guard output.hasNewPixelBuffer(forItemTime: time) else { return .missing }
+    var presented = CMTime.invalid
+    guard let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &presented) else { return .missing }
+    guard RegionVideoFrameRoute.validTime(requested: time.seconds, presented: presented.seconds),
+          CVPixelBufferGetWidth(buffer) == geometry.width, CVPixelBufferGetHeight(buffer) == geometry.height,
+          CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA,
+          let image = await renderer.render(buffer, width: geometry.width, height: geometry.height),
+          attached else { return .invalid }
+    return .frame(image, presented)
+  }
+}
+
+// Full-resolution, tightly packed 8-bit sRGB RGBA comparison. No resize or
+// perceptual threshold. Native conversion may hide sub-8-bit/HDR differences;
+// experimental only, bounded to one skip, with original image still used by OCR.
+private final class RegionOCRPixelRenderer: @unchecked Sendable {
+  private let queue = DispatchQueue(label: "LinguaBridge.regionVideo.ocrPixels", qos: .userInitiated)
+  func snapshot(_ image: CGImage) async -> RegionVideoOCRPixels? {
+    await withCheckedContinuation { continuation in
+      queue.async {
+        let result: RegionVideoOCRPixels? = autoreleasepool {
+          let w = image.width, h = image.height
+          guard let count = RegionVideoOCRPixels.byteCount(width: w, height: h),
+                let space = CGColorSpace(name: CGColorSpace.sRGB),
+                let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8,
+                  bytesPerRow: w * 4, space: space,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+                ctx.bytesPerRow == w * 4, let data = ctx.data else { return nil }
+          ctx.interpolationQuality = .none
+          ctx.setBlendMode(.copy)
+          ctx.clear(CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+          ctx.draw(image, in: CGRect(x: 0, y: 0, width: CGFloat(w), height: CGFloat(h)))
+          return RegionVideoOCRPixels(width: w, height: h, bytes: Data(bytes: data, count: count))
+        }
+        continuation.resume(returning: result)
+      }
+    }
+  }
+}
+
+@MainActor struct RegionLiveVideoView: View {
+  @EnvironmentObject private var store: Store
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.dismiss) private var dismiss
+  let crop: ScreenCropRegion
+  let fromID: String
+  let toID: String
+  let engineID: String
+  @StateObject private var apple = AppleFeatureTranslator()
+  @State private var importing = false
+  @State private var lifecycle = RegionVideoLifecycle()
+  @State private var player: AVPlayer?
+  @State private var generator: AVAssetImageGenerator?
+  @State private var directGeometry: RegionDirectFrameGeometry?
+  @State private var directSource: RegionDirectFrameSource?
+  @State private var preferDirectFrames = false
+  @State private var preferIdenticalCropSkip = false
+  @State private var frameRouteLabel = "兼容取帧"
+  @State private var lease: RegionVideoLease?
+  @State private var openTask: Task<Void, Never>?
+  @State private var scanTask: Task<Void, Never>?
+  @State private var watchdogTask: Task<Void, Never>?
+  @State private var operationWatch = RegionVideoOperationWatch()
+  @State private var translationTask: Task<Void, Never>?
+  @State private var session = UUID()
+  @State private var gate = RegionSubtitleGate(strictRevision: true)
+  @State private var frameEvidence = RegionVideoFrameEvidence()
+  @State private var scanItem: AVPlayerItem?
+  @State private var playbackEpoch: RegionVideoPlaybackEpoch?
+  @State private var evidenceTicket: UUID?
+  @State private var status = "请选择本机视频"
+  @State private var error = ""
+  @State private var preview: UIImage?
+  @State private var engine: FeatureTranslationEngine?
+  @State private var cloud: RegionCloudConfiguration?
+  @AppStorage(RegionVideoPresentationKeys.language) private var captionLanguageRaw = MediaSubtitleLanguage.translation.rawValue
+  @AppStorage(RegionVideoPresentationKeys.visible) private var subtitlesOnVideo = RegionVideoPresentationKeys.defaultVisible
+  @AppStorage(RegionVideoPresentationKeys.top) private var subtitlesAtTop = RegionVideoPresentationKeys.defaultTop
+  @AppStorage(RegionVideoPresentationKeys.font) private var captionFontSize = RegionVideoCaptionStyle.defaultFont
+  @AppStorage(RegionVideoPresentationKeys.opacity) private var captionOpacity = RegionVideoCaptionStyle.defaultOpacity
+  @State private var expandedPlayer = false
+  private var language: MediaSubtitleLanguage { .regionVideoPreference(captionLanguageRaw) }
+  private var captionStyle: RegionVideoCaptionStyle { .init(fontSize: captionFontSize, opacity: captionOpacity) }
+  private var languageBinding: Binding<MediaSubtitleLanguage> {
+    Binding(get: { language }, set: { captionLanguageRaw = $0.rawValue })
+  }
+  private var fontBinding: Binding<Double> {
+    Binding(get: { captionStyle.fontSize }, set: { captionFontSize = RegionVideoCaptionStyle(fontSize: $0, opacity: captionOpacity).fontSize })
+  }
+  private var opacityBinding: Binding<Double> {
+    Binding(get: { captionStyle.opacity }, set: { captionOpacity = RegionVideoCaptionStyle(fontSize: captionFontSize, opacity: $0).opacity })
+  }
+  private func normalizePresentation() {
+    let style = captionStyle
+    if captionFontSize != style.fontSize { captionFontSize = style.fontSize }
+    if captionOpacity != style.opacity { captionOpacity = style.opacity }
+    if captionLanguageRaw != language.rawValue { captionLanguageRaw = language.rawValue }
+  }
+  private func resetPresentation() {
+    captionLanguageRaw = MediaSubtitleLanguage.translation.rawValue
+    subtitlesOnVideo = RegionVideoPresentationKeys.defaultVisible
+    subtitlesAtTop = RegionVideoPresentationKeys.defaultTop
+    captionFontSize = RegionVideoCaptionStyle.defaultFont
+    captionOpacity = RegionVideoCaptionStyle.defaultOpacity
+  }
+  private static let seekingStatus = "播放位置已改变；播放恢复后自动识别字幕"
+  private var active: Bool { scanTask != nil && engine != nil }
+  private var draining: Bool { !active && (scanTask != nil || translationTask != nil) }
+
+  var body: some View {
+    NavigationStack {
+      GeometryReader { geometry in
+        VStack(spacing: 0) {
+          // Same VideoPlayer identity, AVPlayer and translation host in both
+          // layouts. No modal presentation or second decoder is created.
+          if let player {
+            let caption = visibleCaption
+            VideoPlayer(player: player)
+              .frame(height: expandedPlayer ? nil : min(270, max(80, geometry.size.height * 0.48)))
+              .frame(maxWidth: .infinity, maxHeight: expandedPlayer ? .infinity : nil)
+              .overlay(alignment: subtitlesAtTop ? .top : .bottom) {
+                if subtitlesOnVideo && !caption.isEmpty {
+                  videoCaptionOverlay(caption)
+                    .padding(.horizontal, 12)
+                    .padding(subtitlesAtTop ? .top : .bottom, subtitlesAtTop ? 12 : 52)
+                    .allowsHitTesting(false).accessibilityHidden(true)
+                }
+              }
+            HStack {
+              Button {
+                expandedPlayer.toggle()
+              } label: {
+                Label(expandedPlayer ? "退出全屏" : "全屏播放", systemImage: expandedPlayer ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+              }
+              Spacer()
+              if expandedPlayer {
+                presentationMenu
+                if active { Button("停止 OCR", role: .destructive) { stop(); status = "已停止识别" } }
+                else { Button("开始 OCR") { start() }.disabled(draining || openTask != nil || phase != .active) }
+              }
+            }.padding(.horizontal).padding(.vertical, 8)
+          }
+          if !expandedPlayer {
+            ScrollView {
+              VStack(spacing: 12) {
+                Text("本 App 内视频区域 OCR 实验版。只识别画面中已有的字幕，不读取声音；不支持其他 App 或系统画中画。")
+                  .font(.caption).foregroundStyle(.secondary)
+                Button("从文件选择视频") {
+                  if lifecycle.requestSelection(active: phase == .active) { importing = true }
+                }.disabled(active || draining || openTask != nil || lifecycle.pendingSelection || phase != .active)
+                if openTask != nil {
+                  ProgressView()
+                  Button("取消读取视频") { close(); status = "已取消读取，可重新选择视频" }
+                }
+                if player != nil {
+                  let caption = visibleCaption
+                  if let preview, hasFreshFrame, configurationStillAuthorized { Image(uiImage: preview).resizable().scaledToFit().frame(maxHeight: 75).accessibilityLabel("实际 OCR 裁剪区域") }
+                  Picker("显示", selection: languageBinding) {
+                    ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) }
+                  }.pickerStyle(.segmented)
+                  Toggle("在视频画面显示字幕", isOn: $subtitlesOnVideo)
+                  if subtitlesOnVideo {
+                    Picker("字幕位置", selection: $subtitlesAtTop) {
+                      Text("下方").tag(false); Text("上方").tag(true)
+                    }.pickerStyle(.segmented)
+                    HStack {
+                      Text("字幕大小")
+                      Slider(value: fontBinding, in: RegionVideoCaptionStyle.fontRange, step: 1).accessibilityLabel("字幕大小")
+                      Text("\(Int(captionStyle.fontSize)) pt").monospacedDigit()
+                    }
+                    HStack {
+                      Text("背景不透明度")
+                      Slider(value: opacityBinding, in: RegionVideoCaptionStyle.opacityRange, step: 0.01).accessibilityLabel("背景不透明度")
+                      Text("\(Int((captionStyle.opacity * 100).rounded()))%").monospacedDigit()
+                    }
+                  }
+                  Toggle("原生播放器取帧（实验）", isOn: $preferDirectFrames)
+                    .disabled(active || draining || openTask != nil || directGeometry == nil)
+                  Text(directGeometry == nil ? "此视频使用兼容取帧（包括旋转、超高清或特殊画面几何）" : "取帧方式：\(frameRouteLabel)；实验模式异常时自动回退，下次启动生效。")
+                    .font(.caption).foregroundStyle(.secondary)
+                  Toggle("相同字幕画面减少 OCR（实验）", isOn: $preferIdenticalCropSkip)
+                    .disabled(active || draining || openTask != nil)
+                  Text("仅在已有稳定译文且裁剪像素一致时跳过一次；下次新帧强制识别。默认关闭，启动 OCR 时生效。")
+                    .font(.caption).foregroundStyle(.secondary)
+                  Button("恢复默认字幕设置") { resetPresentation() }.font(.caption)
+                  // Preserve full text outside the player, including accessibility.
+                  VStack(spacing: 4) {
+                    if language != .translation { Text(caption.original).font(.subheadline) }
+                    if language != .original { Text(caption.translated).font(.title3.bold()) }
+                  }.frame(maxWidth: .infinity, minHeight: 64).padding(8)
+                    .foregroundStyle(.white).background(.black, in: RoundedRectangle(cornerRadius: 8))
+                  if active { Button("停止 OCR", role: .destructive) { stop(); status = "已停止识别" } }
+                  else { Button("开始区域 OCR 翻译") { start() }.buttonStyle(.borderedProminent).disabled(draining || openTask != nil || phase != .active) }
+                }
+                Text("源语言：\(fromID)；目标：\(toID)。云端模式仅提交裁剪区域识别出的文字，可能产生费用。拖动进度后继续识别；停止或离开本页时停止识别。")
+                  .font(.caption).foregroundStyle(.secondary)
+              }.padding()
+            }
+          }
+          if draining { Text("正在等待上一次识别或翻译退出…").font(.caption) }
+          Text(status).font(.caption).foregroundStyle(.secondary).padding(.horizontal)
+          if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red).padding(.horizontal) }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+      }.background { AppleFeatureTranslationHost(translator: apple) }
+        .navigationTitle("视频区域 OCR（实验）").navigationBarTitleDisplayMode(.inline)
+        .toolbar(expandedPlayer ? .hidden : .visible, for: .navigationBar)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { lifecycle.disappear(); close(); dismiss() } } }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.movie, .data], allowsMultipleSelection: false, onCompletion: { result in
+          guard lifecycle.consumeSelection(active: phase == .active) else { return }
+          switch result {
+          case .success(let urls): if let url = urls.first, urls.count == 1 { open(url) }
+          case .failure: error = "无法选择视频"
+          }
+        }, onCancellation: { lifecycle.revokeSelection() })
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.timeJumpedNotification).receive(on: DispatchQueue.main)) { note in
+          guard active, let item = player?.currentItem, let changed = note.object as? AVPlayerItem, item === changed else { return }
+          // The scan's synchronous observer rotates the epoch even before
+          // this main-thread update. Revoke the cue/request, but retain the
+          // single scan owner and wait for any old translation to drain.
+          // A delayed main-queue notification must not discard evidence
+          // that already belongs to the new playback epoch.
+          guard playbackEpoch?.permits(evidenceTicket) != true else { return }
+          invalidateFrameEvidence(); status = Self.seekingStatus
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.didPlayToEndTimeNotification).receive(on: DispatchQueue.main)) { note in
+          guard active, let item = player?.currentItem, let ended = note.object as? AVPlayerItem, item === ended else { return }
+          stop(); status = "视频播放结束，已停止 OCR"
+        }
+        .onChange(of: phase) { _, value in
+          if value != .active { stop(); openTask?.cancel(); player?.pause(); status = "离开前台，已停止 OCR" }
+          if value == .background { lifecycle.revokeSelection(); importing = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification).receive(on: DispatchQueue.main)) { _ in
+          guard lifecycle.visible else { return }
+          // Release the player too under explicit OS memory pressure. The scan
+          // closure retains its own generator/lease until native work returns.
+          close(); error = ""; status = "系统内存不足，已停止视频及 OCR；任务清理后请重新选择视频"
+        }
+        .onAppear { lifecycle.appear(); normalizePresentation() }
+        .onDisappear { lifecycle.disappear(); close() }
+    }
+  }
+  private func open(_ url: URL) {
+    guard lifecycle.permitsWork(active: phase == .active), openTask == nil, scanTask == nil, translationTask == nil else { return }
+    close(); error = ""; status = "正在读取视频"; let id = session
+    openTask = Task {
+      defer { openTask = nil }
+      do {
+        let opened = try await NativeProviderWait.playbackMetadata.run(timeout: .seconds(120)) {
+          let retained = RegionVideoLease(url)
+          defer { withExtendedLifetime(retained) {} }
+          let asset = AVURLAsset(url: retained.url)
+          let playable = try await asset.load(.isPlayable)
+          try Task.checkCancellation()
+          let duration = try await asset.load(.duration).seconds
+          let tracks = try await asset.loadTracks(withMediaType: .video)
+          try Task.checkCancellation()
+          guard playable, duration.isFinite, duration > 0, !tracks.isEmpty else { throw AppError(message: "苹果原生播放器不支持这个视频或无法读取视频轨") }
+          let geometry = await RegionDirectFrameGeometry.load(tracks)
+          try Task.checkCancellation()
+          return RegionOpenedVideo(lease: retained, asset: asset, geometry: geometry)
+        }
+        try Task.checkCancellation()
+        guard session == id, lifecycle.permitsWork(active: phase == .active) else { return }
+        directGeometry = opened.geometry
+        if opened.geometry == nil { preferDirectFrames = false }
+        lease = opened.lease; player = AVPlayer(playerItem: AVPlayerItem(asset: opened.asset)); status = "可播放；按开始启动 OCR"
+      } catch { if session == id && !Task.isCancelled { self.error = error.localizedDescription; status = "打开失败" } }
+    }
+  }
+  private func start() {
+    guard !lifecycle.pendingSelection, scanTask == nil, translationTask == nil, openTask == nil, let player, let item = player.currentItem, let lease, lifecycle.permitsWork(active: phase == .active) else { return }
+    guard fromID != toID, let target = Language.all.first(where: { $0.id == toID }) else { error = "请选择不同的目标语言"; return }
+    let source = Language.all.first { $0.id == fromID }
+    let selected: FeatureTranslationEngine
+    do { selected = try FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current) }
+    catch { self.error = error.localizedDescription; return }
+    switch selected {
+    case .apple: guard source != nil else { error = "Apple 翻译需要指定原文语言"; return }; cloud = nil
+    case .cloud(let provider):
+      do {
+        guard store.configurationWritable, let key = KeyStore.availableKey(provider) else { throw AppError(message: "配置或密钥不可用，请解锁设备并检查设置后重试") }
+        cloud = try RegionCloudConfiguration(provider: provider, key: key)
+      }
+      catch { self.error = error.localizedDescription; return }
+    }
+    guard let owner = MediaWorkerGate.shared.acquire() else { cloud = nil; error = "其他任务仍在处理或清理，请稍后重试"; return }
+    // A decoder belongs to one scan, not the idle player. Keep only the
+    // cancellation reference in view state; the task retains its local owner.
+    let generator = AVAssetImageGenerator(asset: item.asset)
+    generator.appliesPreferredTrackTransform = true
+    generator.maximumSize = CGSize(width: 1920, height: 1920)
+    generator.requestedTimeToleranceBefore = CMTime(seconds: 0.1, preferredTimescale: 600)
+    generator.requestedTimeToleranceAfter = CMTime(seconds: 0.1, preferredTimescale: 600)
+    self.generator = generator
+    let pixelRenderer = preferIdenticalCropSkip ? RegionOCRPixelRenderer() : nil
+    let direct = preferDirectFrames ? directGeometry.map { RegionDirectFrameSource(item: item, geometry: $0) } : nil
+    directSource = direct
+    frameRouteLabel = direct == nil ? "兼容取帧" : "播放器直接取帧"
+    gate.reset(); frameEvidence.reset(); engine = selected; error = ""; preview = nil; status = "正在启动 OCR"; let id = UUID(); session = id
+    let epoch = RegionVideoPlaybackEpoch()
+    scanItem = item; playbackEpoch = epoch; evidenceTicket = nil
+    // Observe actual playback, not merely the requested playback rate.
+    // The callback touches only the thread-safe epoch, never SwiftUI state.
+    let observation = player.observe(\.timeControlStatus, options: [.initial, .new]) { _, change in
+      epoch.update(playing: change.newValue == .playing)
+    }
+    let seekObservation = NotificationCenter.default.addObserver(forName: AVPlayerItem.timeJumpedNotification,
+      object: item, queue: nil) { _ in epoch.discontinuity() }
+    scanTask = Task {
+      // Retain security scope until async frame/OCR operations really finish.
+      defer {
+        direct?.detach()
+        if session == id { directSource = nil }
+        NotificationCenter.default.removeObserver(seekObservation)
+        observation.invalidate(); epoch.update(playing: false)
+        withExtendedLifetime(lease) {}
+        scanTask = nil
+        if session == id { watchdogTask?.cancel(); watchdogTask = nil; operationWatch.reset(); self.generator = nil }
+        if session == id { translationTask?.cancel(); apple.cancel(); gate.reset(); frameEvidence.reset(); evidenceTicket = nil; playbackEpoch = nil; scanItem = nil; preview = nil; cloud = nil; engine = nil }
+        MediaWorkerGate.shared.release(owner)
+      }
+      do {
+        if case .apple = selected, let source { try await apple.requireInstalled(from: source.id, to: target.id) }
+        try Task.checkCancellation(); guard session == id else { return }
+        status = "播放时持续识别区域字幕"
+        var recovery = RegionVideoRecovery()
+        var reuse = RegionVideoOCRReuse()
+        var route = RegionVideoFrameRoute(direct: direct != nil)
+        var previousTicket: UUID?
+        while !Task.isCancelled, session == id, phase == .active {
+          guard configurationStillAuthorized else { throw AppError(message: "翻译服务、密钥或偏好已变化，请重新启动 OCR") }
+          guard player.currentItem === item, item.status != .failed else { throw AppError(message: "播放项目已改变或失败，已停止 OCR") }
+          let iterationStarted = ProcessInfo.processInfo.systemUptime
+          var accepted = false
+          var duplicate = false
+          var isOCR = false
+          let sampleTicket = epoch.ticket()
+          if previousTicket != sampleTicket {
+            invalidateFrameEvidence(); recovery.interruptEvidence(); reuse.reset(); route.newEpoch(); previousTicket = sampleTicket
+          }
+          do {
+            if epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing, player.rate > 0 {
+              let time = player.currentTime()
+              if time.seconds.isFinite, time.seconds >= 0 {
+                var directFrame: (image: CGImage, actualTime: CMTime)?
+                if route.direct, let direct {
+                  let sample = try await watched(.frame, session: id) { await direct.sample(at: time) }
+                  guard epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing, player.rate > 0 else {
+                    invalidateFrameEvidence(); recovery.interruptEvidence()
+                    try await Task.sleep(nanoseconds: RegionVideoScanCadence.minimumRest)
+                    continue
+                  }
+                  switch sample {
+                  case .frame(let image, let actualTime):
+                    route.observe(.fresh); directFrame = (image, actualTime)
+                  case .missing:
+                    route.observe(.missing)
+                  case .invalid:
+                    route.observe(.invalid)
+                  }
+                  if !route.direct {
+                    // A change of decoder is a change of evidence source.
+                    // Never confirm a subtitle with one frame from each route.
+                    direct.detach(); directSource = nil; frameRouteLabel = "已自动回退兼容取帧"
+                    invalidateFrameEvidence(); recovery.interruptEvidence(); reuse.reset()
+                  } else if directFrame == nil {
+                    // No new buffer: do not OCR, advance evidence, or ask the
+                    // compatibility decoder to decode on every missing frame.
+                    if hasFreshFrame { launchTranslation(id: id, owner: owner, source: source, target: target) }
+                    else { invalidateFrameEvidence(); recovery.interruptEvidence() }
+                    let rest = gate.awaitingConfirmation && hasFreshFrame ? RegionVideoScanCadence.minimumRest : RegionVideoScanCadence.standard
+                    try await Task.sleep(nanoseconds: rest)
+                    continue
+                  }
+                }
+                let frame: (image: CGImage, actualTime: CMTime)
+                if let directFrame { frame = directFrame }
+                else { frame = try await watched(.frame, session: id) { try await generator.image(at: time) } }
+                try Task.checkCancellation(); guard session == id else { return }
+                let pts = frame.actualTime.seconds
+                let sampledAt = ProcessInfo.processInfo.systemUptime
+                let delta = abs(player.currentTime().seconds - pts)
+                if epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing, player.rate > 0, delta.isFinite, delta <= 1.0 {
+                  let decision = frameEvidence.classify(pts: pts, uptime: sampledAt)
+                  switch decision {
+                  case .invalid:
+                    invalidateFrameEvidence()
+                  case .duplicate:
+                    // Reusing an already-decoded frame never counts as another OCR observation.
+                    // A previously stable cue may launch after the old worker has drained.
+                    if hasFreshFrame { duplicate = true; launchTranslation(id: id, owner: owner, source: source, target: target) }
+                    else { invalidateFrameEvidence() }
+                  case .newFrame, .newSequence:
+                    if decision == .newSequence { invalidateFrameEvidence(); recovery.interruptEvidence(); reuse.reset() }
+                    if let bounds = crop.pixelBounds(width: frame.image.width, height: frame.image.height), let cg = frame.image.cropping(to: bounds) {
+                      let image = UIImage(cgImage: cg)
+                      isOCR = true
+                      var pixels: RegionVideoOCRPixels?
+                      // Never skip the two independent OCR observations or an
+                      // in-flight translation. The old evidence lease is NOT renewed.
+                      if let pixelRenderer, decision == .newFrame, hasFreshFrame,
+                         !gate.source.isEmpty, !gate.translation.isEmpty, !gate.awaitingConfirmation, gate.outstanding == nil {
+                        pixels = try await watched(.ocr, session: id) { await pixelRenderer.snapshot(cg) }
+                        try Task.checkCancellation(); guard session == id else { return }
+                        let now = ProcessInfo.processInfo.systemUptime
+                        let currentDelta = abs(player.currentTime().seconds - pts)
+                        let stable = epoch.permits(sampleTicket) && hasReadyPlaybackItem && hasFreshFrame && currentDelta.isFinite && currentDelta <= 1 &&
+                          !gate.source.isEmpty && !gate.translation.isEmpty && !gate.awaitingConfirmation && gate.outstanding == nil
+                        if reuse.shouldSkip(pixels, epoch: sampleTicket, previousPTS: frameEvidence.pts,
+                                            pts: pts, uptime: now, stableAndFresh: stable) {
+                          // Do not call record, observeSubtitle, or launchTranslation.
+                          // The next distinct frame must pass real OCR, even if identical.
+                          try await Task.sleep(nanoseconds: RegionVideoScanCadence.standard)
+                          continue
+                        }
+                        guard epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing, player.rate > 0 else {
+                          reuse.reset(); invalidateFrameEvidence(); recovery.interruptEvidence()
+                          try await Task.sleep(nanoseconds: RegionVideoScanCadence.minimumRest)
+                          continue
+                        }
+                      } else { reuse.reset() }
+                      let lines = try await watched(.ocr, session: id) {
+                        try await ImageOCR.positioned(image, languages: [source?.id, target.id].compactMap { $0 }, allowEmpty: true)
+                      }
+                      try Task.checkCancellation(); guard session == id else { return }
+                      let currentDelta = abs(player.currentTime().seconds - pts)
+                      let age = ProcessInfo.processInfo.systemUptime - sampledAt
+                      if epoch.permits(sampleTicket), hasReadyPlaybackItem, player.timeControlStatus == .playing, player.rate > 0, currentDelta.isFinite, currentDelta <= 1.5,
+                         age.isFinite, age >= 0, age <= RegionVideoFrameEvidence.maximumGap {
+                        let recorded = frameEvidence.record(pts: pts, uptime: sampledAt)
+                        if recorded == .newFrame || recorded == .newSequence {
+                          if recorded == .newSequence { observeSubtitle("") }
+                          accepted = true; evidenceTicket = sampleTicket
+                          preview = image; observeSubtitle(lines.map(\.text).joined(separator: "\n"))
+                          reuse.record(pixels, epoch: sampleTicket, pts: pts, uptime: sampledAt)
+                          launchTranslation(id: id, owner: owner, source: source, target: target)
+                        } else { invalidateFrameEvidence() }
+                      } else { invalidateFrameEvidence() }
+                    } else { invalidateFrameEvidence() }
+                  }
+                } else { invalidateFrameEvidence() }
+              } else { invalidateFrameEvidence() }
+            } else if hasRetainedFrameState { invalidateFrameEvidence() }
+          } catch {
+            // Never revive a stopped or backgrounded session. Cancellation is
+            // not a transient decoding failure, even if SDK error codes overlap.
+            try Task.checkCancellation()
+            guard session == id, phase == .active else { return }
+            invalidateFrameEvidence(); reuse.reset()
+            // Errors from interrupted playback cannot spend the recovery budget.
+            if !epoch.permits(sampleTicket), player.currentItem?.status != .failed,
+               Self.isRecoverableLocalError(error, isOCR: isOCR) {
+              recovery.interruptEvidence()
+              try await Task.sleep(nanoseconds: 450_000_000)
+              continue
+            }
+            guard player.currentItem?.status != .failed,
+                  let delay = recovery.retryDelay(recoverable: Self.isRecoverableLocalError(error, isOCR: isOCR)) else { throw error }
+            status = "视频取帧或 OCR 暂时失败，正在恢复（\(recovery.failures)/3）"
+            try await Task.sleep(nanoseconds: delay)
+            try Task.checkCancellation()
+            // Loop rechecks provider, playback and session before
+            // taking a NEW frame. No stale image or cloud request is retried.
+            continue
+          }
+          if accepted {
+            let recovered = recovery.acceptedFrame()
+            if recovered || (status == Self.seekingStatus && !recovery.recovering) { status = "播放时持续识别区域字幕" }
+          } else if !duplicate { recovery.interruptEvidence(); reuse.reset() }
+          let delay = RegionVideoScanCadence.delay(started: iterationStarted,
+            finished: ProcessInfo.processInfo.systemUptime,
+            awaitingConfirmation: gate.awaitingConfirmation && (accepted || duplicate) && hasFreshFrame,
+            playing: epoch.permits(sampleTicket) && player.timeControlStatus == .playing && player.rate > 0,
+            recovering: recovery.recovering)
+          try await Task.sleep(nanoseconds: delay)
+        }
+      } catch { if session == id && !Task.isCancelled { self.error = error.localizedDescription; status = "OCR 已停止" } }
+    }
+    // Independent of the potentially suspended native call. All state remains
+    // on MainActor; neither a timeout nor a stop releases the scan owner early.
+    watchdogTask = Task {
+      while !Task.isCancelled, session == id, phase == .active {
+        let now = ProcessInfo.processInfo.systemUptime
+        if operationWatch.expired(uptime: now) {
+          stop(); error = "视频取帧或 OCR 超时；等待原生任务退出后可重新启动"; status = "OCR 已停止"
+          return
+        }
+        if !hasFreshFrame && hasRetainedFrameState {
+          invalidateFrameEvidence()
+        }
+        do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+      }
+    }
+  }
+  private func watched<T>(_ kind: RegionVideoOperationWatch.Kind, session id: UUID,
+                          work: () async throws -> T) async throws -> T {
+    try Task.checkCancellation()
+    guard session == id, phase == .active,
+          let ticket = operationWatch.begin(kind, uptime: ProcessInfo.processInfo.systemUptime) else { throw CancellationError() }
+    defer { operationWatch.finish(ticket) }
+    do {
+      let result = try await work()
+      try Task.checkCancellation()
+      guard session == id, phase == .active else { throw CancellationError() }
+      guard operationWatch.permits(ticket, uptime: ProcessInfo.processInfo.systemUptime) else {
+        throw AppError(message: "视频取帧或 OCR 超时，请重新启动")
+      }
+      return result
+    } catch {
+      try Task.checkCancellation()
+      guard session == id, phase == .active else { throw CancellationError() }
+      // A late native error must not enter the 9R transient retry path.
+      guard operationWatch.permits(ticket, uptime: ProcessInfo.processInfo.systemUptime) else {
+        throw AppError(message: "视频取帧或 OCR 超时，请重新启动")
+      }
+      throw error
+    }
+  }
+  private static func isRecoverableLocalError(_ error: Error, isOCR: Bool) -> Bool {
+    guard !(error is CancellationError) else { return false }
+    let native = error as NSError
+    if isOCR {
+      // Vision internal failure only; invalid inputs, memory and cancellation
+      // remain terminal. Do not retry unknown or wrapped error domains.
+      return native.domain == VNErrorDomain && native.code == VNErrorCode.internalError.rawValue
+    }
+    guard native.domain == AVFoundationErrorDomain else { return false }
+    return [AVError.Code.noImageAtTime, .operationInterrupted, .decoderTemporarilyUnavailable]
+      .contains { $0.rawValue == native.code }
+  }
+  private var hasReadyPlaybackItem: Bool {
+    guard let item = scanItem, player?.currentItem === item else { return false }
+    return item.status == .readyToPlay
+  }
+  private var configurationStillAuthorized: Bool {
+    guard let engine,
+          (try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)) == engine else { return false }
+    switch engine {
+    case .apple: return true
+    case .cloud(let provider):
+      guard store.configurationWritable, let cloud, let key = KeyStore.availableKey(provider) else { return false }
+      return cloud.matches(provider: provider, key: key)
+    }
+  }
+  private var hasFreshFrame: Bool {
+    guard phase == .active, hasReadyPlaybackItem, let player, player.timeControlStatus == .playing,
+          playbackEpoch?.permits(evidenceTicket) == true else { return false }
+    return frameEvidence.permits(playbackTime: player.currentTime().seconds,
+      uptime: ProcessInfo.processInfo.systemUptime, playing: player.rate > 0)
+  }
+  private var visibleCaption: RegionVideoCaption {
+    let configured = active && hasFreshFrame && configurationStillAuthorized
+    return gate.videoCaption(authorized: active && lifecycle.visible && hasFreshFrame && configured,
+      showOriginal: language != .translation, showTranslation: language != .original)
+  }
+  private var presentationMenu: some View {
+    Menu {
+      Picker("显示语言", selection: languageBinding) {
+        ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) }
+      }
+      Toggle("显示画内字幕", isOn: $subtitlesOnVideo)
+      Picker("位置", selection: $subtitlesAtTop) {
+        Text("下方").tag(false); Text("上方").tag(true)
+      }
+      Menu("字号：\(Int(captionStyle.fontSize)) pt") {
+        Button("增大 2 pt") { fontBinding.wrappedValue = captionStyle.fontSize + 2 }
+          .disabled(captionStyle.fontSize >= RegionVideoCaptionStyle.fontRange.upperBound)
+        Button("缩小 2 pt") { fontBinding.wrappedValue = captionStyle.fontSize - 2 }
+          .disabled(captionStyle.fontSize <= RegionVideoCaptionStyle.fontRange.lowerBound)
+      }
+      Menu("背景不透明度：\(Int((captionStyle.opacity * 100).rounded()))%") {
+        Button("增加 10%") { opacityBinding.wrappedValue = ((captionStyle.opacity * 100).rounded() + 10) / 100 }
+          .disabled(captionStyle.opacity >= 1)
+        Button("减少 10%") { opacityBinding.wrappedValue = ((captionStyle.opacity * 100).rounded() - 10) / 100 }
+          .disabled(captionStyle.opacity <= 0)
+      }
+      Button("恢复默认字幕设置") { resetPresentation() }
+    } label: {
+      Image(systemName: "textformat.size").accessibilityLabel("字幕显示设置")
+    }
+  }
+  private func videoCaptionOverlay(_ caption: RegionVideoCaption) -> some View {
+    let style = captionStyle
+    return VStack(spacing: 3) {
+      if !caption.original.isEmpty {
+        Text(caption.original).font(.system(size: CGFloat(style.originalFontSize), weight: .medium)).lineLimit(2)
+      }
+      if !caption.translated.isEmpty {
+        Text(caption.translated).font(.system(size: CGFloat(style.fontSize), weight: .semibold)).lineLimit(2)
+      }
+    }
+    .multilineTextAlignment(.center)
+    .foregroundStyle(.white)
+    .padding(.horizontal, 10).padding(.vertical, 6)
+    .background(.black.opacity(style.opacity), in: RoundedRectangle(cornerRadius: 8))
+  }
+  // An idle poll must not repeatedly write empty SwiftUI state. Include
+  // evidence-only frames (even when OCR found no text) in the revocation test.
+  private var hasRetainedFrameState: Bool {
+    frameEvidence.pts != nil || evidenceTicket != nil || preview != nil ||
+      !gate.source.isEmpty || !gate.translation.isEmpty
+  }
+  private func invalidateFrameEvidence() {
+    frameEvidence.reset(); evidenceTicket = nil; observeSubtitle(""); preview = nil
+  }
+  private func observeSubtitle(_ text: String) {
+    gate.observe(text)
+    if gate.needsCancellation, let task = translationTask { task.cancel() }
+  }
+  private func launchTranslation(id: UUID, owner: UUID, source: Language?, target: Language) {
+    guard hasFreshFrame, translationTask == nil, let engine, configurationStillAuthorized else { return }
+    let isCloud: Bool
+    if case .cloud = engine { isCloud = true } else { isCloud = false }
+    guard let request = gate.nextVideoRequest(cloud: isCloud, uptime: ProcessInfo.processInfo.systemUptime) else { return }
+    guard let child = MediaWorkerGate.shared.acquireChild(of: owner) else { gate.fail(request); stop(); error = "任务所有权失效，请重新启动 OCR"; return }
+    let configuration = cloud
+    translationTask = Task {
+      defer {
+        if session == id { gate.fail(request) }
+        translationTask = nil; MediaWorkerGate.shared.release(child)
+      }
+      do {
+        try Task.checkCancellation()
+        guard session == id else { return }
+        guard gate.isCurrent(request) else { gate.fail(request); return }
+        guard hasFreshFrame else { invalidateFrameEvidence(); gate.fail(request); return }
+        guard (try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)) == engine else { throw AppError(message: "翻译服务已变化，请重新启动 OCR") }
+        let output: String
+        switch engine {
+        case .apple:
+          guard let source else { throw AppError(message: "原文语言缺失") }
+          output = try await apple.translate(request.source, from: source.id, to: target.id)
+        case .cloud(let provider):
+          guard store.configurationWritable, let configuration, KeyStore.availableKey(provider).map({ configuration.matches(provider: provider, key: $0) }) == true else { throw AppError(message: "云端密钥或翻译偏好已变化，请重新启动 OCR") }
+          output = try await configuration.translate(request.source, from: source?.english ?? "the automatically detected source language", to: target.english) {
+            self.session == id && self.phase == .active && !Task.isCancelled && self.hasFreshFrame && self.gate.isCurrent(request) && self.store.configurationWritable &&
+              KeyStore.availableKey(provider).map({ configuration.matches(provider: provider, key: $0) }) == true &&
+              (try? FeatureTranslationEngine.resolve(self.engineID, providers: self.store.providers, current: self.store.current)) == engine
+          }
+          try Task.checkCancellation()
+          guard store.configurationWritable, KeyStore.availableKey(provider).map({ configuration.matches(provider: provider, key: $0) }) == true else { throw AppError(message: "云端密钥或翻译偏好已变化，请重新启动 OCR") }
+        }
+        try Task.checkCancellation(); guard session == id, gate.isCurrent(request) else { return }
+        guard hasFreshFrame else { invalidateFrameEvidence(); return }
+        guard (try? FeatureTranslationEngine.resolve(engineID, providers: store.providers, current: store.current)) == engine else { throw AppError(message: "翻译服务已变化，请重新启动 OCR") }
+        guard !output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, output.utf8.count <= RegionSubtitleGate.byteLimit else { throw AppError(message: "译文无效，已停止以避免重复请求") }
+        gate.finish(request, output: output)
+      } catch {
+        guard session == id, !Task.isCancelled else { return }
+        if !gate.isCurrent(request) { gate.fail(request); return }
+        if !hasFreshFrame { invalidateFrameEvidence(); gate.fail(request); return }
+        gate.fail(request); stop(); self.error = error.localizedDescription; status = "翻译失败，已停止；不会自动切换引擎"
+      }
+    }
+  }
+  private func stop() {
+    session = UUID(); playbackEpoch?.update(playing: false); playbackEpoch = nil; evidenceTicket = nil; scanItem = nil
+    watchdogTask?.cancel(); watchdogTask = nil; operationWatch.reset()
+    scanTask?.cancel(); translationTask?.cancel()
+    directSource?.detach(); directSource = nil; frameRouteLabel = "兼容取帧"
+    generator?.cancelAllCGImageGeneration(); generator = nil; apple.cancel(); gate.reset(); frameEvidence.reset(); preview = nil; engine = nil; cloud = nil
+  }
+  private func close() {
+    lifecycle.revokeSelection(); importing = false; expandedPlayer = false
+    stop(); openTask?.cancel(); player?.pause(); player?.replaceCurrentItem(with: nil); player = nil; lease = nil; directGeometry = nil
+  }
+}
+
+===== END FILE: LinguaBridge/RegionLiveVideo.swift =====
+
+===== BEGIN FILE: LinguaBridge/RegionNativeCaptureProbe.swift | SHA256: e2c55a0f14da77db30f3b6b18f01e204ef9cd5e77dcf1064c54c4bb7ce8be6a4 | BYTES: 55004 =====
+import Foundation
+
+// Portable state policy for the opt-in iOS 27 migration probe. A request to
+// stop during startup must drain startup before stop; failure never opens a
+// second capture while the first might still be owned by the system.
+struct RegionNativeProbeLifecycle {
+  enum Phase: Equatable { case idle, picking, starting, running, stopping, quarantined }
+  enum StopAction: Equatable { case none, dismissPicker, waitForStart, stopStream }
+  private(set) var phase: Phase = .idle
+  private(set) var ticket: UUID?
+  private(set) var stopPending = false
+  private var terminalObserved = false
+  mutating func begin(_ id: UUID) -> Bool {
+    guard phase == .idle else { return false }
+    phase = .picking; ticket = id; stopPending = false; terminalObserved = false; return true
+  }
+  mutating func selected(_ id: UUID) -> Bool {
+    guard ticket == id, phase == .picking else { return false }
+    phase = .starting; return true
+  }
+  mutating func pickerEnded(_ id: UUID) {
+    guard ticket == id, phase == .picking else { return }; reset()
+  }
+  mutating func requestStop() -> StopAction {
+    switch phase {
+    case .idle, .stopping, .quarantined: return .none
+    case .picking: reset(); return .dismissPicker
+    case .starting: stopPending = true; return .waitForStart
+    case .running: phase = .stopping; return .stopStream
+    }
+  }
+  mutating func startReturned(_ id: UUID, success: Bool) -> StopAction {
+    guard ticket == id, phase == .starting else { return .none }
+    if !success || stopPending { phase = .stopping; return .stopStream }
+    phase = .running; return .none
+  }
+  mutating func stopReturned(_ id: UUID, confirmed: Bool) {
+    guard ticket == id, phase == .stopping else { return }
+    if confirmed || terminalObserved { reset() } else { phase = .quarantined }
+  }
+  mutating func systemEnded(_ id: UUID) {
+    guard ticket == id else { return }
+    switch phase {
+    case .starting: terminalObserved = true; stopPending = true
+    case .stopping: terminalObserved = true // wait for in-flight stop to return
+    case .running, .quarantined: reset()
+    case .idle, .picking: break
+    }
+  }
+  private mutating func reset() { phase = .idle; ticket = nil; stopPending = false; terminalObserved = false }
+}
+
+// Only a user-authorized continuous full-display session may translate in
+// background. A frame gap is sticky: even a fresh frame after suspension
+// cannot silently revive old consent. The policy does not prove OS scheduling.
+struct RegionNativeBackgroundPolicy {
+  static let maximumGap: TimeInterval = 15
+  enum AppState { case active, inactive, background }
+  private(set) var activatedAt: TimeInterval?
+  private(set) var lastFrameAt: TimeInterval?
+  private(set) var gapLost = false
+  mutating func activate(now: TimeInterval) {
+    guard activatedAt == nil, now.isFinite, now >= 0 else { gapLost = true; return }
+    activatedAt = now
+  }
+  mutating func observeFrame(now: TimeInterval) {
+    guard !gapLost, let start = activatedAt else { return }
+    let previous = lastFrameAt ?? start
+    guard now.isFinite, now >= previous, now - previous <= Self.maximumGap else { gapLost = true; return }
+    lastFrameAt = now
+  }
+  func healthy(now: TimeInterval) -> Bool {
+    guard !gapLost, let lastFrameAt, now.isFinite, now >= lastFrameAt else { return false }
+    return now - lastFrameAt <= Self.maximumGap
+  }
+  static func canContinue(requested: Bool, declared: Bool, continuous: Bool, running: Bool, protectedData: Bool, authorized: Bool, healthy: Bool) -> Bool {
+    requested && declared && continuous && running && protectedData && authorized && healthy
+  }
+  static func permits(state: AppState, foregroundAuthorized: Bool, backgroundAuthorized: Bool) -> Bool {
+    switch state {
+    case .active: return foregroundAuthorized
+    case .inactive: return false
+    case .background: return foregroundAuthorized && backgroundAuthorized
+    }
+  }
+}
+
+// Opt-in native PiP may survive loss of foreground only after the system
+// confirms that PiP is active and the independently authorized capture is healthy.
+// This grants no extra background execution and admits no extra network work.
+enum RegionNativePiPPolicy {
+  static func canKeep(foreground: Bool, sessionAllowed: Bool, backgroundGranted: Bool, systemActive: Bool) -> Bool {
+    sessionAllowed && (foreground || (backgroundGranted && systemActive))
+  }
+}
+
+// A one-shot, in-memory handoff. This path remains foreground-only.
+// A cancellation invalidates publication immediately but does not free a native
+// translation slot until its matching completion actually returns.
+struct RegionNativeTranslationCue: Equatable {
+  let id = UUID()
+  let sessionID: UUID
+  let pair: RegionDynamicApplePair
+  let source: String
+  let capturedAt: TimeInterval
+  func fresh(now: TimeInterval) -> Bool {
+    now.isFinite && capturedAt.isFinite && capturedAt >= 0 && now >= capturedAt && now - capturedAt <= RegionNativeOCRPolicy.maxAge
+  }
+}
+struct RegionNativeTranslationGate {
+  static let timeout: TimeInterval = 10
+  struct Work: Equatable { let cue: RegionNativeTranslationCue; let startedAt: TimeInterval }
+  private(set) var pending: RegionNativeTranslationCue?
+  private(set) var running: Work?
+  private var authorized = false
+  private var consumedSession: UUID?
+  mutating func offer(_ cue: RegionNativeTranslationCue, sessionID: UUID, now: TimeInterval) -> Bool {
+    guard pending == nil, running == nil, consumedSession != sessionID, cue.sessionID == sessionID, cue.fresh(now: now),
+      RegionDynamicAppleText.source(cue.source) == cue.source else { return false }
+    consumedSession = sessionID; pending = cue; return true
+  }
+  mutating func begin(stopped: Bool, drained: Bool, foreground: Bool, now: TimeInterval) -> Work? {
+    guard running == nil, let pending else { return nil }
+    self.pending = nil // an attempt is consumed, never replayed
+    guard stopped, drained, foreground, pending.fresh(now: now) else { return nil }
+    let work = Work(cue: pending, startedAt: now); running = work; authorized = true; return work
+  }
+  func permits(_ work: Work, foreground: Bool, now: TimeInterval) -> Bool {
+    authorized && running == work && foreground && now.isFinite && now >= work.startedAt && now - work.startedAt < Self.timeout
+  }
+  mutating func cancel() { pending = nil; authorized = false }
+  mutating func finish(_ work: Work, output: String?, foreground: Bool, now: TimeInterval) -> String? {
+    guard running == work else { return nil }
+    let allowed = permits(work, foreground: foreground, now: now)
+    running = nil; authorized = false
+    guard allowed, let output, output.utf8.prefix(4097).count <= 4096 else { return nil }
+    let value = RegionFrameStability.normalized(output)
+    guard !value.isEmpty, RegionDynamicAppleText.hasCJK(value), !RegionOverlayGuard.containsMarker(value) else { return nil }
+    return value
+  }
+}
+
+// Latest-only continuous translation: at most one running call, no pending
+// backlog, one attempt per stable producer cue. Same cue may refresh its age,
+// but cannot change source or language. Cancellation never frees a running slot.
+struct RegionNativeLiveCue: Equatable {
+  let id: UUID
+  let sessionID: UUID
+  let pair: RegionDynamicApplePair
+  let source: String
+  let capturedAt: TimeInterval
+  func fresh(now: TimeInterval) -> Bool {
+    now.isFinite && capturedAt.isFinite && capturedAt >= 0 && now >= capturedAt && now - capturedAt <= RegionNativeOCRPolicy.maxAge
+  }
+  func matches(_ other: Self) -> Bool {
+    id == other.id && sessionID == other.sessionID && pair == other.pair && source == other.source
+  }
+}
+struct RegionNativeLiveGate {
+  static let timeout: TimeInterval = 10
+  struct Work: Equatable { let id = UUID(); let cue: RegionNativeLiveCue; let startedAt: TimeInterval }
+  private(set) var running: Work?
+  private(set) var caption: (cue: RegionNativeLiveCue, text: String)?
+  private var sessionID: UUID?
+  private var lastAttempt: UUID?
+  private var revokedWork = false
+  private var admission = RegionDynamicReusePolicy()
+  mutating func activate(_ id: UUID) -> Bool {
+    guard running == nil, sessionID == nil else { return false }
+    sessionID = id; lastAttempt = nil; caption = nil; revokedWork = false; admission = .init(); return true
+  }
+  mutating func revoke() {
+    sessionID = nil; caption = nil; revokedWork = true
+  }
+  func valid(_ cue: RegionNativeLiveCue?, foreground: Bool, now: TimeInterval) -> RegionNativeLiveCue? {
+    guard foreground, let cue, cue.sessionID == sessionID, cue.fresh(now: now),
+      RegionDynamicAppleText.source(cue.source) == cue.source else { return nil }
+    return cue
+  }
+  mutating func observe(_ cue: RegionNativeLiveCue?, foreground: Bool, now: TimeInterval) {
+    let current = valid(cue, foreground: foreground, now: now)
+    if let caption, current.map({ caption.cue.matches($0) }) != true { self.caption = nil }
+    if let running, current.map({ running.cue.matches($0) }) != true || now < running.startedAt || now - running.startedAt >= Self.timeout { revokedWork = true }
+  }
+  mutating func begin(_ cue: RegionNativeLiveCue?, foreground: Bool, now: TimeInterval, cloud: Bool = false) -> Work? {
+    observe(cue, foreground: foreground, now: now)
+    guard running == nil, let current = valid(cue, foreground: foreground, now: now), lastAttempt != current.id, admission.admit(cloud: cloud, now: now) else { return nil }
+    lastAttempt = current.id; revokedWork = false
+    let work = Work(cue: current, startedAt: now); running = work; return work
+  }
+  func permits(_ work: Work, current: RegionNativeLiveCue?, foreground: Bool, now: TimeInterval) -> Bool {
+    guard !revokedWork, running == work, let current = valid(current, foreground: foreground, now: now), work.cue.matches(current),
+      now >= work.startedAt, now - work.startedAt < Self.timeout else { return false }
+    return true
+  }
+  // Read the latest producer cue at render time, not the last @Published
+  // string. Same text from a different cue/session cannot lease old pixels.
+  func renderCue(current: RegionNativeLiveCue?, session: UUID, renderer: UUID, allowed: Bool, now: TimeInterval) -> RegionLiveRenderCue? {
+    guard sessionID == session, let current = valid(current, foreground: allowed, now: now),
+      let caption, caption.cue.matches(current),
+      RegionDynamicAppleText.target(caption.text) == caption.text else { return nil }
+    return .init(run: .init(sessionID: session, segmentID: session), generation: session,
+      rendererID: renderer, cueID: current.id, text: caption.text)
+  }
+  @discardableResult mutating func finish(_ work: Work, current: RegionNativeLiveCue?, output: String?, foreground: Bool, now: TimeInterval) -> String? {
+    guard running == work else { return nil }
+    observe(current, foreground: foreground, now: now)
+    let allowed = permits(work, current: current, foreground: foreground, now: now)
+    running = nil; revokedWork = false
+    guard allowed, let output, output.utf8.prefix(4097).count <= 4096,
+      let text = RegionDynamicAppleText.target(output), let current else { return nil }
+    caption = (current, text); return text
+  }
+}
+
+// Local OCR. The default diagnostic remains status-only; an explicitly
+// enabled one-shot handoff can take one stable cue, atomically revoking OCR.
+struct RegionNativeOCRPolicy {
+  static let interval: TimeInterval = 0.75
+  static let maxAge: TimeInterval = 4
+  private(set) var active = false
+  private(set) var inFlight: UUID?
+  private var lastStart: TimeInterval?
+  private var lastPTS: TimeInterval?
+  private var stability = RegionFrameStability()
+  private var stableAt: TimeInterval?
+  private var stableSource: String?
+  private let translationAllowed: Bool
+  init(translationAllowed: Bool = false) { self.translationAllowed = translationAllowed }
+  private(set) var completed = 0
+  private(set) var rejected = 0
+  mutating func activate() { active = true }
+  mutating func revoke() { active = false; stability.reset(); stableAt = nil; stableSource = nil }
+  mutating func rejectFrame() { stability.reset(); stableAt = nil; stableSource = nil; rejected = min(rejected + 1, 1_000_000) }
+  mutating func reserve(now: TimeInterval, pts: TimeInterval) -> UUID? {
+    guard active, inFlight == nil else { return nil }
+    guard now.isFinite, now >= 0, pts.isFinite, pts >= 0,
+      lastStart.map({ now >= $0 }) ?? true, lastPTS.map({ pts > $0 }) ?? true else { rejectFrame(); return nil }
+    guard lastStart.map({ now - $0 >= Self.interval }) ?? true else { return nil }
+    let ticket = UUID(); inFlight = ticket; lastStart = now; lastPTS = pts; return ticket
+  }
+  mutating func finish(_ ticket: UUID, text: String?, now: TimeInterval) {
+    guard inFlight == ticket else { return }; inFlight = nil
+    guard active, let start = lastStart, let pts = lastPTS, now.isFinite, now >= start,
+      now - start <= Self.maxAge, let text else { rejectFrame(); return }
+    completed = min(completed + 1, 1_000_000)
+    stableAt = stability.observe(text: text, time: start, pts: pts) == nil ? nil : start
+    stableSource = translationAllowed && stableAt != nil ? RegionDynamicAppleText.source(text) : nil
+  }
+  func stable(now: TimeInterval) -> Bool {
+    active && now.isFinite && stableAt.map { now >= $0 && now - $0 <= Self.maxAge } == true
+  }
+  func liveCue(sessionID: UUID, pair: RegionDynamicApplePair, now: TimeInterval) -> RegionNativeLiveCue? {
+    guard translationAllowed, stable(now: now), let source = stableSource, let at = stableAt, let id = stability.cueID else { return nil }
+    return .init(id: id, sessionID: sessionID, pair: pair, source: source, capturedAt: at)
+  }
+  mutating func takeTranslation(sessionID: UUID, pair: RegionDynamicApplePair, now: TimeInterval) -> RegionNativeTranslationCue? {
+    guard translationAllowed, inFlight == nil, stable(now: now), let source = stableSource, let at = stableAt else { return nil }
+    let cue = RegionNativeTranslationCue(sessionID: sessionID, pair: pair, source: source, capturedAt: at)
+    revoke() // once consumed, neither another frame nor another take can authorize text
+    return cue
+  }
+  // Only an unambiguous full-raster rectangle is admitted. No guessed scaling,
+  // letterbox offsets or orientation inference from aspect ratio.
+  static func crop(config: RegionCaptureConfig, width: Int, height: Int, bytes: Int,
+                   contentRect: CGRect, orientation: UInt32) -> CGRect? {
+    guard RegionBroadcastRasterBudget.allows(width: width, height: height, dataSize: bytes),
+      (1...8).contains(orientation), contentRect == CGRect(x: 0, y: 0, width: width, height: height) else { return nil }
+    let swap = orientation >= 5
+    return RegionCaptureGeometry.crop(config: config, extent: CGRect(x: 0, y: 0,
+      width: swap ? height : width, height: swap ? width : height))
+  }
+}
+
+// Full-display capture is an iOS device API, not a simulator capture backend.
+// The simulator still builds the entire experimental app and portable policies;
+// only the unavailable platform integration is excluded. Device builds must
+// fail if the required framework cannot be imported.
+enum RegionNativeCaptureAdmission {
+  static func permits(microphoneEnabled: Bool, cameraEnabled: Bool) -> Bool {
+    !microphoneEnabled && !cameraEnabled
+  }
+}
+
+#if os(iOS) && !targetEnvironment(simulator) && LINGUABRIDGE_SCK_PROBE && !canImport(ScreenCaptureKit)
+#error("The experimental native capture probe requires the iOS 27 device SDK with ScreenCaptureKit.")
+#endif
+#if os(iOS) && !targetEnvironment(simulator) && canImport(ScreenCaptureKit) && LINGUABRIDGE_SCK_PROBE
+import ScreenCaptureKit
+import CoreMedia
+import CoreVideo
+import CoreImage
+import ImageIO
+import Vision
+import SwiftUI
+import UIKit
+import Translation
+import Combine
+
+// Frame count is default. Explicit OCR opt-in uses local synchronous Vision;
+// no pixels, audio, disk output or network leaves the callback. Explicit
+// translation opt-in supplies stable cues to the host, never to the network
+// from the frame callback itself.
+@available(iOS 27.0, *)
+private final class RegionNativeProbeCallbacks: NSObject, SCContentSharingPickerObserver, SCStreamOutput, SCStreamDelegate {
+  let id: UUID
+  weak var owner: RegionNativeCaptureProbe?
+  private let lock = NSLock()
+  private var frames = 0
+  private var enabled = true
+  private var unexpectedTermination = false
+  private var policy: RegionNativeOCRPolicy
+  private var backgroundHealth = RegionNativeBackgroundPolicy()
+  private let config: RegionCaptureConfig?
+  private let translationPair: RegionDynamicApplePair?
+  private let continuous: Bool
+  init(id: UUID, owner: RegionNativeCaptureProbe, config: RegionCaptureConfig?, translationPair: RegionDynamicApplePair?, continuous: Bool) {
+    self.continuous = continuous
+    self.id = id; self.owner = owner; self.config = config; self.translationPair = translationPair
+    policy = .init(translationAllowed: translationPair != nil)
+  }
+  func takeTranslation() -> RegionNativeTranslationCue? {
+    lock.lock(); defer { lock.unlock() }
+    guard enabled, !continuous, let translationPair, let cue = policy.takeTranslation(sessionID: id, pair: translationPair,
+      now: ProcessInfo.processInfo.systemUptime) else { return nil }
+    enabled = false; return cue
+  }
+  func liveCue() -> RegionNativeLiveCue? {
+    lock.lock(); defer { lock.unlock() }
+    guard enabled, continuous, let translationPair else { return nil }
+    return policy.liveCue(sessionID: id, pair: translationPair, now: ProcessInfo.processInfo.systemUptime)
+  }
+  var ocrLandscape: Bool? { config?.landscape }
+  func activateOCR() {
+    lock.lock(); defer { lock.unlock() }
+    if enabled { policy.activate(); backgroundHealth.activate(now: ProcessInfo.processInfo.systemUptime) }
+  }
+  func backgroundHealthy(now: TimeInterval) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return enabled && backgroundHealth.healthy(now: now)
+  }
+  func diagnostics() -> (Int, Int, Bool) {
+    lock.lock(); defer { lock.unlock() }
+    return (policy.completed, policy.rejected, policy.stable(now: ProcessInfo.processInfo.systemUptime))
+  }
+  func count() -> Int { lock.lock(); defer { lock.unlock() }; return frames }
+  func revoke() { lock.lock(); enabled = false; policy.revoke(); lock.unlock() }
+  private func invalidate() { lock.lock(); unexpectedTermination = true; enabled = false; policy.revoke(); lock.unlock() }
+  func handoffInvalidated() -> Bool { lock.lock(); defer { lock.unlock() }; return unexpectedTermination }
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didCancelFor stream: SCStream?) {
+    Task { @MainActor [weak self] in guard let self else { return }; self.owner?.pickerEnded(self.id) }
+  }
+  func contentSharingPickerStartDidFailWithError(_ error: Error) {
+    Task { @MainActor [weak self] in guard let self else { return }; self.owner?.pickerEnded(self.id) }
+  }
+  func contentSharingPicker(_ picker: SCContentSharingPicker, didUpdateWith filter: SCContentFilter, for stream: SCStream?) {
+    // Never adopt changes for an already active stream. Revoke on the callback
+    // thread before the MainActor can process the selection change.
+    if stream != nil { invalidate() }
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      if stream == nil { self.owner?.selected(self.id, filter: filter) }
+      else { self.owner?.selectionChanged(self.id) }
+    }
+  }
+  func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .screen, CMSampleBufferIsValid(sampleBuffer), let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+    lock.lock()
+    if enabled { frames = min(frames + 1, 1_000_000) }
+    guard enabled, let config, policy.active else { lock.unlock(); return }
+    let now = ProcessInfo.processInfo.systemUptime
+    backgroundHealth.observeFrame(now: now)
+    let pts = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+    // Only complete frames with a full-raster content rectangle and explicit
+    // ImageIO orientation are admitted. Do not reinterpret undocumented SCK
+    // orientation numeric values as EXIF orientation. Device validation pending.
+    guard let metadata = (CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]])?.first,
+      let rawStatus = metadata[.status] as? Int, SCFrameStatus(rawValue: rawStatus) == .complete,
+      let rectDictionary = metadata[.contentRect] as? NSDictionary,
+      let rect = CGRect(dictionaryRepresentation: rectDictionary as CFDictionary),
+      let rawOrientation = CMGetAttachment(sampleBuffer, key: kCGImagePropertyOrientation, attachmentModeOut: nil) as? NSNumber,
+      rawOrientation.doubleValue.isFinite, (1...8).contains(rawOrientation.intValue),
+      rawOrientation.doubleValue == Double(rawOrientation.intValue),
+      let orientation = CGImagePropertyOrientation(rawValue: rawOrientation.uint32Value),
+      let crop = RegionNativeOCRPolicy.crop(config: config, width: CVPixelBufferGetWidth(buffer), height: CVPixelBufferGetHeight(buffer),
+        bytes: CVPixelBufferGetDataSize(buffer), contentRect: rect, orientation: orientation.rawValue) else {
+      policy.rejectFrame(); lock.unlock(); return
+    }
+    guard let ticket = policy.reserve(now: now, pts: pts) else { lock.unlock(); return }
+    lock.unlock()
+    // Run synchronously on the existing serial output queue; never enqueue or
+    // retain a pixel buffer. Revocation does not release a running request early.
+    let text: String? = autoreleasepool {
+      let image = CIImage(cvPixelBuffer: buffer).oriented(orientation).cropped(to: crop)
+        .transformed(by: CGAffineTransform(translationX: -crop.minX, y: -crop.minY))
+      let scale = min(1, 1280 / max(crop.width, crop.height))
+      let reduced = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      let request = VNRecognizeTextRequest()
+      let plan = RegionOCRLanguagePlan.resolve(for: config) { level in
+        request.recognitionLevel = level == .fast ? .fast : .accurate
+        return try? request.supportedRecognitionLanguages()
+      }
+      guard let plan else { return nil }
+      request.usesLanguageCorrection = true
+      switch plan {
+      case .automatic: request.recognitionLevel = .fast; request.automaticallyDetectsLanguage = true
+      case .fast(let code): request.recognitionLevel = .fast; request.recognitionLanguages = [code]
+      case .accurate(let code): request.recognitionLevel = .accurate; request.recognitionLanguages = [code]
+      case .bilingual: return nil // not a translation or PiP session
+      }
+      if !request.automaticallyDetectsLanguage {
+        guard let supported = try? request.supportedRecognitionLanguages(),
+          request.recognitionLanguages.allSatisfy({ supported.contains($0) }) else { return nil }
+      }
+      do {
+        try VNImageRequestHandler(ciImage: reduced, orientation: .up, options: [:]).perform([request])
+        guard let observations = request.results else { return nil }
+        return RegionOCRTextCollector.collect(count: observations.count, requireComplete: true,
+          candidate: { observations[$0].topCandidates(1).first?.string })
+      } catch { return nil }
+    }
+    lock.lock(); policy.finish(ticket, text: text, now: ProcessInfo.processInfo.systemUptime); lock.unlock()
+  }
+  func stream(_ stream: SCStream, didStopWithError error: Error) {
+    invalidate()
+    Task { @MainActor [weak self] in guard let self else { return }; self.owner?.systemEnded(self.id, stream: stream) }
+  }
+}
+
+@available(iOS 27.0, *)
+@MainActor final class RegionNativeCaptureProbe: ObservableObject {
+  static let shared = RegionNativeCaptureProbe()
+  @Published private(set) var lifecycle = RegionNativeProbeLifecycle()
+  @Published private(set) var status = "尚未启动"
+  @Published private(set) var frames = 0
+  @Published private(set) var ocrCompleted = 0
+  @Published private(set) var ocrRejected = 0
+  @Published private(set) var stableCue = false
+  @Published private var drainingOCR = false
+  private var callbacks: RegionNativeProbeCallbacks?
+  private var stream: SCStream?
+  private var pickerTimeout: Task<Void, Never>?
+  private var savedPickerConfiguration: SCContentSharingPickerConfiguration?
+  private var pickerWasActive = false
+  private var releaseLease: (() -> Void)?
+  private var mediaRoot: UUID?
+  private var handoff = RegionNativeTranslationGate()
+  private var liveGate = RegionNativeLiveGate()
+  private var liveTask: Task<Void, Never>?
+  @Published private(set) var liveCaption = ""
+  @Published private(set) var liveMessage = ""
+  private var continuous = false
+  private var backgroundRequested = false
+  private var backgroundEntered = false
+  private var pollTask: Task<Void, Never>?
+  private var appleStillAuthorized: (@MainActor @Sendable (RegionDynamicApplePair) -> Bool)?
+  private var activePair: RegionDynamicApplePair?
+  var polling: Bool { pollTask != nil }
+  static var backgroundModeAvailable: Bool {
+    (Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String])?.contains("screen-capture") == true &&
+      Bundle.main.object(forInfoDictionaryKey: "LinguaBridgeExperimentalScreenBackground") as? Bool == true
+  }
+  private var cloudAuthorization: RegionDynamicCloudAuthorization?
+  private var cloudStillAuthorized: (@MainActor @Sendable (RegionDynamicCloudAuthorization) -> Bool)?
+  private var translationTask: Task<Void, Never>?
+  @Published private(set) var translatedCue = ""
+  private var translationExpires: TimeInterval?
+  private let sampleQueue = DispatchQueue(label: "linguabridge.sck.probe.frames")
+  var busy: Bool { lifecycle.phase != .idle || drainingOCR || translationTask != nil || liveTask != nil }
+  func begin(ocrConfig: RegionCaptureConfig?, translationPair: RegionDynamicApplePair? = nil, continuous: Bool = false, cloud: RegionDynamicCloudAuthorization? = nil,
+    cloudStillAuthorized: (@MainActor @Sendable (RegionDynamicCloudAuthorization) -> Bool)? = nil,
+    allowBackground: Bool = false, appleStillAuthorized: (@MainActor @Sendable (RegionDynamicApplePair) -> Bool)? = nil, acquireLease: () -> (root: UUID, release: () -> Void)?) {
+    guard UIApplication.shared.applicationState == .active, !busy else { return }
+    guard ocrConfig.map({ $0.valid && $0.isOCRDiagnostic && !$0.isAppleDynamicDiagnostic && !$0.isFixtureDiagnostic }) ?? true else { status = "OCR 配置无效"; return }
+    guard translationPair.map({ ocrConfig?.language == $0.source.rawValue }) ?? true else { status = "Apple 语言组合不匹配"; return }
+    guard !continuous || (translationPair != nil && ocrConfig != nil) else { status = "连续翻译配置无效"; return }
+    guard !allowBackground || (Self.backgroundModeAvailable && continuous && UIApplication.shared.isProtectedDataAvailable) else {
+      status = "后台实验不可用或未授权连续翻译"; return
+    }
+    if allowBackground, cloud == nil {
+      guard let translationPair, appleStillAuthorized?(translationPair) == true else { status = "离线翻译配置已变化"; return }
+    }
+    if let cloud {
+      guard continuous, let translationPair,
+        cloud.binds(sessionID: cloud.sessionID, sourceID: translationPair.source.rawValue, targetID: translationPair.target.rawValue),
+        cloudStillAuthorized?(cloud) == true else { status = "在线翻译授权无效，请重新确认"; return }
+    }
+    clearTranslation()
+    let picker = SCContentSharingPicker.shared
+    guard picker.isAvailable else { status = "系统采集选择器不可用"; return }
+    guard let lease = acquireLease() else { status = "其他采集或媒体任务仍在运行"; return }
+    let id = cloud?.sessionID ?? UUID(); guard lifecycle.begin(id) else { lease.release(); return }
+    mediaRoot = lease.root; releaseLease = lease.release
+    self.continuous = continuous
+    backgroundRequested = allowBackground; backgroundEntered = false
+    activePair = translationPair; self.appleStillAuthorized = appleStillAuthorized
+    cloudAuthorization = cloud; self.cloudStillAuthorized = cloudStillAuthorized
+    if continuous, !liveGate.activate(id) { _ = lifecycle.requestStop(); releaseOwnership(); return }
+    frames = 0; ocrCompleted = 0; ocrRejected = 0; stableCue = false; status = "等待系统授权"
+    let observer = RegionNativeProbeCallbacks(id: id, owner: self, config: ocrConfig, translationPair: translationPair, continuous: continuous); callbacks = observer
+    savedPickerConfiguration = picker.defaultConfiguration; pickerWasActive = picker.isActive
+    // On iOS, present() is the system full-display picker. The desktop
+    // mode/count properties are unavailable. The lifecycle and media lease
+    // above enforce one stream; an update to an active stream revokes consent.
+    var config = SCContentSharingPickerConfiguration()
+    config.showsCameraControl = false; config.showsMicrophoneControl = false
+    picker.defaultConfiguration = config
+    picker.add(observer); picker.isActive = true; picker.present()
+    pickerTimeout = Task { [weak self] in
+      do { try await Task.sleep(nanoseconds: 120_000_000_000) } catch { return }
+      guard let self, self.lifecycle.ticket == id, self.lifecycle.phase == .picking else { return }
+      self.stop()
+    }
+  }
+  fileprivate func pickerEnded(_ id: UUID) {
+    guard lifecycle.ticket == id, lifecycle.phase == .picking else { return }
+    lifecycle.pickerEnded(id); cleanupPicker(); callbacks = nil; releaseOwnership(); status = "未授权或已取消"
+  }
+  fileprivate func selectionChanged(_ id: UUID) {
+    if handoff.pending?.sessionID == id || handoff.running?.cue.sessionID == id { clearTranslation() }
+    guard lifecycle.ticket == id else { return }; stop()
+  }
+  fileprivate func selected(_ id: UUID, filter: SCContentFilter) {
+    guard lifecycle.ticket == id, lifecycle.phase == .picking else { return }
+    // The system picker may briefly inactivate the scene. Never start in background.
+    guard UIApplication.shared.applicationState != .background, let callbacks else { stop(); return }
+    // The iOS picker returns the actual consent flags. Reject unexpected
+    // camera/microphone selection before any stream or output is created.
+    guard RegionNativeCaptureAdmission.permits(microphoneEnabled: filter.isMicrophoneEnabled,
+      cameraEnabled: filter.isCameraEnabled) else {
+      stop(); status = "选择包含麦克风或摄像头，已取消采集"; return
+    }
+    guard lifecycle.selected(id) else { return }
+    pickerTimeout?.cancel(); pickerTimeout = nil
+    let config = SCStreamConfiguration()
+    config.capturesAudio = false
+    // The count-only probe keeps its original geometry. For OCR, request the
+    // calibrated orientation; actual metadata must still pass the strict gate.
+    if let ocr = callbacks.ocrLandscape {
+      config.width = ocr ? 1280 : 720; config.height = ocr ? 720 : 1280
+    } else { config.width = 720; config.height = 720 }
+    // iOS controls delivery rate/queue depth. Keep the existing serial
+    // sample queue, raster budget, single in-flight OCR and 0.75 s admission
+    // interval instead of using unavailable desktop stream properties.
+    let candidate = SCStream(filter: filter, configuration: config, delegate: callbacks)
+    do { try candidate.addStreamOutput(callbacks, type: .screen, sampleHandlerQueue: sampleQueue) }
+    catch { _ = lifecycle.startReturned(id, success: false); lifecycle.stopReturned(id, confirmed: true); cleanupPicker(); self.callbacks = nil; releaseOwnership(); status = "无法注册屏幕帧输出"; return }
+    stream = candidate; status = "正在建立原生采集"
+    Task {
+      var success = false
+      do { try await candidate.startCapture(); success = true } catch { }
+      guard lifecycle.ticket == id, stream === candidate else { return }
+      let action = lifecycle.startReturned(id, success: success)
+      if action == .stopStream { retire(candidate, id: id) }
+      else if lifecycle.phase == .running {
+        callbacks.activateOCR()
+        status = continuous ? (backgroundRequested ? "原生采集运行中（后台连续实验已授权）" : (cloudAuthorization == nil ? "原生采集运行中（前台连续离线实验）" : "原生采集运行中（前台连续在线实验）")) : "原生采集运行中（本机诊断）"
+        if continuous { startPolling(id: id) }
+        if UIApplication.shared.applicationState == .background { sceneBackgrounded() }
+      }
+    }
+  }
+  func stopAndTranslate() {
+    guard !continuous, UIApplication.shared.applicationState == .active, lifecycle.phase == .running,
+      let id = lifecycle.ticket, let callbacks, let cue = callbacks.takeTranslation() else {
+      status = "暂时没有可交接的稳定文字；请重试或停止采集"; return
+    }
+    // A take already revoked capture; retire even if its cue has just expired.
+    if !handoff.offer(cue, sessionID: id, now: ProcessInfo.processInfo.systemUptime) { handoff.cancel() }
+    requestCaptureStop()
+  }
+  private func clearTranslation() {
+    handoff.cancel(); translationTask?.cancel(); translatedCue = ""; translationExpires = nil
+    liveGate.revoke(); liveTask?.cancel(); liveCaption = ""; liveMessage = ""
+  }
+  func stop() {
+    pollTask?.cancel(); pollTask = nil
+    backgroundRequested = false; backgroundEntered = false
+    clearTranslation()
+    requestCaptureStop()
+  }
+  private func requestCaptureStop() {
+    stableCue = false
+    let id = lifecycle.ticket
+    let action = lifecycle.requestStop()
+    switch action {
+    case .dismissPicker: cleanupPicker(); callbacks?.revoke(); callbacks = nil; releaseOwnership(); status = "已取消"
+    case .waitForStart: callbacks?.revoke(); status = "正在等待启动退出"
+    case .stopStream: if let stream, let id { retire(stream, id: id) }
+    case .none: break
+    }
+  }
+  private func retire(_ candidate: SCStream, id: UUID) {
+    callbacks?.revoke(); status = "正在停止原生采集"
+    Task {
+      var confirmed = false
+      do { try await candidate.stopCapture(); confirmed = true } catch { }
+      guard lifecycle.ticket == id, stream === candidate else { return }
+      if !confirmed { clearTranslation() }
+      lifecycle.stopReturned(id, confirmed: confirmed)
+      if lifecycle.phase == .idle { clearStream(finalStatus: "原生采集已停止") }
+      else { status = "系统未确认停止；请从系统录屏入口结束，必要时重启 App" }
+    }
+  }
+  fileprivate func systemEnded(_ id: UUID, stream candidate: SCStream) {
+    if handoff.pending?.sessionID == id || handoff.running?.cue.sessionID == id { clearTranslation() }
+    guard lifecycle.ticket == id, stream === candidate else { return }
+    clearTranslation() // abnormal terminal callback cannot authorize the pending cue
+    // A terminal callback during start must not race a second start operation.
+    lifecycle.systemEnded(id)
+    if lifecycle.phase == .idle { clearStream(finalStatus: "系统已结束采集") }
+  }
+  // Model-owned loop, not tied to SwiftUI view task lifetime. iOS may still
+  // suspend execution; this cannot grant background time on its own.
+  private func startPolling(id: UUID) {
+    pollTask?.cancel()
+    pollTask = Task { @MainActor [weak self] in
+      while !Task.isCancelled {
+        guard let self, self.lifecycle.ticket == id, self.lifecycle.phase == .running else { return }
+        self.refreshCount()
+        do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+      }
+    }
+  }
+  private func backgroundCanContinue(now: TimeInterval) -> Bool {
+    RegionNativeBackgroundPolicy.canContinue(requested: backgroundRequested, declared: Self.backgroundModeAvailable,
+      continuous: continuous, running: lifecycle.phase == .running, protectedData: UIApplication.shared.isProtectedDataAvailable,
+      authorized: liveEngineAuthorized, healthy: callbacks?.backgroundHealthy(now: now) == true)
+  }
+  func sceneBackgrounded() {
+    guard backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime) else { stop(); return }
+    backgroundEntered = true
+    status = "后台连续翻译实验运行中；可从系统采集入口停止"
+  }
+  func refreshCount() {
+    let now = ProcessInfo.processInfo.systemUptime
+    if UIApplication.shared.applicationState == .background && lifecycle.phase == .running && !backgroundEntered {
+      sceneBackgrounded()
+    }
+    if backgroundEntered && !backgroundCanContinue(now: now) {
+      stop(); status = "后台采集授权、设备保护或视频帧连续性失效；请重新开始"; return
+    }
+    if backgroundRequested && !UIApplication.shared.isProtectedDataAvailable {
+      stop(); status = "设备保护状态不可用，已停止采集"; return
+    }
+    if let expires = translationExpires, UIApplication.shared.applicationState != .active || !now.isFinite || now >= expires || now < expires - 20 {
+      translatedCue = ""; translationExpires = nil
+    }
+    if let pending = handoff.pending, !pending.fresh(now: now) || UIApplication.shared.applicationState != .active { handoff.cancel() }
+    if let work = handoff.running, !handoff.permits(work, foreground: UIApplication.shared.applicationState == .active, now: now) {
+      handoff.cancel(); translationTask?.cancel(); status = "翻译已取消或超时，等待系统任务退出"
+    }
+    if let callbacks {
+      frames = callbacks.count(); let result = callbacks.diagnostics()
+      ocrCompleted = result.0; ocrRejected = result.1; stableCue = lifecycle.phase == .running && result.2
+    } else { stableCue = false }
+    refreshLive()
+  }
+  private var liveEngineAuthorized: Bool {
+    guard let cloudAuthorization else {
+      if let activePair, let appleStillAuthorized { return appleStillAuthorized(activePair) }
+      return !backgroundRequested
+    }
+    return lifecycle.ticket == cloudAuthorization.sessionID && cloudStillAuthorized?(cloudAuthorization) == true
+  }
+  // The portable live gate's legacy `foreground` parameter represents
+  // execution authorization, not a way to bypass foreground-only one-shot work.
+  private var liveExecutionAllowed: Bool {
+    let state: RegionNativeBackgroundPolicy.AppState
+    switch UIApplication.shared.applicationState {
+    case .active: state = .active
+    case .background: state = .background
+    default: state = .inactive
+    }
+    let now = ProcessInfo.processInfo.systemUptime
+    let ready = lifecycle.phase == .running && continuous && liveEngineAuthorized &&
+      (!backgroundRequested || UIApplication.shared.isProtectedDataAvailable) &&
+      (!backgroundEntered || backgroundCanContinue(now: now))
+    return RegionNativeBackgroundPolicy.permits(state: state, foregroundAuthorized: ready,
+      backgroundAuthorized: backgroundEntered && backgroundCanContinue(now: now))
+  }
+  // Only the already-authorized continuous background session owns a
+  // renderer child. The renderer never starts another translation request.
+  private func pipSessionAllowed(session: UUID, root: UUID) -> Bool {
+    lifecycle.ticket == session && mediaRoot == root && MediaWorkerGate.shared.owns(root) &&
+      backgroundCanContinue(now: ProcessInfo.processInfo.systemUptime)
+  }
+  func nativePiPInput() -> RegionLivePiPInput? {
+    guard backgroundRequested, continuous, lifecycle.phase == .running,
+      let session = lifecycle.ticket, let root = mediaRoot else { return nil }
+    return .init(root: root, allowed: { [weak self] in
+      self?.pipSessionAllowed(session: session, root: root) == true
+    }, cue: { [weak self] in
+      guard let self, self.pipSessionAllowed(session: session, root: root) else { return nil }
+      return self.liveGate.renderCue(current: self.callbacks?.liveCue(), session: session, renderer: root,
+        allowed: self.liveExecutionAllowed, now: ProcessInfo.processInfo.systemUptime)
+    }, backgroundAllowed: { [weak self] in
+      self?.pipSessionAllowed(session: session, root: root) == true
+    }, onClose: { [weak self] in
+      guard let self, self.lifecycle.ticket == session, self.mediaRoot == root else { return }
+      self.stop() // closing the experimental renderer also revokes capture/cloud consent
+    })
+  }
+  private func refreshLive() {
+    guard continuous else { return }
+    if lifecycle.phase == .running && !liveEngineAuthorized {
+      stop(); status = "翻译配置或授权已变化，正在停止采集；已发送请求可能计费"; return
+    }
+    let current = callbacks?.liveCue()
+    let now = ProcessInfo.processInfo.systemUptime
+    liveGate.observe(current, foreground: liveExecutionAllowed, now: now)
+    liveCaption = liveGate.caption?.text ?? ""
+    if let work = liveGate.running, !liveGate.permits(work, current: current, foreground: liveExecutionAllowed, now: now) {
+      liveTask?.cancel()
+    }
+    guard liveTask == nil, let work = liveGate.begin(current, foreground: liveExecutionAllowed, now: now, cloud: cloudAuthorization != nil) else { return }
+    translateLive(work)
+  }
+  private func livePermits(_ work: RegionNativeLiveGate.Work) -> Bool {
+    liveGate.permits(work, current: callbacks?.liveCue(), foreground: liveExecutionAllowed, now: ProcessInfo.processInfo.systemUptime)
+  }
+  private func translateLive(_ work: RegionNativeLiveGate.Work) {
+    liveMessage = "正在翻译最新稳定文字"
+    liveTask = Task { @MainActor in
+      defer { liveTask = nil; if lifecycle.phase == .idle && !drainingOCR { releaseOwnership() } }
+      var output: String?
+      if !Task.isCancelled, livePermits(work) {
+        do {
+          if let cloud = cloudAuthorization {
+            let pair = work.cue.pair
+            output = try await cloud.translateBound(work.cue.source, sessionID: work.cue.sessionID,
+              sourceID: pair.source.rawValue, targetID: pair.target.rawValue) {
+              !Task.isCancelled && self.livePermits(work)
+            }
+          } else {
+            output = try await AppleTranslationCallGate.shared.translate(id: work.id,
+              deadline: ContinuousClock().now.advanced(by: .seconds(10)), isCurrent: { self.livePermits(work) }) {
+              let pair = work.cue.pair
+              let session = TranslationSession(installedSource: Locale.Language(identifier: pair.source.rawValue),
+                target: Locale.Language(identifier: pair.target.appleID))
+              return try await session.translate(work.cue.source).targetText
+            }
+          }
+        } catch {
+          // A current paid failure stops the experiment; superseded cues never
+          // replay. Don't surface provider errors containing private OCR text.
+          if cloudAuthorization != nil, !Task.isCancelled, livePermits(work) {
+            stop(); status = "在线翻译失败，已停止；不自动重试，已发送请求可能计费"
+          }
+        }
+      }
+      let result = liveGate.finish(work, current: callbacks?.liveCue(), output: Task.isCancelled ? nil : output,
+        foreground: liveExecutionAllowed, now: ProcessInfo.processInfo.systemUptime)
+      liveCaption = liveGate.caption?.text ?? ""
+      if liveExecutionAllowed { liveMessage = result != nil ? "已生成当前译文" : "未生成当前译文（文字变化、过期或引擎不可用）；等待下一段" }
+    }
+  }
+  private func clearStream(finalStatus: String) {
+    pollTask?.cancel(); pollTask = nil; backgroundRequested = false; backgroundEntered = false
+    callbacks?.revoke(); refreshCount(); cleanupPicker(); stream = nil
+    // System stop confirmation is not proof that synchronous Vision already
+    // returned. Keep the media lease and busy UI until the serial queue drains.
+    drainingOCR = true; status = "等待本机识别任务退出"
+    sampleQueue.async { [weak self] in
+      Task { @MainActor [weak self] in
+        guard let self, self.drainingOCR else { return }
+        self.refreshCount()
+        if self.callbacks?.handoffInvalidated() != false { self.clearTranslation() }
+        self.callbacks = nil
+        self.drainingOCR = false
+        if let work = self.handoff.begin(stopped: self.lifecycle.phase == .idle && self.stream == nil,
+          drained: !self.drainingOCR, foreground: UIApplication.shared.applicationState == .active,
+          now: ProcessInfo.processInfo.systemUptime) {
+          self.translate(work)
+        } else {
+          self.releaseOwnership(); self.status = finalStatus
+        }
+      }
+    }
+  }
+  private func translate(_ work: RegionNativeTranslationGate.Work) {
+    status = "使用已安装的 Apple 语言包翻译"
+    translationTask = Task { @MainActor in
+      defer { translationTask = nil; releaseOwnership() }
+      let pair = work.cue.pair
+      var output: String?
+      if !Task.isCancelled, handoff.permits(work, foreground: UIApplication.shared.applicationState == .active,
+        now: ProcessInfo.processInfo.systemUptime) {
+        do {
+          // Share the existing process-wide Apple native call capacity. A
+          // cancelled call keeps both the media lease and the native slot.
+          output = try await AppleTranslationCallGate.shared.translate(id: work.cue.id,
+            deadline: ContinuousClock().now.advanced(by: .seconds(10)), isCurrent: {
+              self.handoff.permits(work, foreground: UIApplication.shared.applicationState == .active,
+                now: ProcessInfo.processInfo.systemUptime)
+            }) {
+            // Direct installed-source sessions cannot request language downloads.
+            let session = TranslationSession(installedSource: Locale.Language(identifier: pair.source.rawValue),
+              target: Locale.Language(identifier: pair.target.appleID))
+            return try await session.translate(work.cue.source).targetText
+          }
+        } catch { } // never expose OCR text or raw provider errors in diagnostics
+      }
+      let now = ProcessInfo.processInfo.systemUptime
+      if let value = handoff.finish(work, output: Task.isCancelled ? nil : output,
+        foreground: UIApplication.shared.applicationState == .active, now: now) {
+        translatedCue = value; translationExpires = now + 20; status = "离线翻译完成（20 秒后清除）"
+      } else {
+        status = "未生成有效译文；请检查语言包或重新采集"
+      }
+    }
+  }
+  private func releaseOwnership() {
+    guard lifecycle.phase == .idle, !drainingOCR, translationTask == nil, liveTask == nil else { return }
+    liveGate.revoke(); continuous = false; liveCaption = ""; liveMessage = ""
+    cloudAuthorization = nil; cloudStillAuthorized = nil
+    activePair = nil; appleStillAuthorized = nil; backgroundRequested = false; backgroundEntered = false
+    pollTask?.cancel(); pollTask = nil
+    let release = releaseLease; releaseLease = nil; mediaRoot = nil; release?()
+  }
+  private func cleanupPicker() {
+    pickerTimeout?.cancel(); pickerTimeout = nil
+    let picker = SCContentSharingPicker.shared
+    if let callbacks { picker.remove(callbacks) }
+    if let savedPickerConfiguration { picker.defaultConfiguration = savedPickerConfiguration }
+    picker.isActive = pickerWasActive
+    savedPickerConfiguration = nil
+  }
+}
+
+@available(iOS 27.0, *)
+@MainActor struct RegionNativeCaptureProbeView: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  @ObservedObject private var model = RegionNativeCaptureProbe.shared
+  let ocrConfig: RegionCaptureConfig
+  let translationPair: RegionDynamicApplePair?
+  let cloudPair: RegionDynamicApplePair?
+  let makeCloudAuthorization: @MainActor () throws -> RegionDynamicCloudAuthorization
+  let cloudStillAuthorized: @MainActor @Sendable (RegionDynamicCloudAuthorization) -> Bool
+  let appleStillAuthorized: @MainActor @Sendable (RegionDynamicApplePair) -> Bool
+  let acquireLease: () -> (root: UUID, release: () -> Void)?
+  @State private var enableOCR = false
+  @State private var enableTranslation = false
+  @State private var enableContinuous = false
+  @State private var enableBackground = false
+  @State private var pendingBackground = false
+  @State private var showNativePiP = false
+  @State private var cloudPending: RegionDynamicCloudAuthorization?
+  @State private var cloudConfirmation = false
+  @State private var cloudMessage = ""
+  var body: some View {
+    NavigationStack {
+      Form {
+        Text("实验诊断：默认仅统计屏幕帧；OCR 在本机识别已校准区域，不保存画面、不录音。可单独授权 Apple 离线翻译或选定 HTTPS 服务的在线连续翻译。在线模式仅发送稳定文字与必要翻译参数，可能计费。默认进入后台即停止；实验构建可另行授权后台连续翻译，系统可能中断；另可启用新版系统字幕浮窗实验。")
+        Toggle("启用本机区域 OCR 诊断", isOn: $enableOCR).disabled(model.busy)
+        if let translationPair {
+          Toggle("授权 Apple 离线翻译（\(translationPair.label)）", isOn: $enableTranslation)
+            .disabled(model.busy || !enableOCR)
+          Toggle("连续离线翻译（实验）", isOn: $enableContinuous)
+            .disabled(model.busy || !enableOCR || !enableTranslation)
+        } else { Text("当前区域引擎或语言组合不支持本实验的离线接译；不会自动切换引擎。") }
+        if RegionNativeCaptureProbe.backgroundModeAvailable {
+          Toggle("允许本次连续翻译切换到其他 App 后继续（实验）", isOn: $enableBackground)
+            .disabled(model.busy || !enableOCR || cloudConfirmation)
+          Text("后台也会识别选区中的文字；在线模式可能继续产生费用。请避免隐私页面。帧中断超过 15 秒或设备保护失效会停止；无录音或静默音频保活。")
+            .font(.caption)
+        }
+        if let cloudPair {
+          Button("授权并开始在线连续翻译（\(cloudPair.label)）") {
+            cloudPending = nil; cloudMessage = ""; pendingBackground = enableBackground
+            do { cloudPending = try makeCloudAuthorization(); cloudConfirmation = true }
+            catch { cloudMessage = "在线引擎或密钥不可用，请检查设置" }
+          }.disabled(model.busy || !enableOCR || phase != .active || cloudConfirmation)
+            .confirmationDialog("允许本次采集将稳定 OCR 文字发送至所选服务？", isPresented: $cloudConfirmation,
+              titleVisibility: .visible, presenting: cloudPending) { ticket in
+                Button("允许并开始") {
+                  guard cloudPending == ticket else { return }; cloudPending = nil
+                  guard enableOCR, phase == .active, !model.busy, pendingBackground == enableBackground, cloudStillAuthorized(ticket) else {
+                    cloudMessage = "授权已变化，请重新确认"; return
+                  }
+                  model.begin(ocrConfig: ocrConfig, translationPair: cloudPair, continuous: true,
+                    cloud: ticket, cloudStillAuthorized: cloudStillAuthorized, allowBackground: pendingBackground, acquireLease: acquireLease)
+                }
+                Button("取消", role: .cancel) { cloudPending = nil }
+              } message: { ticket in
+                Text("\(ticket.cloud.provider.name) · \(ticket.cloud.provider.model)\n\(ticket.cloud.provider.base)\n\(cloudPair.label)。只发送稳定 OCR 原文和翻译参数，可能产生费用；已发送请求无法撤回。不发送图片或音频，不自动切换服务，不重试同一 cue。\(pendingBackground ? "本次明确允许后台继续发送稳定文字。" : "仅在前台发送文字。")请避免采集隐私页面。")
+              }
+        }
+        if !cloudMessage.isEmpty { Text(cloudMessage).font(.caption) }
+        Text("识别语言：\(ocrConfig.language)；\(ocrConfig.landscape ? "横屏" : "竖屏")")
+        Text("识别完成：\(model.ocrCompleted)；拒绝或过期：\(model.ocrRejected)；稳定文字：\(model.stableCue ? "有" : "无")")
+        Text(model.status); Text("收到帧数：\(model.frames)")
+        Button("通过系统选择器开始") { model.begin(ocrConfig: enableOCR ? ocrConfig : nil, translationPair: enableOCR && enableTranslation ? translationPair : nil, continuous: enableOCR && enableTranslation && enableContinuous && translationPair != nil, allowBackground: enableBackground && enableOCR && enableTranslation && enableContinuous && translationPair != nil, appleStillAuthorized: appleStillAuthorized, acquireLease: acquireLease) }.disabled(model.busy || phase != .active)
+        if enableOCR && enableTranslation && !enableContinuous && translationPair != nil {
+          Button("停止采集并翻译最新稳定文字") { model.stopAndTranslate() }
+            .disabled(model.lifecycle.phase != .running || !model.stableCue || phase != .active)
+        }
+        if !model.liveMessage.isEmpty { Text(model.liveMessage).font(.caption) }
+        if !model.liveCaption.isEmpty {
+          Text(RegionOverlayGuard.marker + " " + model.liveCaption).privacySensitive()
+        }
+        if !model.translatedCue.isEmpty { Text(model.translatedCue).privacySensitive() }
+        if let input = model.nativePiPInput() {
+          Section("新版跨 App 字幕浮窗（实验）") {
+            Text("仅在已授权的后台连续翻译中启用；浮窗不另发翻译请求。请将浮窗移出识别区，避免遮挡和回读。关闭浮窗会停止本次采集和翻译；系统可能拒绝或暂停浮窗，不能保证后台刷新。请勿使用敏感画面。 ").font(.caption)
+            if showNativePiP {
+              RegionLivePiPControls(input: input).id(input.root)
+            } else {
+              Button("启用新版字幕浮窗实验") { showNativePiP = true }
+                .disabled(phase != .active || !input.allowed())
+            }
+          }
+        }
+        Button("停止采集", role: .destructive) { model.stop() }.disabled(!model.busy)
+      }
+      .navigationTitle("iOS 27 原生采集诊断")
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.disabled(model.busy) } }
+    }
+    .interactiveDismissDisabled(model.busy)
+    .onChange(of: phase) { _, value in
+      if value == .background { model.sceneBackgrounded() }
+      if value == .background { cloudPending = nil; cloudConfirmation = false }
+    }
+    .onChange(of: model.busy) { _, busy in if !busy { enableBackground = false; pendingBackground = false; showNativePiP = false } }
+    .onChange(of: translationPair) { _, _ in model.stop(); enableTranslation = false; enableContinuous = false }
+    .onChange(of: cloudPair) { _, _ in model.stop(); cloudPending = nil; cloudConfirmation = false }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in model.stop() }
+    .onDisappear { cloudPending = nil; cloudConfirmation = false; model.stop() }
+    .task { while !Task.isCancelled { if !model.polling { model.refreshCount() }; do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return } } }
+  }
+}
+#endif
+
+===== END FILE: LinguaBridge/RegionNativeCaptureProbe.swift =====

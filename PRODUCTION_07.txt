@@ -1,0 +1,2624 @@
+
+===== BEGIN FILE: LinguaBridge/MediaSubtitle.swift | SHA256: 7eabee6aa7f176ed8028b8a140b9f2bd66941a6dd00db3c5e20a5fd8fb4f8622 | BYTES: 43478 =====
+import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Glibc)
+import Glibc
+#endif
+
+// Portable model: all timestamps are integer milliseconds on the source media timeline.
+struct MediaSubtitleCue: Codable, Equatable, Identifiable, Sendable {
+  var id = UUID()
+  var startMS: Int
+  var endMS: Int
+  var original: String
+  var translated: String
+}
+enum MediaSubtitleError: LocalizedError {
+  case invalidTimeline, emptyText, tooManyCues, incompleteTranslation
+  var errorDescription: String? {
+    switch self {
+    case .invalidTimeline: return "字幕时间轴无效、重叠或超出原文件长度"
+    case .emptyText: return "字幕内容不能为空"
+    case .tooManyCues: return "字幕数量或文字总量超过安全上限"
+    case .incompleteTranslation: return "仍有未完成的字幕，请先继续翻译"
+    }
+  }
+}
+enum MediaSubtitleFormat: String, CaseIterable, Identifiable {
+  case srt, vtt, ass, txt
+  var id: String { rawValue }
+  var label: String { rawValue.uppercased() }
+}
+enum MediaSubtitleLanguage: String, CaseIterable, Identifiable {
+  case original, translation, bilingual
+  var id: String { rawValue }
+  var label: String {
+    switch self { case .original: return "原文"; case .translation: return "译文"; case .bilingual: return "双语（原文在上）" }
+  }
+}
+// Unknown values from older/newer preference versions degrade to translated text.
+// This does not select or change any translation engine.
+extension MediaSubtitleLanguage {
+  static func regionVideoPreference(_ raw: String) -> Self {
+    Self(rawValue: raw) ?? .translation
+  }
+}
+// Display timestamps must come from a ready native item, not the last UI
+// checkpoint. A missing/invalid clock clears the caption without advancing it.
+enum MediaPlaybackClock {
+  // SwiftUI or other callers may deliver nonfinite or out-of-range values.
+  static func seekPosition(milliseconds: Double, durationMS: Int) -> Int? {
+    guard durationMS > 0, milliseconds.isFinite else { return nil }
+    if milliseconds <= 0 { return 0 }
+    if milliseconds >= Double(durationMS) { return durationMS }
+    return Int(exactly: milliseconds.rounded(.towardZero))
+  }
+  // A failed/unready item or invalid clock cannot certify newly played cues.
+  // Unlike displayMS this permits the exact terminal checkpoint.
+  static func confirmedPosition(seconds: Double, ready: Bool, durationMS: Int) -> Int? {
+    guard ready, durationMS > 0, seconds.isFinite, seconds >= 0 else { return nil }
+    let milliseconds = seconds * 1000
+    guard milliseconds.isFinite else { return nil }
+    if milliseconds >= Double(durationMS) { return durationMS }
+    guard milliseconds < Double(Int.max) else { return nil }
+    return Int(milliseconds.rounded(.down))
+  }
+  static func displayMS(seconds: Double, ready: Bool, durationMS: Int) -> Int? {
+    guard ready, durationMS > 0, seconds.isFinite, seconds >= 0 else { return nil }
+    let milliseconds = seconds * 1000
+    guard milliseconds.isFinite, milliseconds < Double(durationMS), milliseconds < Double(Int.max) else { return nil }
+    return Int(milliseconds.rounded(.down))
+  }
+}
+enum MediaSubtitle {
+  static let maximumDurationMS = 7_200_000 // 2 hours; no silent truncation.
+  static let maximumCues = 4000
+  static let maximumTextBytes = 2_000_000
+  static func validate(_ cues: [MediaSubtitleCue], durationMS: Int, requireTranslation: Bool = false) throws {
+    guard (1...maximumDurationMS).contains(durationMS) else { throw MediaSubtitleError.invalidTimeline }
+    guard cues.count <= maximumCues, Set(cues.map(\.id)).count == cues.count else { throw MediaSubtitleError.tooManyCues }
+    var previousEnd = 0, bytes = 0
+    for cue in cues {
+      guard cue.startMS >= previousEnd, cue.endMS > cue.startMS, cue.endMS <= durationMS else { throw MediaSubtitleError.invalidTimeline }
+      guard !clean(cue.original).isEmpty else { throw MediaSubtitleError.emptyText }
+      if requireTranslation && clean(cue.translated).isEmpty { throw MediaSubtitleError.incompleteTranslation }
+      bytes += cue.original.utf8.count + cue.translated.utf8.count
+      guard bytes <= maximumTextBytes else { throw MediaSubtitleError.tooManyCues }
+      previousEnd = cue.endMS
+    }
+  }
+  // Prevent an input string from introducing a new cue or ASS formatting override.
+  static func clean(_ value: String) -> String {
+    value.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+      .components(separatedBy: .newlines).map { line in
+        String(line.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) || $0 == "\t" })
+          .trimmingCharacters(in: .whitespacesAndNewlines)
+      }.filter { !$0.isEmpty }.joined(separator: "\n")
+  }
+  // Binary search on a validated, sorted timeline. Half-open intervals avoid duplicate captions.
+  static func activeCue(in cues: [MediaSubtitleCue], atMS ms: Int) -> MediaSubtitleCue? {
+    guard ms >= 0 else { return nil }
+    var lower = 0, upper = cues.count
+    while lower < upper {
+      let mid = lower + (upper - lower) / 2
+      if cues[mid].startMS <= ms { lower = mid + 1 } else { upper = mid }
+    }
+    guard lower > 0 else { return nil }
+    let cue = cues[lower - 1]
+    return ms < cue.endMS ? cue : nil
+  }
+  static func playbackText(_ cue: MediaSubtitleCue, language: MediaSubtitleLanguage) -> String {
+    switch language {
+    case .original: return clean(cue.original)
+    case .translation: return clean(cue.translated)
+    case .bilingual: return [clean(cue.original), clean(cue.translated)].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+  }
+  static func clock(_ ms: Int, separator: String = ",") -> String {
+    let t = max(0, min(ms, maximumDurationMS))
+    return String(format: "%02d:%02d:%02d%@%03d", t / 3_600_000, (t / 60_000) % 60, (t / 1000) % 60, separator, t % 1000)
+  }
+  static func assClock(_ cs: Int) -> String {
+    String(format: "%d:%02d:%02d.%02d", cs / 360_000, (cs / 6000) % 60, (cs / 100) % 60, cs % 100)
+  }
+  fileprivate static func markupEscape(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+  }
+  private static func assEscape(_ s: String) -> String {
+    s.replacingOccurrences(of: "\\", with: "＼").replacingOccurrences(of: "{", with: "｛").replacingOccurrences(of: "}", with: "｝").replacingOccurrences(of: "\n", with: "\\N")
+  }
+  static func export(_ cues: [MediaSubtitleCue], durationMS: Int, format: MediaSubtitleFormat, language: MediaSubtitleLanguage) throws -> String {
+    guard !cues.isEmpty else { throw MediaSubtitleError.emptyText }
+    try validate(cues, durationMS: durationMS, requireTranslation: language != .original)
+    func content(_ cue: MediaSubtitleCue) -> String {
+      switch language { case .original: return clean(cue.original); case .translation: return clean(cue.translated); case .bilingual: return clean(cue.original) + "\n" + clean(cue.translated) }
+    }
+    switch format {
+    case .txt: return cues.map(content).joined(separator: "\n\n") + "\n"
+    case .srt, .vtt:
+      let separator = format == .srt ? "," : "."
+      let body = cues.enumerated().map { index, cue in
+        "\(index + 1)\n\(clock(cue.startMS, separator: separator)) --> \(clock(cue.endMS, separator: separator))\n\(markupEscape(content(cue)))"
+      }.joined(separator: "\n\n")
+      return (format == .vtt ? "WEBVTT\n\n" : "") + body + "\n\n"
+    case .ass:
+      // ASS timing is centisecond-resolution. Reject sub-centisecond cues rather than silently collapsing them.
+      let header = """
+      [Script Info]
+      ScriptType: v4.00+
+      PlayResX: 1920
+      PlayResY: 1080
+      WrapStyle: 0
+      ScaledBorderAndShadow: yes
+
+      [V4+ Styles]
+      Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+      Style: Default,Arial,48,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,2,1,2,40,40,48,1
+
+      [Events]
+      Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+      """
+      let events = try cues.map { cue -> String in
+        let start = cue.startMS / 10, end = cue.endMS / 10
+        guard end > start else { throw MediaSubtitleError.invalidTimeline }
+        return "Dialogue: 0,\(assClock(start)),\(assClock(end)),Default,,0,0,0,,\(assEscape(content(cue)))"
+      }.joined(separator: "\n")
+      return header + "\n" + events + "\n"
+    }
+  }
+}
+
+// A generous private-copy limit; direct streaming playback does not use this policy.
+enum MediaCopyError: LocalizedError, Equatable {
+  case tooLarge, insufficientSpace, spaceUnavailable, sourceChanged, copyBusy
+  var errorDescription: String? {
+    switch self {
+    case .tooLarge: return "批量导入文件超过64 GiB上限；可尝试实时播放翻译，或分割文件"
+    case .insufficientSpace: return "设备剩余空间不足，无法安全复制文件（需额外保留至少512 MiB）；请释放空间或尝试实时播放"
+    case .spaceUnavailable: return "无法确认设备可用空间，请重试"
+    case .sourceChanged: return "复制期间原文件大小或内容状态发生变化，请重新选择文件"
+    case .copyBusy: return "旧音视频文件仍在复制或清理，请稍后重新导入"
+    }
+  }
+}
+enum MediaCopyPolicy {
+  static let maximumBytes: Int64 = 64 * 1024 * 1024 * 1024
+  static let reserveBytes: Int64 = 512 * 1024 * 1024
+  static let chunkBytes = 1024 * 1024
+  static let capacityCheckInterval: Int64 = 64 * 1024 * 1024
+  static func validateSize(_ size: Int64) throws {
+    guard size > 0 else { throw CocoaError(.fileReadCorruptFile) }
+    guard size <= maximumBytes else { throw MediaCopyError.tooLarge }
+  }
+  static func checkSpace(remaining: Int64, available: Int64?) throws {
+    guard let available, available >= 0 else { throw MediaCopyError.spaceUnavailable }
+    guard remaining >= 0, available >= reserveBytes, remaining <= available - reserveBytes else { throw MediaCopyError.insufficientSpace }
+  }
+  static func availableBytes(at root: URL) throws -> Int64? {
+    // Disk space is used only for the local import admission decision, never transmitted.
+    let attrs = try FileManager.default.attributesOfFileSystem(forPath: root.path)
+    return (attrs[.systemFreeSize] as? NSNumber)?.int64Value
+  }
+}
+
+// A coordinator/accessor can execute outside the Swift task context. Carry an
+// explicit cancellation signal across that boundary in addition to Task.cancel().
+final class MediaCopyCancellation: @unchecked Sendable {
+  private let lock = NSLock()
+  private var cancelled = false
+  func cancel() { lock.lock(); cancelled = true; lock.unlock() }
+  func check() throws {
+    try Task.checkCancellation()
+    lock.lock(); let stopped = cancelled; lock.unlock()
+    if stopped { throw CancellationError() }
+  }
+}
+
+// Own only an app-created private copy. Keeping this lease alive also keeps the
+// file alive during cancelled-but-not-yet-returned recognition and playback.
+final class MediaImportLease: @unchecked Sendable {
+  // Two provider tickets may exist during recovery, but never start two large
+  // private copies concurrently. A hung copy retains the physical-copy slot.
+  private static let copyLock = NSLock()
+  let url: URL
+  private let directory: URL
+  private init(url: URL, directory: URL) { self.url = url; self.directory = directory }
+  static func copy(from source: URL, root: URL = FileManager.default.temporaryDirectory,
+                   availableBytes: (URL) throws -> Int64? = MediaCopyPolicy.availableBytes,
+                   checkpoint: () throws -> Void = { try Task.checkCancellation() }) throws -> MediaImportLease {
+    try checkpoint()
+    guard copyLock.try() else { throw MediaCopyError.copyBusy }
+    defer { copyLock.unlock() }
+    try checkpoint()
+    let fm = FileManager.default
+    guard source.isFileURL, root.isFileURL else { throw CocoaError(.fileReadUnsupportedScheme) }
+    let values = try source.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+    guard values.isRegularFile == true, values.isSymbolicLink != true, let size = values.fileSize else {
+      throw CocoaError(.fileReadCorruptFile)
+    }
+    let expected = Int64(size)
+    try MediaCopyPolicy.validateSize(expected)
+    try MediaCopyPolicy.checkSpace(remaining: expected, available: availableBytes(root))
+    try checkpoint()
+    // Open without following a substituted symlink or blocking on a substituted FIFO.
+    let fd = source.withUnsafeFileSystemRepresentation { path in
+      guard let path else { return Int32(-1) }
+      return open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    }
+    guard fd >= 0 else { throw CocoaError(.fileReadUnknown) }
+    let reader = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    defer { try? reader.close() }
+    var info = stat()
+    guard fstat(fd, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), Int64(info.st_size) == expected else {
+      throw MediaCopyError.sourceChanged
+    }
+    let initialSource = try fm.attributesOfItem(atPath: source.path)
+    guard (initialSource[.size] as? NSNumber)?.int64Value == expected,
+          initialSource[.type] as? FileAttributeType == .typeRegular,
+          (initialSource[.systemFileNumber] as? NSNumber).map({ $0.uint64Value == UInt64(info.st_ino) }) != false else { throw MediaCopyError.sourceChanged }
+    let directory = root.appendingPathComponent("LinguaBridge-media-" + UUID().uuidString, isDirectory: true)
+    #if os(iOS)
+    let attributes: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+    #else
+    let attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+    #endif
+    try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: attributes)
+    do {
+      let name = source.lastPathComponent
+      guard !name.isEmpty, name != ".", name != ".." else { throw CocoaError(.fileReadInvalidFileName) }
+      let url = directory.appendingPathComponent(name, isDirectory: false)
+      #if os(iOS)
+      let fileAttributes = attributes
+      #else
+      let fileAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+      #endif
+      guard fm.createFile(atPath: url.path, contents: nil, attributes: fileAttributes) else { throw CocoaError(.fileWriteUnknown) }
+      do {
+        let writer = try FileHandle(forWritingTo: url)
+        var writerClosed = false
+        defer { if !writerClosed { try? writer.close() } }
+        var written: Int64 = 0, nextCheck = MediaCopyPolicy.capacityCheckInterval
+        while written < expected {
+          try checkpoint()
+          let limit = Int(min(Int64(MediaCopyPolicy.chunkBytes), expected - written))
+          guard let data = try reader.read(upToCount: limit), !data.isEmpty, data.count <= limit else { throw MediaCopyError.sourceChanged }
+          try checkpoint()
+          try writer.write(contentsOf: data)
+          written += Int64(data.count)
+          if written >= nextCheck {
+            try MediaCopyPolicy.checkSpace(remaining: expected - written, available: availableBytes(root))
+            nextCheck = written + MediaCopyPolicy.capacityCheckInterval
+          }
+        }
+        try checkpoint()
+        guard (try reader.read(upToCount: 1))?.isEmpty != false, fstat(fd, &info) == 0, Int64(info.st_size) == expected else { throw MediaCopyError.sourceChanged }
+        try writer.close(); writerClosed = true
+      }
+      #if os(iOS)
+      try fm.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
+      #endif
+      try checkpoint()
+      try MediaCopyPolicy.checkSpace(remaining: 0, available: availableBytes(root))
+      // A coordinated read is used by the Files picker. This additional check is
+      // best-effort, not a cryptographic guarantee against same-size source edits.
+      let finalSource = try fm.attributesOfItem(atPath: source.path)
+      guard (finalSource[.size] as? NSNumber)?.int64Value == expected,
+            finalSource[.type] as? FileAttributeType == .typeRegular,
+            initialSource[.modificationDate] as? Date == finalSource[.modificationDate] as? Date,
+            initialSource[.systemFileNumber] as? NSNumber == finalSource[.systemFileNumber] as? NSNumber else { throw MediaCopyError.sourceChanged }
+      let copied = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
+      guard copied.fileSize == size, copied.isRegularFile == true, copied.isSymbolicLink != true else { throw CocoaError(.fileReadCorruptFile) }
+      try checkpoint()
+      return MediaImportLease(url: url, directory: directory)
+    } catch { try? fm.removeItem(at: directory); throw error }
+  }
+  deinit { try? FileManager.default.removeItem(at: directory) }
+}
+
+// Only app-owned recognition excerpts live under this dedicated root. The
+// root is cleaned once on first use in a new app process, never while another
+// window in this process is using it. Imported originals and exports are separate.
+final class MediaRecognitionScratch: @unchecked Sendable {
+  let url: URL
+  private let directory: URL
+  private init(directory: URL) {
+    self.directory = directory; url = directory.appendingPathComponent("excerpt.m4a")
+  }
+  private static var protection: [FileAttributeKey: Any] {
+    #if os(iOS)
+    return [.protectionKey: FileProtectionType.complete]
+    #else
+    return [.posixPermissions: 0o700]
+    #endif
+  }
+  private static let processRoot: Result<URL, Error> = Result {
+    try prepareRoot(in: FileManager.default.temporaryDirectory)
+  }
+  // Called exactly once by processRoot in production. Test parents are isolated.
+  static func prepareRoot(in parent: URL) throws -> URL {
+    let root = parent.appendingPathComponent("LinguaBridge-recognition-v110", isDirectory: true)
+    let fm = FileManager.default
+    if let values = try? root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
+      guard values.isDirectory == true, values.isSymbolicLink != true else { throw CocoaError(.fileWriteInvalidFileName) }
+      try fm.removeItem(at: root)
+    }
+    try fm.createDirectory(at: root, withIntermediateDirectories: false, attributes: protection)
+    return root
+  }
+  static func make() throws -> MediaRecognitionScratch { try make(in: processRoot.get()) }
+  static func make(in root: URL) throws -> MediaRecognitionScratch {
+    try Task.checkCancellation()
+    let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: protection)
+    return MediaRecognitionScratch(directory: directory)
+  }
+  deinit { try? FileManager.default.removeItem(at: directory) }
+}
+
+// Recognition confidence is an engine heuristic, not a calibrated probability.
+// Zero, non-finite and out-of-range values are treated as unavailable.
+enum MediaRecognitionMode: String, CaseIterable, Identifiable {
+  case speed, balanced, accuracy
+  var id: String { rawValue }
+  var label: String {
+    switch self { case .speed: return "速度优先"; case .balanced: return "智能平衡（默认）"; case .accuracy: return "准确度优先" }
+  }
+  var explanation: String {
+    switch self {
+    case .speed: return "仅识别一次，速度最快。"
+    case .balanced: return "先显示原文及译文，再复核低置信度片段。"
+    case .accuracy: return "先显示原文及译文，再复核每个片段；耗时更长。"
+    }
+  }
+  func needsReview(_ candidates: [MediaRecognitionCandidate]) -> Bool {
+    guard !candidates.isEmpty else { return false }
+    switch self {
+    case .speed: return false
+    case .balanced: return candidates.contains { ($0.confidence ?? 0) < 0.85 }
+    case .accuracy: return true
+    }
+  }
+}
+struct MediaRecognitionCandidate: Sendable {
+  let cue: MediaSubtitleCue
+  let confidence: Double?
+  init(cue: MediaSubtitleCue, confidence: Double?) {
+    self.cue = cue
+    self.confidence = confidence.flatMap { $0.isFinite && $0 > 0 && $0 <= 1 ? $0 : nil }
+  }
+}
+enum MediaRecognitionReview {
+  // Refuse ambiguous alignment, timing changes, missing confidence, numbers changed,
+  // or large text edits. Only replace text, never cue identity or first-pass timing.
+  static func proposals(first: [MediaRecognitionCandidate], second: [MediaRecognitionCandidate]) -> [UUID: String] {
+    guard first.count == second.count, first.count <= MediaSubtitle.maximumCues,
+          (try? MediaSubtitle.validate(first.map(\.cue), durationMS: MediaSubtitle.maximumDurationMS)) != nil,
+          (try? MediaSubtitle.validate(second.map(\.cue), durationMS: MediaSubtitle.maximumDurationMS)) != nil else { return [:] }
+    var result = [UUID: String]()
+    for (a, b) in zip(first, second) {
+      let x = a.cue, y = b.cue
+      guard let p = a.confidence, let q = b.confidence, q >= 0.85, q - p >= 0.10,
+            x.startMS >= 0, y.startMS >= 0, x.endMS <= MediaSubtitle.maximumDurationMS, y.endMS <= MediaSubtitle.maximumDurationMS,
+            x.endMS > x.startMS, y.endMS > y.startMS else { continue }
+      let overlap = max(0, min(x.endMS, y.endMS) - max(x.startMS, y.startMS))
+      let span = max(x.endMS, y.endMS) - min(x.startMS, y.startMS)
+      guard abs(x.startMS - y.startMS) <= 300, abs(x.endMS - y.endMS) <= 300,
+            Double(overlap) / Double(span) >= 0.8 else { continue }
+      let old = MediaSubtitle.clean(x.original), new = MediaSubtitle.clean(y.original)
+      guard !old.isEmpty, !new.isEmpty, old != new, old.count >= 8, new.count >= 8, old.count <= 256, new.count <= 256,
+            old.filter(\.isNumber) == new.filter(\.isNumber) else { continue }
+      let lhs = Array(old.lowercased()), rhs = Array(new.lowercased())
+      let limit = min(8, max(1, max(lhs.count, rhs.count) / 5))
+      guard abs(lhs.count - rhs.count) <= limit, distance(lhs, rhs) <= limit else { continue }
+      result[x.id] = new
+    }
+    return result
+  }
+  private static func distance(_ a: [Character], _ b: [Character]) -> Int {
+    var row = Array(0...b.count)
+    for (i, c) in a.enumerated() {
+      var next = [i + 1]
+      for (j, d) in b.enumerated() { next.append(min(next[j] + 1, row[j + 1] + 1, row[j] + (c == d ? 0 : 1))) }
+      row = next
+    }
+    return row[b.count]
+  }
+}
+
+// A filename is a hint, never a proof of the actual codec or content.
+enum MediaImportPolicy {
+  static func hint(for ext: String) -> String {
+    switch ext.lowercased() {
+    case "ogg", "oga", "opus": return "WhatsApp OGG/Opus 若无法读取，请先离线转换为 M4A 或 WAV，再导入。仅改扩展名无效。"
+    case "mkv", "webm", "avi": return "此容器可能不受系统支持，请先转换为含音轨的 MP4。仅改扩展名无效。"
+    default: return "请检查文件是否已下载、是否有音轨及文件权限；必要时转换为 M4A、WAV 或 MP4。"
+    }
+  }
+}
+
+// Bound the experimental Core Animation render workload before building layers.
+enum MediaBurnPolicy {
+  static let maximumDurationMS = 1_800_000
+  static let maximumCues = 600
+  static func validate(_ cues: [MediaSubtitleCue], durationMS: Int, language: MediaSubtitleLanguage) throws {
+    guard durationMS <= maximumDurationMS, cues.count <= maximumCues else {
+      throw NSError(domain: "LinguaBridge.MediaBurn", code: 1, userInfo: [NSLocalizedDescriptionKey: "实验版视频导出最多30分钟、600条字幕；仍可导出完整字幕文件。"])
+    }
+    guard !cues.isEmpty else { throw MediaSubtitleError.emptyText }
+    try MediaSubtitle.validate(cues, durationMS: durationMS, requireTranslation: language != .original)
+    // At 30 fps, a cue shorter than a frame may disappear entirely.
+    guard cues.allSatisfy({ $0.endMS - $0.startMS >= 34 }) else { throw MediaSubtitleError.invalidTimeline }
+  }
+  static func renderSize(width: Double, height: Double) -> (width: Int, height: Int)? {
+    guard width.isFinite, height.isFinite, width >= 2, height >= 2, width <= 16384, height <= 16384 else { return nil }
+    let scale = min(1, 1920 / max(width, height), 1080 / min(width, height))
+    let w = Int((width * scale / 2).rounded(.down)) * 2
+    let h = Int((height * scale / 2).rounded(.down)) * 2
+    guard w >= 2, h >= 2 else { return nil }
+    return (w, h)
+  }
+}
+
+// A stall is measured against monotonic time and the highest playback position,
+// not the last poll. Oscillating timestamps cannot repeatedly reset the timeout.
+// This limits only stalled playback, never the length of a progressing file.
+struct LiveVideoProgressWatchdog {
+  static let timeout: TimeInterval = 30
+  private var highWater: Int
+  private var lastProgress: TimeInterval
+  private var lastObservation: TimeInterval
+  init(position: Int, uptime: TimeInterval) {
+    highWater = position; lastProgress = uptime; lastObservation = uptime
+  }
+  mutating func observe(position: Int, uptime: TimeInterval) -> Bool {
+    guard position >= 0, highWater >= 0, uptime.isFinite, lastObservation.isFinite,
+      lastObservation >= 0, uptime >= lastObservation,
+      uptime - lastProgress < Self.timeout else { return false }
+    lastObservation = uptime
+    if position > highWater { highWater = position; lastProgress = uptime }
+    return true
+  }
+}
+
+// Playback-only windows are independent of batch/export limits. The clock is
+// bounded by representability, not a fixed movie length; only two windows live.
+struct LiveVideoWindow: Equatable, Sendable {
+  static let spanMS = 12_000
+  let startMS: Int
+  let endMS: Int
+  static func duration(_ seconds: Double) -> Int? {
+    guard seconds.isFinite, seconds > 0, seconds < Double(Int.max / 2000) else { return nil }
+    return max(1, Int((seconds * 1000).rounded(.up)))
+  }
+  static func clock(_ ms: Int) -> String {
+    let t = max(0, ms)
+    let hours = String(t / 3_600_000)
+    return (hours.count < 2 ? "0" + hours : hours) + String(format: ":%02d:%02d.%03d", (t / 60_000) % 60, (t / 1000) % 60, t % 1000)
+  }
+  static func next(at start: Int, total: Int) -> Self? {
+    guard start >= 0, start < total else { return nil }
+    return .init(startMS: start, endMS: start + min(spanMS, total - start))
+  }
+  func validate(_ cues: [MediaSubtitleCue]) throws {
+    guard cues.count <= 256, Set(cues.map(\.id)).count == cues.count else { throw MediaSubtitleError.tooManyCues }
+    var previous = startMS, bytes = 0
+    for cue in cues {
+      guard cue.startMS >= previous, cue.endMS > cue.startMS, cue.endMS <= endMS else { throw MediaSubtitleError.invalidTimeline }
+      guard !MediaSubtitle.clean(cue.original).isEmpty, !MediaSubtitle.clean(cue.translated).isEmpty else { throw MediaSubtitleError.incompleteTranslation }
+      bytes += cue.original.utf8.count + cue.translated.utf8.count
+      guard bytes <= 128_000 else { throw MediaSubtitleError.tooManyCues }
+      previous = cue.endMS
+    }
+  }
+  func caption(at clock: Int, cues: [MediaSubtitleCue]) -> MediaSubtitleCue? {
+    guard clock >= startMS, clock < endMS else { return nil }
+    return cues.first { $0.startMS <= clock && clock < $0.endMS }
+  }
+}
+
+// Recognition uses padded audio, but each word belongs to one half-open playback
+// window according to its midpoint. Recognition jitter is still possible.
+extension LiveVideoWindow {
+  static let recognitionPaddingMS = 1_500
+  func recognitionRange(total: Int) -> Range<Int> {
+    let lower = max(0, startMS - Self.recognitionPaddingMS)
+    let upper = endMS + min(Self.recognitionPaddingMS, max(0, total - endMS))
+    return lower..<upper
+  }
+  func ownedWord(start: Double, duration: Double, extraction: Range<Int>) throws -> (start: Double, duration: Double)? {
+    guard startMS >= 0, endMS > startMS, endMS - startMS <= Self.spanMS,
+          extraction.lowerBound >= 0, extraction.lowerBound <= startMS,
+          extraction.upperBound >= endMS, extraction.count <= Self.spanMS + 2 * Self.recognitionPaddingMS else { throw MediaSubtitleError.invalidTimeline }
+    let limit = Double(extraction.count) / 1000
+    guard start.isFinite, duration.isFinite, start >= 0, duration >= 0,
+          start <= limit + 0.05, duration <= limit + 1 else { throw MediaSubtitleError.invalidTimeline }
+    // Quantize at the source-millisecond boundary, not the floating-point
+    // midpoint: equivalent timestamps in two excerpts need the same owner.
+    let offset = extraction.lowerBound - startMS
+    let length = endMS - startMS
+    let relativeStart = offset + Int((start * 1000).rounded())
+    let relativeEnd = min(extraction.upperBound - startMS, offset + Int(((start + duration) * 1000).rounded()))
+    let midpoint2 = relativeStart + max(relativeStart, relativeEnd)
+    guard midpoint2 >= 0, midpoint2 < 2 * length else { return nil }
+    let clippedStart = max(0, relativeStart), clippedEnd = min(length, max(relativeStart + 10, relativeEnd))
+    guard clippedEnd > clippedStart else { return nil }
+    return (Double(clippedStart) / 1000, Double(clippedEnd - clippedStart) / 1000)
+  }
+  // Deliberately stringent: only near-digital-zero decoded PCM qualifies.
+  static func isDigitalSilence(peak: Float, decodedFrames: Int64, sampleRate: Double, expectedSeconds: Double) -> Bool {
+    guard peak.isFinite, peak >= 0, peak <= 0.000001, decodedFrames > 0,
+          sampleRate.isFinite, sampleRate > 0, expectedSeconds.isFinite, expectedSeconds > 0 else { return false }
+    return abs(Double(decodedFrames) / sampleRate - expectedSeconds) <= min(0.100, expectedSeconds * 0.02)
+  }
+}
+
+// Bounded, exact-context cache. No credentials or disk persistence; FIFO bounds
+// apply to BOTH keys and values, including the previous cue context.
+struct LiveVideoTranslationCache {
+  struct Key: Hashable { let text: String; let previousSource: String; let previousTranslation: String }
+  private var values: [Key: String] = [:]
+  private var order: [Key] = []
+  private(set) var bytes = 0
+  let maxEntries = 128, maxBytes = 128_000
+  var count: Int { values.count }
+  private func size(_ key: Key, _ value: String) -> Int {
+    key.text.utf8.count + key.previousSource.utf8.count + key.previousTranslation.utf8.count + value.utf8.count
+  }
+  func get(_ key: Key) -> String? { values[key] }
+  mutating func put(_ key: Key, _ value: String) {
+    let weight = size(key, value)
+    guard !MediaSubtitle.clean(value).isEmpty, weight <= maxBytes else { return }
+    if let old = values.removeValue(forKey: key) { bytes -= size(key, old); order.removeAll { $0 == key } }
+    while order.count >= maxEntries || bytes > maxBytes - weight {
+      let first = order.removeFirst()
+      if let old = values.removeValue(forKey: first) { bytes -= size(first, old) }
+    }
+    values[key] = value; order.append(key); bytes += weight
+  }
+  static func context(previous: MediaSubtitleCue?, next: MediaSubtitleCue) -> MediaSubtitleCue? {
+    guard let previous, previous.endMS <= next.startMS, next.startMS - previous.endMS <= 3_000 else { return nil }
+    return previous
+  }
+}
+
+
+// Scoped to an open file and exact configuration. Never retain credentials in
+// this container; the caller supplies a credential fingerprint in its scope.
+// A run token prevents late completions from populating a replacement cache.
+struct LiveVideoSessionCache<Scope: Equatable> {
+  private var scope: Scope?
+  private var run: UUID?
+  private var cache = LiveVideoTranslationCache()
+  var count: Int { cache.count }
+  var bytes: Int { cache.bytes }
+  mutating func begin(_ scope: Scope) -> UUID {
+    if self.scope != scope { cache = LiveVideoTranslationCache(); self.scope = scope }
+    let token = UUID(); run = token; return token
+  }
+  mutating func endRun() { run = nil }
+  mutating func reset() { endRun(); scope = nil; cache = LiveVideoTranslationCache() }
+  func get(_ key: LiveVideoTranslationCache.Key, run token: UUID) -> String? {
+    guard run == token else { return nil }; return cache.get(key)
+  }
+  mutating func put(_ key: LiveVideoTranslationCache.Key, _ value: String, run token: UUID) {
+    guard run == token else { return }; cache.put(key, value)
+  }
+}
+
+// A resume anchor is valid only at the exact automatic resume point and for
+// the same file/configuration. Explicit seeks and file changes clear it.
+struct LiveVideoResumeContext<Scope: Equatable> {
+  private var anchor: (scope: Scope, position: Int, cue: MediaSubtitleCue)?
+  mutating func clear() { anchor = nil }
+  mutating func remember(scope: Scope, position: Int, cues: [MediaSubtitleCue]) {
+    guard let cue = cues.last(where: { $0.endMS <= position }),
+          cue.endMS > cue.startMS, cue.startMS >= 0,
+          position - cue.endMS <= 3_000,
+          !MediaSubtitle.clean(cue.original).isEmpty,
+          !MediaSubtitle.clean(cue.translated).isEmpty,
+          cue.original.utf8.count + cue.translated.utf8.count <= 128_000 else { clear(); return }
+    anchor = (scope, position, cue)
+  }
+  mutating func previous(scope: Scope, position: Int) -> MediaSubtitleCue? {
+    guard let anchor, anchor.scope == scope, anchor.position == position else { clear(); return nil }
+    return anchor.cue
+  }
+}
+
+extension LiveVideoWindow {
+  // Use native CMTime completion evidence, not merely a paused player near a
+  // boundary. A manual pause 1 ms early must not mark unheard audio as played.
+  func resumePosition(observed: Int, reachedNativeEnd: Bool) -> Int {
+    if reachedNativeEnd && observed >= max(startMS, endMS - 2) { return endMS }
+    return min(endMS, max(startMS, observed))
+  }
+}
+
+// Independent foreground playback modes; only portable track policy and storage
+// keys are shared. Never change the existing video preference keys.
+enum LiveMediaKind: String, CaseIterable, Sendable {
+  case audio, video
+  var settingsPrefix: String { self == .video ? "liveVideoAudio" : "liveStandaloneAudio" }
+  var label: String { self == .video ? "视频" : "音频" }
+  var title: String { self == .video ? "边播放边翻译声音" : "实时音频翻译" }
+  var transcriptModel: String { self == .video ? "实时视频声音翻译" : "实时音频翻译" }
+  func accepts(audioTracks: Int, videoTracks: Int) -> Bool {
+    guard audioTracks == 1, videoTracks >= 0 else { return false }
+    return self == .video ? videoTracks > 0 : videoTracks == 0
+  }
+  func settingKey(_ suffix: String) -> String { settingsPrefix + suffix + "V110" }
+}
+
+// Audio/video in-memory transcript (legacy type name retained). Append completed cues in playback order;
+// exact replays are deduplicated, but alternate recognition on replay is kept.
+// When full, stop collecting rather than silently deleting earlier content.
+struct LiveAudioTranscript {
+  struct Record: Hashable, Identifiable {
+    let id = UUID()
+    let startMS: Int
+    let endMS: Int
+    let original: String
+    let translated: String
+    let source: String
+    let target: String
+    let engine: String
+    fileprivate var key: Key { .init(startMS: startMS, endMS: endMS, original: original, translated: translated, source: source, target: target, engine: engine) }
+  }
+  fileprivate struct Key: Hashable {
+    let startMS: Int; let endMS: Int; let original: String; let translated: String
+    let source: String; let target: String; let engine: String
+  }
+  private(set) var records: [Record] = []
+  private var keys: Set<Key> = []
+  private(set) var bytes = 0
+  private(set) var full = false
+  static let maxRecords = 2000, maxBytes = 192_000
+  var isEmpty: Bool { records.isEmpty }
+  mutating func append(_ cue: MediaSubtitleCue, playedThrough: Int, source: String, target: String, engine: String) {
+    guard !full, cue.startMS >= 0, cue.endMS > cue.startMS, cue.endMS <= playedThrough else { return }
+    let original = MediaSubtitle.clean(cue.original), translated = MediaSubtitle.clean(cue.translated)
+    guard !original.isEmpty, !translated.isEmpty else { return }
+    let record = Record(startMS: cue.startMS, endMS: cue.endMS, original: original, translated: translated,
+                        source: MediaSubtitle.clean(source), target: MediaSubtitle.clean(target), engine: MediaSubtitle.clean(engine))
+    guard !keys.contains(record.key) else { return }
+    // Include conservative per-record formatting overhead and both copies of
+    // metadata in the history fields; this bounds payload, not heap usage.
+    let cost = original.utf8.count + translated.utf8.count + 2 * (record.source.utf8.count + record.target.utf8.count + record.engine.utf8.count + 100)
+    guard records.count < Self.maxRecords, cost <= Self.maxBytes - bytes else { full = true; return }
+    records.append(record); keys.insert(record.key); bytes += cost
+  }
+  // Unlike the listening-order TXT archive, SRT is a source-time track.
+  // Refuse conflicting replay alternatives or mixed language pairs instead of
+  // silently selecting one. The live clock has no batch-export two-hour cap.
+  func srt(durationMS: Int, language: MediaSubtitleLanguage) throws -> String {
+    guard let first = records.first else { throw MediaSubtitleError.emptyText }
+    let ordered = records.sorted { $0.startMS < $1.startMS }
+    var previousEnd = 0
+    var blocks: [String] = []
+    for (index, record) in ordered.enumerated() {
+      guard durationMS > 0, record.startMS >= previousEnd,
+            record.endMS > record.startMS, record.endMS <= durationMS,
+            record.source == first.source, record.target == first.target else {
+        throw MediaSubtitleError.invalidTimeline
+      }
+      let cue = MediaSubtitleCue(startMS: record.startMS, endMS: record.endMS,
+                                 original: record.original, translated: record.translated)
+      let text = MediaSubtitle.markupEscape(MediaSubtitle.playbackText(cue, language: language))
+      guard !text.isEmpty else { throw MediaSubtitleError.emptyText }
+      let start = LiveVideoWindow.clock(record.startMS).replacingOccurrences(of: ".", with: ",")
+      let end = LiveVideoWindow.clock(record.endMS).replacingOccurrences(of: ".", with: ",")
+      blocks.append("\(index + 1)\n\(start) --> \(end)\n\(text)")
+      previousEnd = record.endMS
+    }
+    return blocks.joined(separator: "\n\n") + "\n\n"
+  }
+  func text(language: MediaSubtitleLanguage) -> String {
+    let header = "[已完成播放的字幕；按播放顺序，可能包含重复时间段或跳过的片段]" + (full ? "\n[记录达到上限，后续内容未收录]" : "")
+    return ([header] + records.map { r in
+      let stamp = "\(LiveVideoWindow.clock(r.startMS)) – \(LiveVideoWindow.clock(r.endMS)) [\(r.source) → \(r.target) · \(r.engine)]"
+      switch language {
+      case .original: return stamp + "\n" + r.original
+      case .translation: return stamp + "\n" + r.translated
+      case .bilingual: return stamp + "\n" + r.original + "\n" + r.translated
+      }
+    }).joined(separator: "\n\n") + "\n"
+  }
+}
+
+// One terminal outcome for a file-recognition request. The callback and the
+// watchdog may race on different threads; only the first may publish a result.
+// A cancelled consumer never needs a second callback to release its stream.
+final class MediaRecognitionCompletion<Value: Sendable>: @unchecked Sendable {
+  let stream: AsyncStream<Result<Value, Error>>
+  private let continuation: AsyncStream<Result<Value, Error>>.Continuation
+  private let lock = NSLock()
+  private var completed = false
+  init() {
+    let pair = AsyncStream<Result<Value, Error>>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    stream = pair.stream; continuation = pair.continuation
+  }
+  @discardableResult func finish(_ result: Result<Value, Error>) -> Bool {
+    lock.lock()
+    guard !completed else { lock.unlock(); return false }
+    completed = true; lock.unlock()
+    continuation.yield(result); continuation.finish()
+    return true
+  }
+  deinit { continuation.finish() }
+}
+
+// A timeout is retryable only when the previous native attempt has drained.
+// The attempt returns this typed error AFTER releasing its child lease. Never
+// retry cloud speech automatically: that would replay user audio externally.
+struct MediaSpeechAttemptTimeout: LocalizedError {
+  var errorDescription: String? { "该片段语音识别超时；请重试" }
+}
+@MainActor enum MediaSpeechRetry {
+  static func run<T: Sendable>(onDevice: Bool, authorize: () throws -> Void,
+                               attempt: () async throws -> T) async throws -> T {
+    try Task.checkCancellation(); try authorize()
+    do { return try await attempt() }
+    catch is MediaSpeechAttemptTimeout {
+      guard onDevice else { throw MediaSpeechAttemptTimeout() }
+      try Task.checkCancellation(); try authorize()
+      // A fresh recognizer/request; at most one retry, same local excerpt.
+      return try await attempt()
+    }
+  }
+}
+
+// A cancellation request is not native completion. Await a separate, uncancelled
+// cleanup task so a cancelled caller cannot release its media lease prematurely.
+// A stuck native service intentionally retains the lease; there is no unsafe timeout release.
+@MainActor enum MediaNativeDrain {
+  static func waitUntilTerminal(isTerminal: @escaping @MainActor () -> Bool,
+                                pause: @escaping @MainActor () async -> Void = {
+    try? await Task.sleep(for: .milliseconds(500))
+  }) async {
+    let cleanup = Task { @MainActor in
+      while !isTerminal() { await pause() }
+    }
+    await cleanup.value
+  }
+}
+
+// One app-process media/audio worker at a time. Only the exact owner may release;
+// cancellation is not release. A new view cannot steal a retiring worker's slot.
+@MainActor final class MediaWorkerGate {
+  static let shared = MediaWorkerGate()
+  private var owner: UUID?
+  private var children: Set<UUID> = []
+  private var rendererChild: UUID?
+  var isBusy: Bool { owner != nil || !children.isEmpty || rendererChild != nil }
+  func holdsRenderer(_ token: UUID) -> Bool { rendererChild == token }
+  func ownsRenderer(_ token: UUID, of root: UUID) -> Bool { owner == root && holdsRenderer(token) }
+  // Dedicated renderer slot, independent of the one translation worker.
+  func acquireRenderer(of root: UUID) -> UUID? {
+    guard owner == root, rendererChild == nil else { return nil }
+    let token = UUID(); rendererChild = token; return token
+  }
+  func owns(_ token: UUID) -> Bool { owner == token }
+  func acquire() -> UUID? {
+    guard !isBusy else { return nil }
+    let token = UUID(); owner = token; return token
+  }
+  // One subordinate worker per root. Each has its own release token so a
+  // duplicate or stale release cannot free another still-running worker.
+  func canAcquireChild(of token: UUID) -> Bool { owner == token && children.isEmpty }
+  func acquireChild(of token: UUID) -> UUID? {
+    guard canAcquireChild(of: token) else { return nil }
+    let child = UUID(); children.insert(child); return child
+  }
+  func release(_ token: UUID) {
+    if owner == token { owner = nil }
+    else if rendererChild == token { rendererChild = nil }
+    else { children.remove(token) }
+  }
+}
+
+// Bound app-owned recognition/translation payloads before accumulating an
+// entire excerpt. Never truncate a result to fit: callers report a failure.
+struct MediaPayloadBudget {
+  let maxItems: Int
+  let maxBytes: Int
+  private(set) var items = 0
+  private(set) var bytes = 0
+  mutating func add(_ text: String) throws {
+    let count = text.utf8.count
+    guard items < maxItems, count <= maxBytes - bytes else { throw MediaSubtitleError.tooManyCues }
+    items += 1; bytes += count
+  }
+}
+
+===== END FILE: LinguaBridge/MediaSubtitle.swift =====
+
+===== BEGIN FILE: LinguaBridge/MediaTranslationView.swift | SHA256: a701fe78727d6741d252ff6ecda5318ac2d676c164b9a64593564ce336cbe3d1 | BYTES: 63204 =====
+import AVFoundation
+import AVKit
+import Combine
+import CoreTransferable
+import PhotosUI
+import Speech
+import QuartzCore
+import UIKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+// PhotosPicker's transferred URL is temporary. Copy it before the callback returns,
+// without decoding an entire movie into Data or touching the source asset.
+private struct ImportedPhotoMovie: Transferable {
+  let lease: MediaImportLease
+  static var transferRepresentation: some TransferRepresentation {
+    FileRepresentation(importedContentType: .movie) { received in
+      ImportedPhotoMovie(lease: try MediaImportLease.copy(from: received.file))
+    }
+  }
+}
+
+// File speech uses Apple's supported URL recognizer on bounded audio excerpts.
+// This is intentionally separate from the existing microphone and live controllers.
+@MainActor enum MediaFileSpeech {
+  static func authorize() async throws {
+    try Task.checkCancellation()
+    let existing = SFSpeechRecognizer.authorizationStatus()
+    let granted: Bool
+    if existing == .notDetermined {
+      granted = try await NativePermissionDecision.request { callback in
+        SFSpeechRecognizer.requestAuthorization { callback($0 == .authorized) }
+      }
+    } else { granted = existing == .authorized }
+    try Task.checkCancellation()
+    guard granted else { throw AppError(message: "请在系统设置授权语音识别") }
+  }
+  struct Word: Sendable { let text: String; let start: Double; let duration: Double; let confidence: Double }
+  static func checkAvailability(locale: String, onDevice: Bool) throws -> SFSpeechRecognizer {
+    guard SFSpeechRecognizer.authorizationStatus() == .authorized else { throw AppError(message: "请在系统设置授权语音识别") }
+    guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: locale)), recognizer.isAvailable else {
+      throw AppError(message: "该语言的 Apple 语音识别暂不可用")
+    }
+    if onDevice && !recognizer.supportsOnDeviceRecognition { throw AppError(message: "该语言不支持本机文件语音识别。Apple 离线引擎不会联网识别；请选择受支持的语言，或主动选择其他引擎及识别方式。") }
+    return recognizer
+  }
+  static func recognize(_ scratch: MediaRecognitionScratch, locale: String, onDevice: Bool, owner: UUID,
+                        authorize: () throws -> Void) async throws -> [Word] {
+    try await MediaSpeechRetry.run(onDevice: onDevice, authorize: authorize) {
+      try await recognizeAttempt(scratch, locale: locale, onDevice: onDevice, owner: owner)
+    }
+  }
+  private static func recognizeAttempt(_ scratch: MediaRecognitionScratch, locale: String, onDevice: Bool, owner: UUID) async throws -> [Word] {
+    let recognizer = try checkAvailability(locale: locale, onDevice: onDevice)
+    let request = SFSpeechURLRecognitionRequest(url: scratch.url)
+    request.requiresOnDeviceRecognition = onDevice
+    request.shouldReportPartialResults = false
+    request.addsPunctuation = true
+    try Task.checkCancellation()
+    guard let child = MediaWorkerGate.shared.acquireChild(of: owner) else {
+      throw AppError(message: "上一段语音识别仍在清理，请稍后重试")
+    }
+    var transferred = false
+    defer { if !transferred { MediaWorkerGate.shared.release(child) } }
+    let completion = MediaRecognitionCompletion<[Word]>()
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: .seconds(90))
+    let timedOut = MediaSpeechAttemptTimeout()
+    let recognition = recognizer.recognitionTask(with: request) { result, error in
+      if clock.now >= deadline { completion.finish(.failure(timedOut)); return }
+      if error != nil {
+        // Never mistake network/recognizer errors for silence or silently omit speech.
+        completion.finish(.failure(AppError(message: "该片段语音识别失败；请重试，或确认没有语音后手动跳过")))
+      } else if let result, result.isFinal {
+        do {
+          let segments = result.bestTranscription.segments
+          guard segments.count <= 4096 else { throw MediaSubtitleError.tooManyCues }
+          var budget = MediaPayloadBudget(maxItems: 4096, maxBytes: 128_000)
+          var words = [Word](); words.reserveCapacity(segments.count)
+          for segment in segments {
+            try budget.add(segment.substring)
+            words.append(Word(text: segment.substring, start: segment.timestamp, duration: segment.duration, confidence: Double(segment.confidence)))
+          }
+          completion.finish(clock.now >= deadline ? .failure(timedOut) : .success(words))
+        } catch { completion.finish(.failure(error)) }
+      }
+    }
+    let timeout = Task {
+      do { try await clock.sleep(until: deadline) } catch { return }
+      completion.finish(.failure(timedOut))
+    }
+    let outcome: Result<[Word], Error>
+    do {
+      var received: Result<[Word], Error>?
+      for await result in completion.stream { received = result; break }
+      try Task.checkCancellation()
+      guard clock.now < deadline else { throw timedOut }
+      guard let received else { throw AppError(message: "未取得完整的语音识别结果") }
+      outcome = received
+    } catch { outcome = .failure(error) }
+    timeout.cancel()
+    completion.finish(.failure(CancellationError()))
+    // Allow a short normal native cleanup. If it stalls, transfer the exact
+    // scratch lease and a child gate token to an independent retirement task.
+    // The UI can return an error, but another native worker cannot steal the slot.
+    if recognition.state != .completed { recognition.cancel() }
+    let cleanupDeadline = clock.now.advanced(by: .seconds(5))
+    while recognition.state != .completed && clock.now < cleanupDeadline && !Task.isCancelled {
+      do { try await clock.sleep(for: .milliseconds(100)) } catch { break }
+    }
+    if recognition.state != .completed {
+      transferred = true
+      Task { @MainActor [scratch, recognizer, recognition] in
+        defer { MediaWorkerGate.shared.release(child); withExtendedLifetime(scratch) {}; withExtendedLifetime(recognizer) {} }
+        await MediaNativeDrain.waitUntilTerminal(isTerminal: { recognition.state == .completed })
+      }
+      try Task.checkCancellation()
+      throw AppError(message: "系统语音识别未能及时退出，已保留完成字幕；正在后台清理，若长期无响应请重新打开 App")
+    }
+    withExtendedLifetime(recognizer) {}
+    withExtendedLifetime(scratch) {}
+    try Task.checkCancellation()
+    return try outcome.get()
+  }
+  static func cues(_ words: [Word], startMS: Int, endMS: Int, locale: String) throws -> [MediaRecognitionCandidate] {
+    let separator = locale.hasPrefix("zh") || locale.hasPrefix("ja") ? "" : " "
+    var result = [MediaRecognitionCandidate]()
+    var confidence: Double? = nil; var unknownConfidence = false
+    var current = "", currentStart = startMS, currentEnd = startMS, previousStart = startMS
+    func flush() {
+      if !current.isEmpty, currentEnd > currentStart {
+        result.append(.init(cue: .init(startMS: currentStart, endMS: currentEnd, original: current, translated: ""), confidence: unknownConfidence ? nil : confidence))
+      }
+      current = ""; confidence = nil; unknownConfidence = false
+    }
+    for word in words {
+      let text = MediaSubtitle.clean(word.text)
+      guard !text.isEmpty else { continue }
+      let limit = Double(endMS - startMS) / 1000
+      guard word.start.isFinite, word.duration.isFinite, word.start >= 0, word.duration >= 0,
+        word.start <= limit + 0.05, word.duration <= limit + 1 else { throw MediaSubtitleError.invalidTimeline }
+      let start = min(endMS, startMS + Int((word.start * 1000).rounded()))
+      let end = min(endMS, startMS + Int(((word.start + word.duration) * 1000).rounded()))
+      guard start >= previousStart, start < endMS else { throw MediaSubtitleError.invalidTimeline }
+      previousStart = start
+      if !current.isEmpty && start >= currentEnd && (start - currentStart >= 7500 || start - currentEnd >= 800 || current.count >= 100 || current.last.map { "。！？.!?".contains($0) } == true) { flush() }
+      if current.isEmpty {
+        currentStart = max(start, result.last?.cue.endMS ?? startMS)
+        currentEnd = currentStart
+      }
+      if word.confidence.isFinite && word.confidence > 0 && word.confidence <= 1 { confidence = min(confidence ?? 1, word.confidence) } else { unknownConfidence = true }
+      current += (current.isEmpty ? "" : separator) + text
+      currentEnd = max(currentEnd, min(endMS, max(start + 10, end)))
+    }
+    flush()
+    return result
+  }
+}
+
+private struct MediaSpeechFailure: LocalizedError {
+  let underlying: Error
+  var errorDescription: String? { underlying.localizedDescription }
+}
+
+@MainActor private final class MediaTranslationJob: ObservableObject {
+  @Published private(set) var cues = [MediaSubtitleCue]()
+  @Published private(set) var busy = false
+  @Published private(set) var draining = false
+  @Published private(set) var status = ""
+  @Published private(set) var error = ""
+  @Published private(set) var durationMS = 0
+  @Published private(set) var cursorMS = 0
+  @Published private(set) var skipped = [Int]()
+  @Published private(set) var finished = false
+  @Published private(set) var hasFailedSpeech = false
+  @Published private(set) var canSave = false
+  @Published private var file: URL?
+  @Published private(set) var importingPhoto = false
+  @Published private(set) var cancellingImport = false
+  @Published private(set) var hasVideo = false
+  private var photoTask: Task<Void, Never>?
+  private var photoGeneration = UUID()
+  private(set) var importedLease: MediaImportLease?
+  private var historyID = UUID()
+  private var sourceStamp: SourceStamp?
+  private struct SourceStamp: Equatable { let size: Int; let modified: Date }
+  private var task: Task<Void, Never>?
+  private var generation = UUID()
+  private var pendingEnd: Int?
+  private var pendingReview: [MediaRecognitionCandidate]?
+  @Published private(set) var reviewFailures = 0
+  @Published private(set) var reviewedChanges = 0
+  let appleTranslator = AppleFeatureTranslator()
+  @Published private var plan: Plan?
+  private let chunkMS = 40_000
+  private struct Plan {
+    let from: Language; let to: Language; let engine: FeatureTranslationEngine; let key: String; let onDevice: Bool; let custom: String; let mode: MediaRecognitionMode; let preferences: TranslationPreferences.Snapshot
+    let authorized: @MainActor @Sendable () -> Bool
+  }
+  var selectedName: String { file?.lastPathComponent ?? "未选择文件" }
+  var hasFile: Bool { file != nil }
+  var hasStarted: Bool { plan != nil }
+  var providerName: String { plan.map { $0.engine.displayName } ?? "" }
+  var usesApple: Bool { if let plan, case .apple = plan.engine { return true }; return false }
+  // Importing and inspecting a private file never activates AVAudioSession.
+  // Use one bounded process-wide import domain, not the live audio gate. A
+  // hung provider retains its own lease, but cannot hold the microphone hostage.
+  private static let importWait = NativeProviderWait(
+    busyMessage: "音视频提供商仍在处理旧导入，请稍后重试",
+    timeoutMessage: "音视频导入超过10分钟；可重试，系统可能仍在清理旧任务")
+  private static let importTimeout: Duration = .seconds(600)
+  private struct ValidatedImport: Sendable {
+    let lease: MediaImportLease
+    let video: Bool
+  }
+  func choose(_ url: URL, expectsVideo: Bool) {
+    beginImport(expectsVideo: expectsVideo, hint: MediaImportPolicy.hint(for: url.pathExtension)) {
+      try await Self.copyCoordinated(url)
+    }
+  }
+  // Synchronous provider I/O belongs on a GCD worker, not a cooperative Swift
+  // executor. The outer provider ticket stays occupied until this continuation
+  // actually returns; cancel merely signals the copy and invalidates its reply.
+  private static func copyCoordinated(_ url: URL) async throws -> MediaImportLease {
+    let cancellation = MediaCopyCancellation()
+    return try await withTaskCancellationHandler(operation: {
+      try Task.checkCancellation()
+      return try await withCheckedThrowingContinuation { (reply: CheckedContinuation<MediaImportLease, Error>) in
+        DispatchQueue.global(qos: .userInitiated).async {
+          let result = Result<MediaImportLease, Error> {
+            try cancellation.check()
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            try cancellation.check()
+            var coordinationError: NSError?
+            var copied: Result<MediaImportLease, Error>?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readable in
+              copied = Result { try MediaImportLease.copy(from: readable, checkpoint: cancellation.check) }
+            }
+            try cancellation.check()
+            if let coordinationError { throw coordinationError }
+            guard let copied else { throw AppError(message: "文件提供商没有返回可读取的文件") }
+            return try copied.get()
+          }
+          reply.resume(with: result)
+        }
+      }
+    }, onCancel: { cancellation.cancel() })
+  }
+  private static func validateImport(_ url: URL) async throws -> Bool {
+    let asset = AVURLAsset(url: url)
+    let seconds = try await asset.load(.duration).seconds
+    let audio = try await asset.loadTracks(withMediaType: .audio)
+    let video = try await asset.loadTracks(withMediaType: .video)
+    guard seconds.isFinite, seconds > 0, seconds <= Double(MediaSubtitle.maximumDurationMS) / 1000, !audio.isEmpty,
+      let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A), exporter.supportedFileTypes.contains(.m4a) else {
+      throw AppError(message: "文件没有可转换的音轨，或时长不在0至2小时内")
+    }
+    return !video.isEmpty
+  }
+  func importPhoto(_ item: PhotosPickerItem) {
+    beginImport(expectsVideo: true, hint: "请确认相册视频已下载到本机") {
+      guard let movie = try await item.loadTransferable(type: ImportedPhotoMovie.self) else {
+        throw AppError(message: "相册未返回可读取的视频文件")
+      }
+      return movie.lease
+    }
+  }
+  private func beginImport(expectsVideo: Bool, hint: String,
+                           load: @escaping @MainActor @Sendable () async throws -> MediaImportLease) {
+    guard !busy, !draining, !hasStarted, !importingPhoto else { return }
+    let id = UUID(); photoGeneration = id; importingPhoto = true; cancellingImport = false; error = ""
+    photoTask = Task { [weak self] in
+      // No new UI import can start until this outer reply has finished. The
+      // retained native worker below has no reference to this view or job.
+      defer { self?.importingPhoto = false; self?.cancellingImport = false; self?.photoTask = nil }
+      do {
+        let result = try await Self.importWait.run(timeout: Self.importTimeout) {
+          let lease = try await load()
+          try Task.checkCancellation()
+          let video = try await Self.validateImport(lease.url)
+          try Task.checkCancellation()
+          guard video == expectsVideo else { throw AppError(message: expectsVideo ? "请选择含视频轨的视频文件" : "请选择纯音频文件，视频请使用视频翻译") }
+          return ValidatedImport(lease: lease, video: video)
+        }
+        try Task.checkCancellation()
+        guard let self, self.photoGeneration == id else { return }
+        self.clearSelection(); self.importedLease = result.lease; self.file = result.lease.url; self.hasVideo = result.video
+      } catch {
+        if let self, self.photoGeneration == id, !Task.isCancelled {
+          self.error = "导入失败：\(error.localizedDescription)\n\(hint)"
+        }
+      }
+    }
+  }
+  func cancelPhotoImport() {
+    guard let photoTask, !cancellingImport else { return }
+    photoGeneration = UUID(); cancellingImport = true; photoTask.cancel()
+  }
+  func reset() {
+    guard !busy, !draining, !importingPhoto else { return }
+    cancel(); clearSelection()
+  }
+  private func clearSelection() {
+    file = nil; importedLease = nil; hasVideo = false; plan = nil; historyID = UUID(); sourceStamp = nil; cues = []; pendingEnd = nil; pendingReview = nil; reviewFailures = 0; reviewedChanges = 0; durationMS = 0; cursorMS = 0; skipped = []; finished = false; error = ""; status = ""; hasFailedSpeech = false; canSave = false
+  }
+  func cancel() {
+    cancelPhotoImport()
+    guard !draining else { return }
+    generation = UUID(); appleTranslator.cancel()
+    if let task {
+      draining = true; status = "正在停止并清理当前任务…"; task.cancel()
+      // Do not allow another recognition/export until the cancelled worker exits.
+    } else { busy = false }
+  }
+  func setError(_ value: String) { error = value }
+  func markSaved() { canSave = false }
+  func start(from: Language, to: Language, engine: FeatureTranslationEngine, onDevice: Bool, custom: String, mode: MediaRecognitionMode,
+             cloudConsent: Bool, currentEngine: @escaping @MainActor () -> FeatureTranslationEngine?) {
+    guard !busy, !draining, !importingPhoto, file != nil, from.id != to.id, !finished, plan == nil else { return }
+    var key = ""
+    if case .cloud(let provider) = engine {
+      guard cloudConsent, let available = KeyStore.availableKey(provider), !provider.model.isEmpty,
+            TranslationAPI.canAuthenticate(provider, key: available), provider.textModelIssue == nil else {
+        error = "请先确认云端授权并配置可用的文字翻译服务商及密钥"; return
+      }
+      key = available
+    }
+    let frozenKey = key
+    let authorized: @MainActor @Sendable () -> Bool = {
+      let current = currentEngine()
+      let currentKey: String?
+      if case .cloud(let provider)? = current { currentKey = KeyStore.availableKey(provider) }
+      else { currentKey = nil }
+      return MediaTranslationAuthorization.matches(engine: engine, key: frozenKey, current: current, currentKey: currentKey)
+    }
+    let candidate = Plan(from: from, to: to, engine: engine, key: frozenKey, onDevice: engine.requiresOnDeviceSpeech(preference: onDevice), custom: String(custom.prefix(2000)), mode: mode, preferences: TranslationPreferences.Snapshot(), authorized: authorized)
+    launch(candidate)
+  }
+  func resume() {
+    guard let plan else { return }
+    launch(plan)
+  }
+  private func launch(_ plan: Plan) {
+    guard !busy, !draining, !importingPhoto, !finished, let file else { return }
+    guard plan.authorized() else { error = "翻译服务商或密钥已变化。请恢复原配置，或清除进度后重新授权；不会自动切换服务商。"; return }
+    guard let owner = MediaWorkerGate.shared.acquire() else { error = "其他音视频任务仍在处理或清理，请稍后重试"; return }
+    let id = UUID(); generation = id; busy = true; error = ""; hasFailedSpeech = false
+    status = "正在检查语音权限、翻译引擎和源文件"
+    task = Task { [weak self, lease = importedLease] in
+      defer { MediaWorkerGate.shared.release(owner) }
+      guard let self else { return }
+      defer { withExtendedLifetime(lease) {} }
+      defer {
+        if self.generation == id || self.draining {
+          if self.draining { self.status = "已暂停，当前页面保留已完成片段" }
+          self.draining = false; self.busy = false; self.task = nil
+        }
+      }
+      do { try await self.run(file: file, plan: plan, id: id, owner: owner) }
+      catch {
+        if self.generation == id && !Task.isCancelled { self.error = error.localizedDescription; self.status = self.plan == nil ? "预检未完成；可以修改配置后重新开始" : "已保留完成的片段，可以继续" }
+      }
+    }
+  }
+  private func check(_ id: UUID) throws {
+    try Task.checkCancellation(); guard id == generation else { throw CancellationError() }
+  }
+  // Retain every completed translation in memory; failure resumes only at the first missing cue.
+  private func run(file: URL, plan: Plan, id: UUID, owner: UUID) async throws {
+    let scoped = file.startAccessingSecurityScopedResource()
+    defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+    try verifyAuthorization(plan)
+    if case .apple = plan.engine { try await appleTranslator.requireInstalled(from: plan.from.id, to: plan.to.id); try check(id) }
+    try await MediaFileSpeech.authorize(); try check(id)
+    _ = try MediaFileSpeech.checkAvailability(locale: plan.from.id, onDevice: plan.onDevice)
+    let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey])
+    guard values.isRegularFile == true, let size = values.fileSize, size > 0, let modified = values.contentModificationDate else {
+      throw AppError(message: "无法验证原文件状态，请先将音视频保存到本机文件")
+    }
+    let stamp = SourceStamp(size: size, modified: modified)
+    if let sourceStamp, sourceStamp != stamp { throw AppError(message: "原文件已改变，请重新选择文件，避免时间轴混合") }
+    let asset = AVURLAsset(url: file)
+    let seconds = try await asset.load(.duration).seconds
+    guard seconds.isFinite, seconds > 0, seconds <= Double(MediaSubtitle.maximumDurationMS) / 1000 else {
+      throw AppError(message: "仅支持时长大于零且不超过2小时的音视频文件")
+    }
+    let total = Int((seconds * 1000).rounded(.up))
+    guard total > 0, !(try await asset.loadTracks(withMediaType: .audio)).isEmpty else { throw AppError(message: "文件没有可读取的音轨") }
+    try check(id)
+    if durationMS != 0 && durationMS != total { throw AppError(message: "原文件时长已改变，请重新选择文件") }
+    try verifyAuthorization(plan)
+    try verifySource(file, stamp: stamp)
+    // Freeze only after permission, language support and file preflight succeed.
+    if self.plan == nil { self.plan = plan }
+    sourceStamp = stamp; durationMS = total
+    while cursorMS < durationMS {
+      try check(id); try verifyAuthorization(plan)
+      try verifySource(file, stamp: stamp)
+      if pendingEnd == nil {
+        let start = cursorMS, end = min(durationMS, start + chunkMS)
+        status = "正在识别 \(MediaSubtitle.clock(start)) – \(MediaSubtitle.clock(end))"
+        do {
+          let incoming = try await recognizeExcerpt(asset: asset, start: start, end: end, plan: plan, id: id, owner: owner)
+          try check(id); try verifySource(file, stamp: stamp)
+          guard !incoming.isEmpty else { throw MediaSpeechFailure(underlying: AppError(message: "未识别到文字；请确认是否为静音片段")) }
+          let combined = cues + incoming.map(\.cue)
+          try MediaSubtitle.validate(combined, durationMS: total)
+          cues = combined; pendingEnd = end
+          pendingReview = plan.mode.needsReview(incoming) ? incoming : nil
+        } catch {
+          try check(id); try verifyAuthorization(plan); hasFailedSpeech = error is MediaSpeechFailure; throw error
+        }
+      }
+      // Publish first-pass translations before optional second recognition.
+      while let index = cues.firstIndex(where: { $0.translated.isEmpty }) {
+        try check(id)
+        let cue = cues[index]
+        status = "正在翻译字幕 \(index + 1)/\(cues.count)"
+        let previous = index > 0 ? cues[index - 1] : nil
+        try verifySource(file, stamp: stamp)
+        let text = try await translate(cue.original, plan: plan, previous: previous)
+        try check(id); try verifySource(file, stamp: stamp)
+        var next = cues; next[index].translated = MediaSubtitle.clean(text)
+        guard !next[index].translated.isEmpty else { throw MediaSubtitleError.emptyText }
+        try MediaSubtitle.validate(next, durationMS: total)
+        cues = next
+      }
+      if let first = pendingReview, let end = pendingEnd {
+        status = "正在二次识别；保留第一遍字幕"
+        do {
+          let second = try await recognizeExcerpt(asset: asset, start: cursorMS, end: end, plan: plan, id: id, owner: owner)
+          try check(id)
+          let proposals = MediaRecognitionReview.proposals(first: first, second: second)
+          var next = cues
+          var changes = 0
+          // A correction is published atomically with its matching translation.
+          // On any failure, the complete first-pass result stays intact.
+          for index in next.indices {
+            guard let replacement = proposals[next[index].id] else { continue }
+            try check(id)
+            let previous = index > 0 ? next[index - 1] : nil
+            let text = try await translate(replacement, plan: plan, previous: previous)
+            try check(id)
+            next[index].original = replacement; next[index].translated = MediaSubtitle.clean(text)
+            guard !next[index].translated.isEmpty else { throw MediaSubtitleError.emptyText }
+            changes += 1
+          }
+          try MediaSubtitle.validate(next, durationMS: total, requireTranslation: true)
+          try check(id); try verifySource(file, stamp: stamp)
+          cues = next; reviewedChanges += changes
+        } catch {
+          try check(id) // Pause/cancel retains pendingReview for explicit resume.
+          try verifyAuthorization(plan)
+          // A retiring Speech child must not be followed by another excerpt.
+          // Keep the first pass and pending review for explicit resume.
+          guard MediaWorkerGate.shared.canAcquireChild(of: owner) else { throw error }
+          reviewFailures += 1
+        }
+        pendingReview = nil
+      }
+      try verifySource(file, stamp: stamp)
+      guard let end = pendingEnd else { throw MediaSubtitleError.invalidTimeline }
+      cursorMS = end; pendingEnd = nil
+    }
+    try check(id); try verifyAuthorization(plan)
+    try MediaSubtitle.validate(cues, durationMS: total, requireTranslation: true)
+    finished = true; canSave = !cues.isEmpty; status = skipped.isEmpty ? "已处理完成" : "处理结束（含手动跳过的片段）"
+  }
+  private func verifyAuthorization(_ plan: Plan) throws {
+    guard plan.authorized() else { throw AppError(message: "翻译授权或密钥已变化，已停止后续请求。已发送部分可能计费。", recovery: .pause) }
+  }
+  private func translate(_ text: String, plan: Plan, previous: MediaSubtitleCue?) async throws -> String {
+    try verifyAuthorization(plan)
+    let result: String
+    switch plan.engine {
+    case .apple:
+      result = try await appleTranslator.translate(text, from: plan.from.id, to: plan.to.id)
+    case .cloud(let provider):
+      result = try await TranslationAPI(provider: provider, key: plan.key).translate(text, from: plan.from.english, to: plan.to.english, custom: plan.custom,
+        contextSource: previous?.original ?? "", contextTranslation: previous?.translated ?? "", preferenceSnapshot: plan.preferences, authorizePart: plan.authorized)
+    }
+    try Task.checkCancellation(); try verifyAuthorization(plan)
+    return result
+  }
+  private func verifySource(_ file: URL, stamp: SourceStamp) throws {
+    let now = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey])
+    guard now.isRegularFile == true, now.fileSize == stamp.size, now.contentModificationDate == stamp.modified else {
+      throw AppError(message: "处理期间原文件已改变，请重新选择文件")
+    }
+  }
+  private func recognizeExcerpt(asset: AVURLAsset, start: Int, end: Int, plan: Plan, id: UUID, owner: UUID) async throws -> [MediaRecognitionCandidate] {
+    let scratch = try MediaRecognitionScratch.make()
+    defer { withExtendedLifetime(scratch) {} }
+    let excerpt = scratch.url
+    guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A), exporter.supportedFileTypes.contains(.m4a) else {
+      throw AppError(message: "当前音视频格式无法转换，请先转为 M4A、MP3 或 MP4")
+    }
+    let startTime = CMTime(value: Int64(start), timescale: 1000)
+    let endTime = CMTimeMinimum(CMTime(value: Int64(end), timescale: 1000), try await asset.load(.duration))
+    exporter.timeRange = CMTimeRange(start: startTime, end: endTime)
+    try await exporter.export(to: excerpt, as: .m4a)
+    try check(id)
+    try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: excerpt.path)
+    try verifyAuthorization(plan)
+    do {
+      let words = try await MediaFileSpeech.recognize(scratch, locale: plan.from.id, onDevice: plan.onDevice, owner: owner) {
+        try check(id); try verifyAuthorization(plan)
+      }
+      try check(id); try verifyAuthorization(plan)
+      return try MediaFileSpeech.cues(words, startMS: start, endMS: end, locale: plan.from.id)
+    } catch {
+      try check(id); try verifyAuthorization(plan); throw MediaSpeechFailure(underlying: error)
+    }
+  }
+  // Only an explicit user action can skip a failed speech segment.
+  func skipFailedSpeech() {
+    guard !busy, !draining, let plan, hasFailedSpeech, pendingEnd == nil, cursorMS < durationMS else { return }
+    guard plan.authorized() else { error = "翻译授权已变化，请恢复原配置后继续"; return }
+    skipped.append(cursorMS); cursorMS = min(durationMS, cursorMS + chunkMS); hasFailedSpeech = false; error = ""; status = "已手动跳过该片段；字幕可能不完整"
+  }
+  func update(_ cue: MediaSubtitleCue) {
+    guard !busy, finished, let index = cues.firstIndex(where: { $0.id == cue.id }) else { return }
+    do {
+      var next = cues; next[index] = cue
+      try MediaSubtitle.validate(next, durationMS: durationMS, requireTranslation: true)
+      cues = next; canSave = true; error = ""
+    } catch { self.error = error.localizedDescription }
+  }
+  // Playback is read-only and uses the same source metadata checks as translation.
+  func playbackSource() throws -> URL {
+    guard finished, !busy, let file, let sourceStamp else { throw AppError(message: "请先完成音视频翻译") }
+    let scoped = file.startAccessingSecurityScopedResource()
+    defer { if scoped { file.stopAccessingSecurityScopedResource() } }
+    let values = try file.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey])
+    guard values.isRegularFile == true, values.fileSize == sourceStamp.size, values.contentModificationDate == sourceStamp.modified else {
+      throw AppError(message: "原文件已改变或不可读取，请重新导入")
+    }
+    try MediaSubtitle.validate(cues, durationMS: durationMS, requireTranslation: true)
+    return file
+  }
+  func historyEntry() -> Entry? {
+    guard let plan, finished, !cues.isEmpty else { return nil }
+    let note = skipped.isEmpty ? "" : "[手动跳过 \(skipped.count) 段，字幕可能不完整]\n"
+    let original = note + cues.map(\.original).joined(separator: "\n")
+    let translated = note + cues.map(\.translated).joined(separator: "\n")
+    guard original.utf8.count + translated.utf8.count <= 256_000 else { return nil }
+    return Entry(id: historyID, original: original, translated: translated, from: plan.from.name, to: plan.to.name, model: plan.engine.modelName)
+  }
+}
+
+struct MediaSubtitleDocument: FileDocument {
+  static var readableContentTypes: [UTType] { [.plainText, .data] }
+  var data: Data
+  init(data: Data) { self.data = data }
+  init(configuration: ReadConfiguration) throws {
+    guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+    self.data = data
+  }
+  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
+@MainActor struct MediaTranslationView: View {
+  @State private var video = false
+  var body: some View { MediaTranslationModeView(video: $video).id(video) }
+}
+@MainActor private struct MediaTranslationModeView: View {
+  @Binding var video: Bool
+  @AppStorage("audioEngineV110") private var audioEngine = ""
+  @AppStorage("videoEngineV110") private var videoEngine = ""
+  @State private var showPacks = false
+  @State private var showLiveAudio = false
+  @State private var consentedEngine: FeatureTranslationEngine?
+  private var resolvedEngine: FeatureTranslationEngine? { try? FeatureTranslationEngine.resolve(engineSelection.wrappedValue, providers: store.providers, current: store.current) }
+  private var engineSelection: Binding<String> { video ? $videoEngine : $audioEngine }
+  @EnvironmentObject private var store: Store
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  @StateObject private var job = MediaTranslationJob()
+  @AppStorage private var fromID: String
+  @AppStorage private var toID: String
+  @AppStorage private var onDevice: Bool
+  @AppStorage private var recognitionMode: MediaRecognitionMode
+  init(video: Binding<Bool>) {
+    _video = video
+    let prefix = video.wrappedValue ? "video" : "media"
+    _fromID = AppStorage(wrappedValue: "it-IT", "\(prefix)FromV110")
+    _toID = AppStorage(wrappedValue: "zh-CN", "\(prefix)ToV110")
+    _onDevice = AppStorage(wrappedValue: true, "\(prefix)SpeechLocalV110")
+    _recognitionMode = AppStorage(wrappedValue: MediaRecognitionMode.balanced, "\(prefix)RecognitionModeV110")
+  }
+  @State private var importing = false
+  @State private var photoSelection: PhotosPickerItem?
+  @State private var confirmSkip = false
+  @State private var confirmExit = false
+  @State private var confirmReset = false
+  @State private var format = MediaSubtitleFormat.srt
+  @State private var language = MediaSubtitleLanguage.translation
+  @State private var exporting = false
+  @State private var document: MediaSubtitleDocument?
+  @State private var exportType: UTType = .plainText
+  @State private var exportName = "LinguaBridge.srt"
+  @State private var editing: MediaSubtitleCue?
+  @State private var playback: MediaPlaybackRequest?
+  @State private var burnRequest: MediaPlaybackRequest?
+  private var from: Language { Language.all.first { $0.id == fromID } ?? Language.all[1] }
+  private var to: Language { Language.all.first { $0.id == toID } ?? Language.all[0] }
+  var body: some View {
+    NavigationStack {
+      List {
+        Section("功能") {
+          Picker("翻译功能", selection: $video) { Text("音频翻译").tag(false); Text("视频翻译").tag(true) }
+            .pickerStyle(.segmented).disabled(job.hasFile || job.importingPhoto || job.busy)
+        }
+        Section(video ? "实时视频声音翻译" : "实时音频翻译") {
+          Button("边播放边翻译（实验版）") { showLiveAudio = true }.disabled(job.hasFile || job.busy || job.importingPhoto)
+          Text(video ? "独立于下方批量翻译及区域 OCR；无需提前处理完整影片。" : "选择本地音频或已存入“文件”的 WhatsApp 语音；无需提前处理完整音频。与视频及区域 OCR 独立。") .font(.caption).foregroundStyle(.secondary)
+        }
+        Section(video ? "视频音轨翻译（批量）" : "音频翻译（批量）") {
+          Button { importing = true } label: { Label(video ? "选择视频文件" : "选择音频 / WhatsApp 语音", systemImage: "folder") }.disabled(job.busy || job.hasStarted || job.importingPhoto)
+          if video { PhotosPicker(selection: $photoSelection, matching: .videos, preferredItemEncoding: .current) {
+            Label("从相册选择视频", systemImage: "photo.on.rectangle")
+          }.disabled(job.busy || job.hasStarted || job.importingPhoto) }
+          if job.importingPhoto {
+            ProgressView(job.cancellingImport ? "正在取消导入；旧文件任务将独立清理…" : "正在分块复制并检查音视频文件，云端文件可能需要下载")
+            Button("取消导入", role: .destructive) { job.cancelPhotoImport() }.disabled(job.cancellingImport)
+          }
+          Text(job.selectedName).font(.caption).textSelection(.enabled)
+          Text("批量导入最多64 GiB，需在设备上保留额外512 MiB空间；单次导入最多等待10分钟，可随时取消。边播放边翻译仍可直接选择外部文件。").font(.caption).foregroundStyle(.secondary)
+          Text(video ? "支持 Apple 原生可解码的视频及音轨，当前批量处理最长2小时；不支持的格式会提示。未加入第三方解码器。" : "WhatsApp：长按语音 → 转发/分享 → 存储到“文件” → 在此选择。支持系统可解码的音轨；OGG/Opus 可能需要转换为 M4A。当前批量处理最长2小时。不支持直接分享到本 App。") .font(.caption).foregroundStyle(.secondary)
+          Picker("原始语音语言", selection: $fromID) { ForEach(Language.all.filter { $0.id != toID }) { Text($0.name).tag($0.id) } }.disabled(job.hasStarted || job.busy)
+          Picker("翻译语言", selection: $toID) { ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) } }.disabled(job.hasStarted || job.busy)
+          if job.hasStarted ? job.usesApple : resolvedEngine == .apple {
+            Label("Apple 离线模式：仅设备端语音识别", systemImage: "lock.shield").font(.caption)
+          } else {
+            Toggle("仅设备端语音识别", isOn: $onDevice).disabled(job.hasStarted || job.busy)
+          }
+          Picker("识别精度", selection: $recognitionMode) { ForEach(MediaRecognitionMode.allCases) { Text($0.label).tag($0) } }.disabled(job.hasStarted || job.busy)
+          Text(recognitionMode.explanation + " 二次识别使用相同的 Apple 引擎，可能增加翻译调用；置信度不足时保留首遍结果。切换到其他 App 会暂停。") .font(.caption).foregroundStyle(.secondary)
+          Text("Apple 离线模式强制本机语音识别及离线翻译。选择其他引擎时，关闭仅设备端识别才允许 Apple 联网识别音频；云端文字翻译可能产生费用。识别按40秒分段。当前为预处理后播放，并非实时边播边译。") .font(.caption).foregroundStyle(.secondary)
+          if !job.hasStarted {
+            FeatureEnginePicker(providers: store.providers, selection: engineSelection).disabled(job.busy)
+            if let engine = resolvedEngine, case .cloud = engine {
+              Toggle("允许发送识别文字至所选服务商（可能计费）", isOn: Binding(get: { consentedEngine == engine }, set: { consentedEngine = $0 ? engine : nil })).disabled(job.busy)
+            }
+          } else { Text(job.providerName).font(.caption) }
+          if job.hasStarted ? job.usesApple : engineSelection.wrappedValue == FeatureTranslationEngine.appleID {
+            Button("检查 / 下载 Apple 语言包") { showPacks = true }.disabled(job.busy)
+            Text("使用已安装语言包，不需要第三方 API Key。Apple 翻译不使用云端术语提示。") .font(.caption).foregroundStyle(.secondary)
+          }
+          if job.draining {
+            ProgressView("正在停止并清理当前任务…")
+            Text("须等待系统确认结束，期间不会启动新任务。如果系统长期不响应，请重新打开 App；未保存的片段可能丢失。") .font(.caption).foregroundStyle(.secondary)
+          }
+          else if job.busy { Button("暂停处理", role: .destructive) { job.cancel() } }
+          else if !job.finished {
+            Button(job.hasStarted ? "继续处理" : "开始识别及翻译") {
+              guard phase == .active else { return }
+              if job.hasStarted { job.resume(); return }
+              do {
+                let selection = engineSelection.wrappedValue
+                let engine = try FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current)
+                job.start(from: from, to: to, engine: engine, onDevice: onDevice, custom: UserDefaults.standard.string(forKey: "translationPrompt") ?? "", mode: recognitionMode,
+                          cloudConsent: consentedEngine == engine, currentEngine: { [store] in
+                  guard let current = try? FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current),
+                      current == .apple || store.configurationWritable else { return nil }
+                return current
+                })
+              } catch { job.setError(error.localizedDescription) }
+            }.disabled(!job.hasFile || from.id == to.id || job.importingPhoto || phase != .active)
+          }
+          if job.durationMS > 0 { ProgressView(value: Double(job.cursorMS), total: Double(job.durationMS)) }
+          if !job.status.isEmpty { Text(job.status).font(.caption) }
+          if job.reviewedChanges > 0 { Text("已复核修正 \(job.reviewedChanges) 条字幕").font(.caption) }
+          if job.reviewFailures > 0 { Text("\(job.reviewFailures) 段复核失败，已保留首遍字幕").foregroundStyle(.orange).font(.caption) }
+          if !job.error.isEmpty { Text(job.error).foregroundStyle(.red).font(.caption) }
+          if job.hasFailedSpeech && !job.busy && !job.draining { Button("确认无语音，跳过本段", role: .destructive) { confirmSkip = true }.disabled(job.busy) }
+          if !job.skipped.isEmpty { Text("已手动跳过 \(job.skipped.count) 段，导出的字幕可能不完整。") .foregroundStyle(.orange).font(.caption) }
+        }
+        if !job.cues.isEmpty {
+          Section("字幕结果 · \(job.cues.count) 条") {
+            ForEach(job.cues) { cue in
+              VStack(alignment: .leading, spacing: 5) {
+                Text("\(MediaSubtitle.clock(cue.startMS)) – \(MediaSubtitle.clock(cue.endMS))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(cue.original).textSelection(.enabled)
+                Text(cue.translated.isEmpty ? "待翻译" : cue.translated).foregroundStyle(.indigo).textSelection(.enabled)
+                if job.finished { Button("编辑字幕及时间") { editing = cue }.buttonStyle(.borderless) }
+              }
+            }
+          }
+        }
+        if job.finished && !job.cues.isEmpty {
+          Section("同步字幕播放") {
+            Button {
+              do { playback = MediaPlaybackRequest(url: try job.playbackSource(), lease: job.importedLease, cues: job.cues, durationMS: job.durationMS, language: language) }
+              catch { job.setError(error.localizedDescription) }
+            } label: { Label("播放原音视频及同步字幕", systemImage: "play.rectangle") }
+            Text("播放时可切换原文、译文、双语字幕；不会重新翻译或修改原文件。") .font(.caption).foregroundStyle(.secondary)
+          }
+          if job.hasVideo {
+            Section("视频内嵌字幕（实验版）") {
+              Button {
+                do {
+                  let url = try job.playbackSource()
+                  try MediaBurnPolicy.validate(job.cues, durationMS: job.durationMS, language: language)
+                  burnRequest = MediaPlaybackRequest(url: url, lease: job.importedLease, cues: job.cues, durationMS: job.durationMS, language: language)
+                } catch { job.setError(error.localizedDescription) }
+              } label: { Label("生成带字幕的 MP4 视频", systemImage: "film") }
+              Text("使用下方选择的字幕语言。重新编码为最高1080p级别、30帧/秒；实验版限30分钟、600条字幕，原文件不变。导出后请检查画面、声音与字幕。") .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+          Section("导出字幕文件") {
+            Picker("格式", selection: $format) { ForEach(MediaSubtitleFormat.allCases) { Text($0.label).tag($0) } }
+            Picker("字幕语言", selection: $language) { ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) } }
+            Button { prepareExport() } label: { Label("保存 / 导出字幕", systemImage: "square.and.arrow.up") }
+            Button("保存文字到历史记录") {
+              guard let entry = job.historyEntry() else { job.setError("文字总量超过历史记录安全上限，请导出字幕文件"); return }
+              guard store.keepHistory else { job.setError("历史保存已关闭，请在设置启用或直接导出字幕"); return }
+              Task {
+                if await store.recordMediaEntry(entry), job.historyEntry()?.id == entry.id { job.markSaved() }
+              }
+            }.disabled(!job.canSave || store.pendingHistoryWrites > 0)
+            Text("历史记录保存文字；带时间轴的完整字幕请导出到文件。") .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        if job.hasFile { Button("清除并选择新文件", role: .destructive) { confirmReset = true }.disabled(job.busy || job.importingPhoto) }
+      }.navigationTitle(video ? "视频翻译" : "音频翻译").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { if job.hasStarted { confirmExit = true } else { dismiss() } } } }
+        .interactiveDismissDisabled(job.hasStarted)
+        .onChange(of: photoSelection) { _, item in
+          if let item { job.importPhoto(item); photoSelection = nil }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .audio, .movie]) { result in
+          switch result { case .success(let url): job.choose(url, expectsVideo: video); case .failure: job.setError("无法导入文件") }
+        }
+        .fileExporter(isPresented: $exporting, document: document, contentType: exportType, defaultFilename: exportName) { result in
+          if case .failure = result { job.setError("字幕导出失败，请检查存储空间和文件权限") }
+          document = nil
+        }
+        .background { AppleFeatureTranslationHost(translator: job.appleTranslator) }
+        .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: from.id, toID: to.id).environmentObject(store) }
+        .sheet(isPresented: $showLiveAudio) { LiveVideoAudioView(kind: video ? .video : .audio).environmentObject(store) }
+        .sheet(item: $playback) { request in
+          MediaSubtitlePlaybackView(request: request)
+        }
+        .sheet(item: $burnRequest) { request in
+          MediaBurnView(request: request)
+        }
+        .sheet(item: $editing) { cue in
+          MediaCueEditor(cue: cue) { job.update($0) }
+        }
+        .confirmationDialog("确认此段没有需要翻译的语音？跳过后字幕可能不完整。", isPresented: $confirmSkip, titleVisibility: .visible) {
+          Button("跳过片段", role: .destructive) { job.skipFailedSpeech() }
+        }
+        .confirmationDialog("关闭后未导出的字幕和进度会丢失。确定关闭？", isPresented: $confirmExit, titleVisibility: .visible) {
+          Button("关闭", role: .destructive) { job.cancel(); dismiss() }
+        }
+        .confirmationDialog("清除当前字幕和处理进度？", isPresented: $confirmReset, titleVisibility: .visible) {
+          Button("清除", role: .destructive) { job.reset() }
+        }
+        .onChange(of: resolvedEngine) { _, _ in consentedEngine = nil; if job.busy { job.cancel() } }
+        .onChange(of: phase) { _, value in if value == .background && (job.busy || job.importingPhoto) { job.cancel() } }
+        .onDisappear { job.cancel() }
+    }
+  }
+  private func prepareExport() {
+    do {
+      let text = try MediaSubtitle.export(job.cues, durationMS: job.durationMS, format: format, language: language)
+      document = MediaSubtitleDocument(data: Data(text.utf8))
+      // Dynamic UTType preserves the requested extension when the system has no registered type.
+      exportType = UTType(filenameExtension: format.rawValue, conformingTo: .plainText) ?? .data
+      exportName = "LinguaBridge-\(language.rawValue).\(format.rawValue)"
+      exporting = true
+    } catch { job.setError(error.localizedDescription) }
+  }
+}
+@MainActor private struct MediaCueEditor: View {
+  @Environment(\.dismiss) private var dismiss
+  @State var cue: MediaSubtitleCue
+  let save: (MediaSubtitleCue) -> Void
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("时间（毫秒）") {
+          TextField("起始", value: $cue.startMS, format: .number.grouping(.never)).keyboardType(.numberPad)
+          TextField("结束", value: $cue.endMS, format: .number.grouping(.never)).keyboardType(.numberPad)
+        }
+        Section("原文") { TextEditor(text: $cue.original).frame(minHeight: 100) }
+        Section("译文") { TextEditor(text: $cue.translated).frame(minHeight: 100) }
+      }.navigationTitle("编辑字幕").toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) { Button("保存") { save(cue); dismiss() } }
+      }
+    }
+  }
+}
+
+// A read-only playback session. The selected file is never rewritten or sent to a provider.
+private struct MediaPlaybackRequest: Identifiable {
+  let id = UUID()
+  let url: URL
+  let lease: MediaImportLease?
+  let cues: [MediaSubtitleCue]
+  let durationMS: Int
+  let language: MediaSubtitleLanguage
+}
+@MainActor private struct MediaSubtitlePlaybackView: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  let request: MediaPlaybackRequest
+  @State private var player: AVPlayer?
+  @State private var scoped = false
+  @State private var openID: UUID?
+  @State private var language: MediaSubtitleLanguage = .translation
+  @State private var errorMessage = ""
+  @State private var video = false
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 16) {
+        Picker("字幕", selection: $language) {
+          ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) }
+        }.pickerStyle(.segmented)
+        if let player {
+          // Observe the actual media clock rather than a separate wall-clock timer.
+          // This also follows pauses, seeking, and playback rate changes.
+          VideoPlayer(player: player)
+            .frame(maxHeight: video ? 360 : 120)
+            .accessibilityLabel(video ? "视频播放器" : "音频播放器")
+          TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+            let ms = MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds,
+              ready: player.currentItem?.status == .readyToPlay, durationMS: request.durationMS) ?? -1
+            let cue = MediaSubtitle.activeCue(in: request.cues, atMS: ms)
+            VStack(spacing: 8) {
+              if player.currentItem?.status == .failed { Text("播放失败，请检查原文件和格式").foregroundStyle(.red) }
+              Text(cue.map { MediaSubtitle.playbackText($0, language: language) } ?? " ")
+                .font(.system(size: 22)).multilineTextAlignment(.center)
+                .foregroundStyle(.white).textSelection(.enabled)
+                .frame(maxWidth: .infinity, minHeight: 64).padding(12)
+                .background(.black.opacity(0.88), in: RoundedRectangle(cornerRadius: 8))
+              Text(MediaSubtitle.clock(max(0, ms), separator: "."))
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+          }
+          Text("字幕跟随本页播放时间；系统全屏或画中画不保证显示本页字幕。")
+            .font(.caption).foregroundStyle(.secondary)
+        } else if errorMessage.isEmpty { ProgressView("正在读取原文件") }
+        if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red) }
+        Spacer(minLength: 0)
+      }.padding().navigationTitle("同步字幕播放").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { close(); dismiss() } } }
+        .task { await open() }
+        .onChange(of: phase) { _, value in if value != .active { player?.pause() } }
+        .onDisappear { close() }
+    }
+  }
+  private func open() async {
+    guard player == nil, openID == nil, !Task.isCancelled else { return }
+    let id = UUID(); openID = id
+    language = request.language
+    scoped = request.url.startAccessingSecurityScopedResource()
+    do {
+      let asset = AVURLAsset(url: request.url)
+      let duration = try await asset.load(.duration).seconds
+      let playable = try await asset.load(.isPlayable)
+      let tracks = try await asset.loadTracks(withMediaType: .video)
+      try Task.checkCancellation()
+      guard openID == id else { return }
+      guard playable, duration.isFinite, duration > 0,
+            abs(duration * 1000 - Double(request.durationMS)) <= 2 else {
+        throw AppError(message: "原文件不能播放或时长发生变化")
+      }
+      video = !tracks.isEmpty
+      player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+    } catch {
+      guard openID == id else { return }
+      close()
+      if !Task.isCancelled { errorMessage = "无法播放原文件，请检查格式和文件权限。" }
+    }
+  }
+  private func close() {
+    openID = nil
+    player?.pause(); player?.replaceCurrentItem(with: nil); player = nil
+    if scoped { request.url.stopAccessingSecurityScopedResource(); scoped = false }
+  }
+}
+
+// The output is owned separately from the source. Never overwrite user media.
+private final class MediaBurnOutput {
+  let url: URL
+  private let directory: URL
+  init() throws {
+    directory = FileManager.default.temporaryDirectory.appendingPathComponent("LinguaBridge-burn-" + UUID().uuidString, isDirectory: true)
+    url = directory.appendingPathComponent("LinguaBridge-subtitled.mp4")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.protectionKey: FileProtectionType.complete])
+  }
+  deinit { try? FileManager.default.removeItem(at: directory) }
+}
+
+@MainActor private enum MediaBurnRenderer {
+  static func render(_ request: MediaPlaybackRequest) async throws -> MediaBurnOutput {
+    try Task.checkCancellation()
+    guard let owner = MediaWorkerGate.shared.acquire() else { throw AppError(message: "其他音视频任务仍在处理或清理，请稍后重试") }
+    defer { MediaWorkerGate.shared.release(owner) }
+    try MediaBurnPolicy.validate(request.cues, durationMS: request.durationMS, language: request.language)
+    let scoped = request.url.startAccessingSecurityScopedResource()
+    defer { if scoped { request.url.stopAccessingSecurityScopedResource() }; withExtendedLifetime(request.lease) {} }
+    let asset = AVURLAsset(url: request.url)
+    let duration = try await asset.load(.duration)
+    let videoTracks = try await asset.loadTracks(withMediaType: .video)
+    let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+    guard duration.seconds.isFinite, duration.seconds > 0, abs(duration.seconds * 1000 - Double(request.durationMS)) <= 2,
+      videoTracks.count == 1, audioTracks.count == 1, let track = videoTracks.first else {
+      throw AppError(message: "实验版仅支持单视频轨、单音轨的普通视频，且源时长必须一致")
+    }
+    let timeRange = try await track.load(.timeRange)
+    guard abs(timeRange.start.seconds) <= 0.001, abs(timeRange.duration.seconds - duration.seconds) <= 0.05 else {
+      throw AppError(message: "当前视频轨时间轴不适合内嵌字幕，请先转为普通 MP4")
+    }
+    let natural = try await track.load(.naturalSize)
+    let preferred = try await track.load(.preferredTransform)
+    let bounds = CGRect(origin: .zero, size: natural).applying(preferred).standardized
+    guard bounds.minX.isFinite, bounds.minY.isFinite,
+      let size = MediaBurnPolicy.renderSize(width: Double(bounds.width), height: Double(bounds.height)) else {
+      throw AppError(message: "无法确定视频画面尺寸")
+    }
+    let width = CGFloat(size.width), height = CGFloat(size.height)
+    let canvas = CGRect(x: 0, y: 0, width: width, height: height)
+    // Fit without stretching or cropping, and normalize a rotated track's origin.
+    let scale = min(width / bounds.width, height / bounds.height)
+    let transform = preferred.concatenating(CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY))
+      .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+      .concatenating(CGAffineTransform(translationX: (width - bounds.width * scale) / 2, y: (height - bounds.height * scale) / 2))
+    let instruction = AVMutableVideoCompositionInstruction()
+    instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+    let trackInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
+    trackInstruction.setTransform(transform, at: .zero)
+    instruction.layerInstructions = [trackInstruction]
+    let composition = AVMutableVideoComposition()
+    composition.renderSize = canvas.size
+    composition.frameDuration = CMTime(value: 1, timescale: 30)
+    composition.instructions = [instruction]
+    let parent = CALayer(); parent.frame = canvas
+    let video = CALayer(); video.frame = canvas; parent.addSublayer(video)
+    let overlay = CALayer(); overlay.frame = canvas; overlay.isGeometryFlipped = true; parent.addSublayer(overlay)
+    let textWidth = width * 0.88
+    let padding = max(4, min(width, height) * 0.012)
+    guard textWidth > 2 * padding, height >= 160, width >= 160 else {
+      throw AppError(message: "视频尺寸过小，无法安全排版字幕")
+    }
+    let font = UIFont.systemFont(ofSize: max(12, min(width, height) * 0.045), weight: .semibold)
+    let style = NSMutableParagraphStyle(); style.alignment = .center; style.lineBreakMode = .byWordWrapping
+    for cue in request.cues {
+      try Task.checkCancellation()
+      let text = MediaSubtitle.playbackText(cue, language: request.language)
+      let attributed = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: UIColor.white, .paragraphStyle: style])
+      let measured = attributed.boundingRect(with: CGSize(width: textWidth - 2 * padding, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+      let textHeight = ceil(measured.height) + 2 * padding + 2
+      guard textHeight.isFinite, textHeight <= height * 0.36, measured.width <= textWidth - 2 * padding + 1 else {
+        throw AppError(message: "字幕过长无法安全排版，请缩短字幕或改为单语导出")
+      }
+      let background = CALayer(); background.frame = CGRect(x: (width - textWidth) / 2, y: height - height * 0.07 - textHeight, width: textWidth, height: textHeight)
+      background.backgroundColor = UIColor.black.withAlphaComponent(0.82).cgColor; background.cornerRadius = padding; background.opacity = 0
+      let caption = CATextLayer(); caption.frame = background.bounds.insetBy(dx: padding, dy: padding)
+      caption.string = attributed; caption.alignmentMode = .center; caption.isWrapped = true; caption.contentsScale = 1
+      background.addSublayer(caption); overlay.addSublayer(background)
+      let show = CABasicAnimation(keyPath: "opacity")
+      show.fromValue = 1; show.toValue = 1
+      show.beginTime = AVCoreAnimationBeginTimeAtZero + Double(cue.startMS) / 1000
+      show.duration = Double(cue.endMS - cue.startMS) / 1000
+      show.fillMode = .removed; show.isRemovedOnCompletion = false
+      background.add(show, forKey: "visibleDuringCue")
+    }
+    composition.animationTool = AVVideoCompositionCoreAnimationTool(postProcessingAsVideoLayer: video, in: parent)
+    guard let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetHighestQuality), exporter.supportedFileTypes.contains(.mp4) else {
+      throw AppError(message: "此视频不能导出为 MP4")
+    }
+    exporter.videoComposition = composition
+    exporter.metadata = []
+    exporter.shouldOptimizeForNetworkUse = true
+    let output = try MediaBurnOutput()
+    try await exporter.export(to: output.url, as: .mp4)
+    try Task.checkCancellation()
+    let result = AVURLAsset(url: output.url)
+    let resultDuration = try await result.load(.duration).seconds
+    let resultVideo = try await result.loadTracks(withMediaType: .video)
+    let resultAudio = try await result.loadTracks(withMediaType: .audio)
+    let playable = try await result.load(.isPlayable)
+    let bytes = try output.url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+    guard bytes > 0, resultDuration.isFinite, abs(resultDuration - duration.seconds) <= 0.15,
+          resultVideo.count == 1, resultAudio.count == 1, playable else {
+      throw AppError(message: "输出视频未通过时长、音轨或可播放性校验，未保留输出")
+    }
+    try Task.checkCancellation()
+    return output
+  }
+}
+
+@MainActor private struct MediaBurnView: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  let request: MediaPlaybackRequest
+  @State private var task: Task<Void, Never>?
+  @State private var generation = UUID()
+  @State private var cancelling = false
+  @State private var output: MediaBurnOutput?
+  @State private var error = ""
+  var body: some View {
+    NavigationStack {
+      VStack(spacing: 20) {
+        if let output {
+          Label("带字幕视频已生成", systemImage: "checkmark.circle")
+          ShareLink(item: output.url) { Label("分享 / 存储到文件", systemImage: "square.and.arrow.up") }
+          Text("请先保存文件并核对字幕位置、同步与声音；关闭后临时输出将被清理。") .font(.caption).foregroundStyle(.secondary)
+        } else if task != nil {
+          ProgressView(cancelling ? "正在取消并清理临时文件" : "正在重新编码视频，请保持本页打开")
+          Button("取消导出", role: .destructive) { cancel() }.disabled(cancelling)
+        } else {
+          if !error.isEmpty { Text(error).foregroundStyle(.red) }
+          Button("开始生成视频") { start() }
+        }
+        Text("实验版：\(request.language.label) · 不修改原视频 · 不保证HDR或原始帧率保留。") .font(.caption).foregroundStyle(.secondary)
+      }.padding().navigationTitle("内嵌字幕导出").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { cancel(); dismiss() } } }
+        .interactiveDismissDisabled(task != nil)
+        .onChange(of: phase) { _, value in if value == .background { cancel() } }
+        .onDisappear { cancel() }
+    }
+  }
+  private func start() {
+    guard task == nil, output == nil else { return }
+    error = ""; cancelling = false; let id = UUID(); generation = id
+    task = Task {
+      defer { if generation == id { task = nil; cancelling = false } }
+      do {
+        let completed = try await MediaBurnRenderer.render(request)
+        try Task.checkCancellation()
+        guard generation == id else { return }
+        output = completed
+      } catch {
+        if generation == id, !Task.isCancelled { self.error = error.localizedDescription }
+      }
+    }
+  }
+  private func cancel() {
+    if let task { task.cancel(); cancelling = true; error = "已取消导出，原文件未改变" }
+    // Wait for the cancelled export to unwind before permitting another export.
+  }
+}
+
+===== END FILE: LinguaBridge/MediaTranslationView.swift =====
+
+===== BEGIN FILE: LinguaBridge/OfflineTranslation.swift | SHA256: 6637106963fee06731b48800ce766f8c28d694007e21b223c2088be329770e57 | BYTES: 23418 =====
+import SwiftUI
+import Translation
+import UIKit
+
+// A structured task-group race would still wait for an uncooperative system
+// child. Bound the caller independently, while retaining slots until the actual
+// system call returns. At most two outstanding probes across all feature views.
+@MainActor final class ApplePackProbeGate<Value: Sendable> {
+  struct Direction: Equatable {
+    let from: Locale.Language
+    let to: Locale.Language
+  }
+  private struct Pending {
+    let reply: CheckedContinuation<Value, Error>
+    let deadline: ContinuousClock.Instant
+    let timer: Task<Void, Never>
+  }
+  private struct Probe {
+    let direction: Direction?
+    let joinUntil: ContinuousClock.Instant
+    let task: Task<Void, Never>
+    var waiters: [UUID: Pending]
+  }
+  private var running: [UUID: Probe] = [:]
+  private let timeout: Duration
+  private let capacity: Int
+  private let maxWaiters = 16
+  init(timeout: Duration = .seconds(15), capacity: Int = 2) {
+    self.timeout = timeout; self.capacity = max(1, capacity)
+  }
+  private func timeoutError() -> AppError { AppError(message: "Apple 语言包状态检查超时，请稍后重试。") }
+
+  // Only an unfinished probe in the same direction may be shared. New callers
+  // have independent deadlines but cannot indefinitely extend the join window.
+  func check(direction: Direction? = nil, _ operation: @escaping @MainActor () async -> Value) async throws -> Value {
+    try Task.checkCancellation()
+    let id = UUID(), clock = ContinuousClock(), deadline = clock.now.advanced(by: timeout)
+    let result: Value = try await withTaskCancellationHandler(operation: {
+      try await withCheckedThrowingContinuation { reply in
+        guard !Task.isCancelled else { reply.resume(throwing: CancellationError()); return }
+        let now = clock.now
+        guard now < deadline else { reply.resume(throwing: timeoutError()); return }
+        let shared = running.first { _, probe in
+          direction != nil && probe.direction == direction && now < probe.joinUntil &&
+            !probe.waiters.isEmpty && !probe.task.isCancelled
+        }
+        guard shared.map({ $0.value.waiters.count < maxWaiters }) ?? (running.count < capacity) else {
+          reply.resume(throwing: AppError(message: "Apple 语言包检查仍在等待系统响应，请稍后重试。"))
+          return
+        }
+        let timer = Task { [weak self] in
+          do { try await clock.sleep(until: deadline) } catch { return }
+          guard !Task.isCancelled, let self else { return }
+          self.abandon(id, error: self.timeoutError())
+        }
+        let waiter = Pending(reply: reply, deadline: deadline, timer: timer)
+        if let shared {
+          running[shared.key]?.waiters[id] = waiter
+          return
+        }
+        let probeID = UUID()
+        let task = Task { [self] in
+          // Only the departure of the last waiter cancels the shared task.
+          guard !Task.isCancelled else { running.removeValue(forKey: probeID); return }
+          let value = await operation()
+          // Drop the entry before releasing any waiter. Results, including
+          // .installed, never authorize a later, non-overlapping request.
+          guard let probe = running.removeValue(forKey: probeID) else { return }
+          for pending in probe.waiters.values {
+            pending.timer.cancel()
+            if clock.now >= pending.deadline { pending.reply.resume(throwing: timeoutError()) }
+            else { pending.reply.resume(returning: value) }
+          }
+        }
+        running[probeID] = Probe(direction: direction, joinUntil: deadline, task: task, waiters: [id: waiter])
+      }
+    }, onCancel: { Task { @MainActor [weak self] in self?.abandon(id, error: CancellationError()) } })
+    try Task.checkCancellation()
+    return result
+  }
+  private func abandon(_ id: UUID, error: Error) {
+    guard let probeID = running.first(where: { $0.value.waiters[id] != nil })?.key,
+          let waiter = running[probeID]?.waiters.removeValue(forKey: id) else { return }
+    waiter.timer.cancel()
+    if running[probeID]?.waiters.isEmpty == true {
+      running[probeID]?.task.cancel() // Keep the slot occupied until the actual call exits.
+    }
+    waiter.reply.resume(throwing: error)
+  }
+}
+
+private enum ApplePackState: Sendable { case installed, supported, unsupported, unknown }
+@MainActor private enum ApplePackProbe {
+  static let gate = ApplePackProbeGate<ApplePackState>()
+  static func status(from: Locale.Language, to: Locale.Language, fresh: Bool = false) async throws -> ApplePackState {
+    try await gate.check(direction: fresh ? nil : .init(from: from, to: to)) {
+      switch await LanguageAvailability().status(from: from, to: to) {
+      case .installed: return .installed
+      case .supported: return .supported
+      case .unsupported: return .unsupported
+      @unknown default: return .unknown
+      }
+    }
+  }
+}
+
+// Explicit offline selection. An unavailable language pack never falls back to a cloud API.
+@MainActor struct OfflineTranslationView: View {
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  @EnvironmentObject private var store: Store
+  @StateObject private var speech = SpeechController()
+  @State private var input: String
+  @State private var fromID: String
+  @State private var toID: String
+  @State private var output = ""
+  @State private var message = ""
+  @State private var packStatus = ""
+  @State private var job: OfflineTranslationJob?
+  init(initial: String, fromID: String, toID: String) {
+    _input = State(initialValue: initial)
+    let target = Language.all.contains { $0.id == toID } ? toID : "zh-CN"
+    let source = Language.all.contains { $0.id == fromID && $0.id != target } ? fromID : (target == "zh-CN" ? "it-IT" : "zh-CN")
+    _fromID = State(initialValue: source); _toID = State(initialValue: target)
+  }
+  private var from: Language { Language.all.first { $0.id == fromID } ?? Language.all[0] }
+  private var to: Language { Language.all.first { $0.id == toID } ?? Language.all[1] }
+  private var availabilityCheck: OfflineAvailabilityCheck {
+    .init(source: fromID, target: toID, active: phase == .active, busy: job != nil)
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("离线语言包") {
+          Picker("原文", selection: $fromID) {
+            ForEach(Language.all.filter { $0.id != toID }) { Text($0.name).tag($0.id) }
+          }.disabled(job != nil)
+          Picker("译文", selection: $toID) {
+            ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) }
+          }.disabled(job != nil)
+          Button("下载或检查语言包") { begin(install: true) }.disabled(job != nil)
+          if !packStatus.isEmpty { Text(packStatus).font(.caption).foregroundStyle(.secondary) }
+          Text("初次下载语言包需要网络。下载完成后使用 Apple 端侧翻译，无需第三方 API Key，不会自动切换到云端。支持语种和下载状态由系统判断。术语表和云端场景提示不适用于此模式。").font(.caption).foregroundStyle(.secondary)
+        }
+        Section("原文") {
+          TextEditor(text: $input).frame(minHeight: 140).disabled(job != nil)
+          PasteButton(payloadType: String.self) { values in if let first = values.first { input = first } }.disabled(job != nil)
+          Button("离线翻译") { begin(install: false) }
+            .disabled(job != nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+          if job != nil { ProgressView("Apple 翻译处理中…"); Button("取消", role: .cancel) { cancel() } }
+        }
+        if !message.isEmpty { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
+        if !output.isEmpty {
+          Section("译文") {
+            Text(output).textSelection(.enabled)
+            Button("朗读") { speech.speak(output, locale: toID) }
+            Button("复制") { UIPasteboard.general.string = output }
+            ShareLink(item: output)
+          }
+        }
+      }.navigationTitle("Apple 离线翻译")
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { cancel(); dismiss() } } }
+        .onChange(of: input) { _, _ in clearAfterEdit() }
+        .onChange(of: fromID) { _, _ in clearAfterEdit(); message = "" }
+        .onChange(of: toID) { _, _ in clearAfterEdit(); message = "" }
+        .onChange(of: phase) { _, value in if value == .background { cancel() } }
+        .task(id: availabilityCheck) { await refreshAvailability(availabilityCheck) }
+        .task(id: job?.id) {
+          guard let pending = job, !pending.install else { return }
+          do { try await ContinuousClock().sleep(until: pending.deadline) } catch { return }
+          guard !Task.isCancelled, job?.id == pending.id else { return }
+          job = nil; message = "Apple 离线翻译超时，请检查语言包后重试。"
+        }
+        .onDisappear { cancel() }
+        .background {
+          if let job { OfflineTranslationWorker(job: job, isCurrent: {
+            self.job?.id == job.id && job.matches(input: input, from: fromID, to: toID)
+          }) { id, outcome in
+            guard self.job?.id == id else { return }
+            self.job = nil
+            guard job.matches(input: input, from: fromID, to: toID) else { return }
+            if !job.install, ContinuousClock().now >= job.deadline {
+              message = "Apple 离线翻译超时，请检查语言包后重试。"; return
+            }
+            switch outcome {
+            case .success(let value):
+              if job.install { message = "语言包已准备好。" }
+              else {
+                output = value
+                store.record(.init(original: job.text, translated: value, from: from.name, to: to.name, model: "Apple 离线翻译"))
+              }
+            case .failure(let error):
+              if !(error is CancellationError) { message = (error as? AppError)?.message ?? "Apple 翻译失败，请检查语言支持和语言包下载状态。" }
+            }
+          }.id(job.id).frame(width: 1, height: 1).accessibilityHidden(true) }
+        }
+    }
+  }
+  private func refreshAvailability(_ check: OfflineAvailabilityCheck) async {
+    guard check.active, !check.busy, !Task.isCancelled else { return }
+    packStatus = "正在检查语言包…"
+    let pair = OfflineTranslationJob(text: "", sourceID: check.source, targetID: check.target, install: false)
+    let status: ApplePackState
+    do { status = try await ApplePackProbe.status(from: pair.source, to: pair.target) }
+    catch {
+      guard !Task.isCancelled, availabilityCheck == check else { return }
+      packStatus = (error as? AppError)?.message ?? "暂时无法确认语言包状态。"
+      return
+    }
+    guard !Task.isCancelled, availabilityCheck == check else { return }
+    switch status {
+    case .installed: packStatus = "语言包已安装，可离线翻译。"
+    case .supported: packStatus = "语言组合受支持，语言包尚未准备好。"
+    case .unsupported: packStatus = "Apple 暂不支持这个语言组合。"
+    case .unknown: packStatus = "暂时无法确认语言包状态。"
+    }
+  }
+  private func begin(install: Bool) {
+    guard phase == .active, job == nil, fromID != toID else { return }
+    guard install || input.utf8.count <= 64_000 else { message = "离线翻译原文过长，请分段处理。"; return }
+    speech.stopPlayback(); message = ""; packStatus = ""
+    if !install { output = "" }
+    job = .init(text: input, sourceID: fromID, targetID: toID, install: install)
+  }
+  private func clearAfterEdit() {
+    if let job, !job.matches(input: input, from: fromID, to: toID) { self.job = nil }
+    output = ""; speech.stopPlayback()
+  }
+  private func cancel() { job = nil; speech.stopPlayback() }
+}
+
+private struct OfflineAvailabilityCheck: Equatable {
+  let source: String
+  let target: String
+  let active: Bool
+  let busy: Bool
+}
+
+private struct OfflineTranslationJob {
+  let id = UUID()
+  let text: String
+  let sourceID: String
+  let targetID: String
+  let install: Bool
+  let deadline: ContinuousClock.Instant
+  init(text: String, sourceID: String, targetID: String, install: Bool,
+       deadline: ContinuousClock.Instant = ContinuousClock().now.advanced(by: .seconds(90))) {
+    self.text = install ? "" : text
+    self.sourceID = sourceID; self.targetID = targetID
+    self.install = install; self.deadline = deadline
+  }
+  func matches(input: String, from: String, to: String) -> Bool {
+    from == sourceID && to == targetID && (install || input == text)
+  }
+  var source: Locale.Language { .init(identifier: sourceID == "zh-CN" ? "zh-Hans" : (sourceID == "zh-TW" ? "zh-Hant" : sourceID)) }
+  var target: Locale.Language { .init(identifier: targetID == "zh-CN" ? "zh-Hans" : (targetID == "zh-TW" ? "zh-Hant" : targetID)) }
+}
+
+// Removing a SwiftUI worker or timing out its caller need not stop an in-flight
+// system call. Hold its slot until translate actually returns. No queue, escaped
+// TranslationSession, retained text, or automatic fallback to a network provider.
+@MainActor final class AppleTranslationCallGate {
+  static let shared = AppleTranslationCallGate()
+  private var running = Set<UUID>()
+
+  func translate(id: UUID, deadline: ContinuousClock.Instant,
+                 isCurrent: @MainActor () -> Bool,
+                 operation: @MainActor () async throws -> String) async throws -> String {
+    let response = try await perform(id: id, deadline: deadline, isCurrent: isCurrent, operation: operation)
+    let value = response.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !value.isEmpty else { throw AppError(message: "Apple 未返回译文。") }
+    return value
+  }
+
+  // Explicit pack preparation shares native call capacity with translation.
+  // No fixed download duration: the user may cancel the view, but a slot is
+  // retained until the actual system call exits.
+  func prepare(id: UUID, isCurrent: @MainActor () -> Bool,
+               operation: @MainActor () async throws -> Void) async throws {
+    try await perform(id: id, deadline: nil, isCurrent: isCurrent, operation: operation)
+  }
+
+  private func perform<Value>(id: UUID, deadline: ContinuousClock.Instant?,
+                              isCurrent: @MainActor () -> Bool,
+                              operation: @MainActor () async throws -> Value) async throws -> Value {
+    try validate(deadline, isCurrent: isCurrent)
+    guard running.count < 2, running.insert(id).inserted else {
+      throw AppError(message: "Apple 离线翻译仍在等待系统响应，请稍后重试。")
+    }
+    defer { running.remove(id) }
+    let response = try await operation()
+    try validate(deadline, isCurrent: isCurrent)
+    return response
+  }
+
+  private func validate(_ deadline: ContinuousClock.Instant?, isCurrent: @MainActor () -> Bool) throws {
+    try Task.checkCancellation()
+    guard isCurrent() else { throw CancellationError() }
+    if let deadline, ContinuousClock().now >= deadline {
+      throw AppError(message: "Apple 离线翻译超时，请检查语言包后重试。")
+    }
+  }
+}
+
+@MainActor private struct OfflineTranslationWorker: View {
+  let job: OfflineTranslationJob
+  let isCurrent: @MainActor () -> Bool
+  let complete: (UUID, Result<String, Error>) -> Void
+  @State private var configuration: TranslationSession.Configuration?
+  @State private var delivered = false
+  @State private var inFlight = false
+  var body: some View {
+    Color.clear.task {
+      guard isCurrent(), !delivered else { return }
+      let status: ApplePackState
+      do { status = try await ApplePackProbe.status(from: job.source, to: job.target) }
+      catch { if !Task.isCancelled { finish(.failure(error)) }; return }
+      guard !Task.isCancelled, isCurrent(), !delivered else { return }
+      switch status {
+      case .installed: configuration = .init(source: job.source, target: job.target)
+      case .supported:
+        if job.install { configuration = .init(source: job.source, target: job.target) }
+        else { finish(.failure(AppError(message: "语言包尚未下载，请先点击下载或检查语言包。"))) }
+      case .unsupported: finish(.failure(AppError(message: "Apple 暂不支持这个离线语言组合。")))
+      case .unknown: finish(.failure(AppError(message: "无法确认语言包状态。")))
+      }
+    }.translationTask(configuration) { session in
+      guard !delivered, !inFlight, isCurrent() else { return }
+      inFlight = true
+      defer { inFlight = false }
+      do {
+        try Task.checkCancellation()
+        if job.install {
+          try await AppleTranslationCallGate.shared.prepare(id: job.id, isCurrent: isCurrent) {
+            try await session.prepareTranslation()
+          }
+          // prepareTranslation may return while a download is in progress.
+          // Do not join an earlier status probe for this postcondition.
+          let status = try await ApplePackProbe.status(from: job.source, to: job.target, fresh: true)
+          try Task.checkCancellation()
+          guard isCurrent() else { throw CancellationError() }
+          switch status {
+          case .installed: finish(.success(""))
+          case .supported: finish(.failure(AppError(message: "语言包尚未确认安装完成，可能仍在下载。请稍后重新检查。")))
+          case .unsupported: finish(.failure(AppError(message: "Apple 暂不支持这个离线语言组合。")))
+          case .unknown: finish(.failure(AppError(message: "暂时无法确认语言包安装状态，请稍后重新检查。")))
+          }
+        }
+        else {
+          let status = try await ApplePackProbe.status(from: job.source, to: job.target, fresh: true)
+          try Task.checkCancellation()
+          guard isCurrent() else { throw CancellationError() }
+          switch status {
+          case .installed: break
+          case .supported: throw AppError(message: "语言包尚未下载，请先点击下载或检查语言包。")
+          case .unsupported: throw AppError(message: "Apple 暂不支持这个离线语言组合。")
+          case .unknown: throw AppError(message: "无法确认语言包状态。")
+          }
+          let value = try await AppleTranslationCallGate.shared.translate(
+            id: job.id, deadline: job.deadline, isCurrent: isCurrent
+          ) {
+            try await session.translate(job.text).targetText
+          }
+          finish(.success(value))
+        }
+      } catch { if !Task.isCancelled { finish(.failure(error)) } }
+    }
+  }
+  private func finish(_ result: Result<String, Error>) {
+    guard !delivered else { return }; delivered = true; complete(job.id, result)
+  }
+}
+
+// Each request is owned by a visible SwiftUI translationTask, never by an
+// escaped TranslationSession. Requests are serialized and cancellation is ID-scoped.
+@MainActor final class AppleFeatureTranslator: ObservableObject {
+  @Published fileprivate var request: OfflineTranslationJob?
+  private var continuation: CheckedContinuation<String, Error>?
+  private var watchdog: Task<Void, Never>?
+  private let requestTimeout: Duration
+  init(requestTimeout: Duration = .seconds(90)) { self.requestTimeout = requestTimeout }
+
+  func requireInstalled(from: String, to: String) async throws {
+    guard from != to, from != "auto" else { throw AppError(message: "请指定不同的原文和目标语言") }
+    let pair = OfflineTranslationJob(text: "", sourceID: from, targetID: to, install: false)
+    let status = try await ApplePackProbe.status(from: pair.source, to: pair.target)
+    try Task.checkCancellation()
+    switch status {
+    case .installed: return
+    case .supported: throw AppError(message: "语言包尚未下载，请先检查或下载 Apple 语言包")
+    case .unsupported: throw AppError(message: "Apple 暂不支持这个离线语言组合")
+    case .unknown: throw AppError(message: "无法确认语言包状态")
+    }
+  }
+
+  func translate(_ text: String, from: String, to: String) async throws -> String {
+    try Task.checkCancellation()
+    guard request == nil, continuation == nil else { throw AppError(message: "Apple 翻译仍在处理上一请求") }
+    guard from != to, from != "auto", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      text.utf8.count <= 64_000 else { throw AppError(message: "Apple 翻译需要明确且不同的语言，原文不能为空或超过64 KB") }
+    let clock = ContinuousClock()
+    let expires = clock.now.advanced(by: requestTimeout)
+    let next = OfflineTranslationJob(text: text, sourceID: from, targetID: to, install: false, deadline: expires)
+    let value = try await withTaskCancellationHandler(operation: {
+      try await withCheckedThrowingContinuation { (reply: CheckedContinuation<String, Error>) in
+        if Task.isCancelled { reply.resume(throwing: CancellationError()); return }
+        continuation = reply; request = next
+        let id = next.id
+        watchdog = Task { [weak self] in
+          do { try await clock.sleep(until: expires) } catch { return }
+          guard !Task.isCancelled else { return }
+          self?.finish(id, .failure(AppError(message: "Apple 离线翻译超时，请检查语言包后重试")))
+        }
+      }
+    }, onCancel: { Task { @MainActor [weak self] in self?.finish(next.id, .failure(CancellationError())) } })
+    try Task.checkCancellation()
+    return value
+  }
+  fileprivate func finish(_ id: UUID, _ result: Result<String, Error>) {
+    guard let active = request, active.id == id, let reply = continuation else { return }
+    let expired = ContinuousClock().now >= active.deadline
+    watchdog?.cancel(); watchdog = nil
+    continuation = nil; request = nil
+    // A delayed success must not outrun the monotonic deadline merely because
+    // the main actor was busy when the watchdog became runnable.
+    if expired, case .success = result {
+      reply.resume(throwing: AppError(message: "Apple 离线翻译超时，请检查语言包后重试"))
+    } else { reply.resume(with: result) }
+  }
+  func cancel() {
+    if let id = request?.id { finish(id, .failure(CancellationError())) }
+  }
+}
+
+@MainActor struct AppleFeatureTranslationHost: View {
+  @ObservedObject var translator: AppleFeatureTranslator
+  var body: some View {
+    Color.clear.overlay {
+      if let request = translator.request {
+        OfflineTranslationWorker(job: request, isCurrent: { translator.request?.id == request.id }) {
+          id, result in translator.finish(id, result)
+        }
+          .id(request.id)
+      }
+    }.frame(width: 1, height: 1).accessibilityHidden(true).allowsHitTesting(false)
+      .onDisappear { translator.cancel() }
+  }
+}
+
+@MainActor struct FeatureEnginePicker: View {
+  let providers: [Provider]
+  @Binding var selection: String
+  var body: some View {
+    Picker("翻译引擎", selection: $selection) {
+      Text("跟随全局翻译引擎").tag(FeatureTranslationEngine.currentID)
+      Text("Apple 离线翻译").tag(FeatureTranslationEngine.appleID)
+      ForEach(providers) { Text("\($0.name) · \($0.model)").tag($0.id.uuidString) }
+      if selection != FeatureTranslationEngine.appleID && selection != FeatureTranslationEngine.currentID &&
+        !providers.contains(where: { $0.id.uuidString == selection }) {
+        Text("已选引擎不可用，请重新选择").tag(selection)
+      }
+    }
+  }
+}
+
+===== END FILE: LinguaBridge/OfflineTranslation.swift =====
+
+===== BEGIN FILE: LinguaBridge/PhraseTools.swift | SHA256: fc952b905a5f500d988b5f9605e767fbddd4fc07371af3451175d23dee16575e | BYTES: 3508 =====
+import Foundation
+
+struct SavedPhrase: Codable, Identifiable, Equatable, Sendable {
+  var id = UUID()
+  var title: String
+  var original: String
+  var translated: String
+  var from: String
+  var to: String
+  static let starter: [SavedPhrase] = [
+    .init(
+      title: "日常问候", original: "你好，谢谢！", translated: "Buongiorno, grazie!", from: "zh-CN",
+      to: "it-IT"),
+    .init(
+      title: "询问价格", original: "请问这个多少钱？", translated: "Quanto costa questo, per favore?",
+      from: "zh-CN", to: "it-IT"),
+    .init(
+      title: "请说慢一点", original: "您可以说慢一点吗？", translated: "Può parlare più lentamente, per favore?",
+      from: "zh-CN", to: "it-IT"),
+    .init(
+      title: "请再说一遍", original: "您可以再说一遍吗？", translated: "Può ripetere, per favore?", from: "zh-CN",
+      to: "it-IT"),
+    .init(
+      title: "预约时间", original: "可以约在十一点以后吗？",
+      translated: "Possiamo fissare un appuntamento dopo le undici?", from: "zh-CN", to: "it-IT"),
+  ]
+  var valid: Bool {
+    [title, original, translated, from, to].allSatisfy {
+      !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    } && from != to && title.count <= 100 && original.count <= 2000 && translated.count <= 2000
+      && from.utf8.count <= 20 && to.utf8.count <= 20
+  }
+  static func filtered(_ entries: [SavedPhrase], query: String) -> [SavedPhrase] {
+    let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    return entries.filter {
+      q.isEmpty
+        || [$0.title, $0.original, $0.translated].contains {
+          $0.localizedCaseInsensitiveContains(q)
+        }
+    }
+  }
+}
+
+// Build a candidate without mutating the committed list. The editor must
+// receive the real persistence result before dismissing its draft.
+enum PhraseBookMutation {
+  enum Failure: Error, Equatable {
+    case invalid, full, conflict, persistence
+    var message: String {
+      switch self {
+      case .invalid: return "短语内容无效，请检查原文、译文及语言。"
+      case .full: return "短语已达 300 条上限，请先清理后重试。"
+      case .conflict: return "该短语已被其他操作修改或删除，请保留草稿并核对列表。"
+      case .persistence: return "短语未保存，草稿已保留；请检查配置、解锁设备或储存空间后重试。"
+      }
+    }
+  }
+  static func save(_ draft: SavedPhrase, expected: SavedPhrase?, current: [SavedPhrase],
+                   persist: ([SavedPhrase]) -> Bool) -> Result<Void, Failure> {
+    guard draft.valid else { return .failure(.invalid) }
+    var next = current
+    if let index = current.firstIndex(where: { $0.id == draft.id }) {
+      guard expected == current[index] else { return .failure(.conflict) }
+      next[index] = draft
+    } else {
+      guard expected == nil else { return .failure(.conflict) }
+      guard current.count < 300 else { return .failure(.full) }
+      next.insert(draft, at: 0)
+    }
+    return persist(next) ? .success(()) : .failure(.persistence)
+  }
+  static func delete(_ expected: SavedPhrase, current: [SavedPhrase],
+                     persist: ([SavedPhrase]) -> Bool) -> Result<Void, Failure> {
+    guard let index = current.firstIndex(where: { $0.id == expected.id }),
+          current[index] == expected else { return .failure(.conflict) }
+    var next = current
+    next.remove(at: index)
+    return persist(next) ? .success(()) : .failure(.persistence)
+  }
+}
+
+===== END FILE: LinguaBridge/PhraseTools.swift =====
+
+===== BEGIN FILE: LinguaBridge/PolishViews.swift | SHA256: b3552e2a50dc867955d014dd4599630cdb7527560d9f4a16af1c35510af86ca5 | BYTES: 7406 =====
+import AVFoundation
+import SwiftUI
+import UIKit
+
+@MainActor struct VoicePickerView: View {
+  @State private var locale = "it-IT"
+  @State private var refresh = UUID()
+
+  @StateObject private var speech = SpeechController()
+  var body: some View {
+    Form {
+      Section("语言") {
+        Picker("选择语言", selection: $locale) { ForEach(Language.all) { Text($0.name).tag($0.id) } }
+      }
+      Section("系统语音") {
+        Picker(
+          "朗读声音",
+          selection: Binding(
+            get: {
+              let value = UserDefaults.standard.string(forKey: SpeechVoices.key(locale)) ?? ""
+              return SpeechVoices.available(locale: locale).contains { $0.identifier == value }
+                ? value : ""
+            },
+            set: {
+              UserDefaults.standard.set($0, forKey: SpeechVoices.key(locale))
+              refresh = UUID()
+            })
+        ) {
+          Text("系统默认").tag("")
+          ForEach(SpeechVoices.available(locale: locale), id: \.identifier) { v in
+            Text("\(v.name) · \(v.language)").tag(v.identifier)
+          }
+        }.id(refresh)
+        Button {
+          speech.speak(sample, locale: locale)
+        } label: {
+          Label("试听语音", systemImage: "speaker.wave.2")
+        }
+        Button("停止试听") { speech.stopPlayback() }
+        Text("仅使用已安装的系统语音；更多声音可在 iOS 设置的辅助功能中下载。此设置不影响云端实时语音。 ").font(.caption).foregroundColor(
+          .secondary)
+      }
+    }.navigationTitle("朗读声音").onChange(of: locale) { _, _ in
+      speech.stopPlayback()
+      refresh = UUID()
+    }.onDisappear { speech.stopPlayback() }
+  }
+  var sample: String {
+    switch locale {
+    case "it-IT": return "Buongiorno, come posso aiutarla?"
+    case "zh-CN", "zh-TW": return "你好，很高兴认识你。"
+    case "en-US": return "Hello, how can I help you?"
+    case "fr-FR": return "Bonjour, comment allez-vous ?"
+    case "de-DE": return "Guten Tag, wie geht es Ihnen?"
+    case "es-ES": return "Hola, ¿cómo está?"
+    case "pt-PT": return "Olá, como está?"
+    case "ja-JP": return "こんにちは、はじめまして。"
+    case "ko-KR": return "안녕하세요, 반갑습니다."
+    case "ar-SA": return "مرحبا، كيف حالك؟"
+    case "ur-PK": return "سلام، آپ کیسے ہیں؟"
+    case "ru-RU": return "Здравствуйте, как дела?"
+    default: return "Hello"
+    }
+  }
+}
+@MainActor struct PhraseBookView: View {
+  @Environment(\.dismiss) private var dismiss
+  @EnvironmentObject private var store: Store
+  @State private var query = ""
+  private struct Draft: Identifiable {
+    let phrase: SavedPhrase
+    let expected: SavedPhrase?
+    var id: UUID { phrase.id }
+  }
+  @State private var draft: Draft?
+  @State private var mutationError = ""
+  @StateObject private var speech = SpeechController()
+  let local: Language
+  let remote: Language
+  let initial: SavedPhrase?
+  let use: (SavedPhrase) -> Void
+  var body: some View {
+    NavigationStack {
+      List {
+        Section {
+          Button {
+            let phrase = initial ?? .init(title: "", original: "", translated: "", from: local.id, to: remote.id)
+            draft = .init(phrase: phrase, expected: store.phrases.first { $0.id == phrase.id })
+          } label: {
+            Label(initial == nil ? "添加短语" : "保存当前双语内容", systemImage: "plus.circle.fill")
+          }.disabled(store.phrases.count >= 300)
+          Text("短语存储在本机，使用已保存的译文无需 API 调用。 ").font(.caption).foregroundColor(.secondary)
+        }
+        if !mutationError.isEmpty {
+          Text(mutationError).font(.footnote).foregroundStyle(.orange)
+        }
+        ForEach(SavedPhrase.filtered(store.phrases, query: query)) { p in
+          VStack(alignment: .leading, spacing: 9) {
+            Text(p.title).font(.headline)
+            Text(p.original)
+            Text(p.translated).foregroundColor(.blue)
+            HStack {
+              Button {
+                speech.speak(p.translated, locale: p.to)
+              } label: {
+                Image(systemName: "speaker.wave.2")
+              }.accessibilityLabel("朗读译文")
+              Button {
+                UIPasteboard.general.string = p.translated
+              } label: {
+                Image(systemName: "doc.on.doc")
+              }.accessibilityLabel("复制译文")
+              Spacer()
+              Button("编辑") { draft = .init(phrase: p, expected: p) }
+              Button("使用") {
+                speech.stopPlayback()
+                use(p)
+                dismiss()
+              }.disabled(
+                !((p.from == local.id && p.to == remote.id)
+                  || (p.from == remote.id && p.to == local.id)))
+            }.buttonStyle(.borderless)
+          }.padding(.vertical, 4).swipeActions {
+            Button("删除", role: .destructive) {
+              switch store.deletePhrase(p) {
+              case .success: mutationError = ""
+              case .failure(let failure): mutationError = failure == .persistence
+                ? "删除未保存，原有短语仍保留，请检查配置或储存空间后重试。" : "该短语已变化，请核对列表后重试删除。"
+              }
+            }
+          }
+        }
+      }.searchable(text: $query, prompt: "搜索短语").navigationTitle("常用短语").toolbar {
+        ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+      }.sheet(item: $draft) { editing in
+        PhraseEditor(phrase: editing.phrase) { updated in
+          store.savePhrase(updated, expected: editing.expected)
+        }
+      }.onDisappear { speech.stopPlayback() }
+    }
+  }
+}
+@MainActor struct PhraseEditor: View {
+  @Environment(\.dismiss) private var dismiss
+  @State private var phrase: SavedPhrase
+  @State private var saveError = ""
+  let save: @MainActor (SavedPhrase) -> Result<Void, PhraseBookMutation.Failure>
+  init(phrase: SavedPhrase, save: @escaping @MainActor (SavedPhrase) -> Result<Void, PhraseBookMutation.Failure>) {
+    _phrase = State(initialValue: phrase)
+    self.save = save
+  }
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("短语名称") { TextField("名称", text: $phrase.title) }
+        Section("原文") {
+          Picker("语言", selection: $phrase.from) {
+            ForEach(Language.all) { Text($0.name).tag($0.id) }
+          }
+          TextEditor(text: $phrase.original).frame(minHeight: 90)
+        }
+        Section("译文") {
+          Picker("语言", selection: $phrase.to) { ForEach(Language.all) { Text($0.name).tag($0.id) } }
+          TextEditor(text: $phrase.translated).frame(minHeight: 90)
+        }
+        if !saveError.isEmpty {
+          Section { Text(saveError).font(.footnote).foregroundStyle(.orange) }
+        }
+      }.navigationTitle("编辑短语").toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .confirmationAction) {
+          Button("保存") {
+            switch save(phrase) {
+            case .success: dismiss()
+            case .failure(let failure): saveError = failure.message
+            }
+          }.disabled(!phrase.valid)
+        }
+      }
+    }.interactiveDismissDisabled(!saveError.isEmpty)
+  }
+}
+
+===== END FILE: LinguaBridge/PolishViews.swift =====

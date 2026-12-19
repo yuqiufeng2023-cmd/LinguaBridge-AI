@@ -1,0 +1,9 @@
+LinguaBridge AI v0.9.11 Build 110 — C28-R3 | Gemini 专用审核分支
+本分支仅用于代码阅读，不是替换已编译通过的原工程。
+完整源码归档 SHA-256: 367877ef275d2480c52127918ebc4b33a094ff1897b86dc4a4742e02ce4841bd
+编译成功的原分支: https://github.com/yuqiufeng2023-cmd/LinguaBridge-AI/tree/build110-consolidated28-r3
+云端构建结果: https://github.com/yuqiufeng2023-cmd/LinguaBridge-AI/actions/runs/50387701066
+
+审核要求：按 01_SOURCE_MANIFEST.tsv 逐个文件读取。PRODUCTION_* 为全部生产源码和配置；PROJECT_* 为工程、依赖、编译脚本与实际CI wrapper；TESTS_* 为完整Swift测试、Shell/Python脚本、回归计划及保留的最新审核说明。每个源文件按 BEGIN FILE / END FILE 边界封装，正文保持原字节。
+请逐卷记录已读文件、未读/截断文件、已确认问题，禁止把猜测当作确定Bug。历史日志、旧审核报告、运行结果和重复证据不在审核包中；可在完整归档中查看，不是删除生产代码。不要把此文本分支当成可直接编译的Xcode工程。
+全部211组回归计划引用的原始文件已检查存在。AppIcon.png 独立保存，其他源文件均以文本封装。

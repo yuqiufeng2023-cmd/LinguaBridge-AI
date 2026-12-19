@@ -1,0 +1,2781 @@
+
+===== BEGIN FILE: Tests/Build110Stage11MSmoke.swift | SHA256: e52836f536e66b1e44924e0d874456d2851e6c31b1b7f0e10e3f43b507d7f848 | BYTES: 3356 =====
+import Foundation
+@main struct Build110Stage11MSmoke {
+  static func main() {
+    typealias P = RegionPiPPreviewPages
+    let samples = ["明天上午十点。我们去市中心，然后一起吃午饭。", "Buongiorno! Domani andiamo in centro, poi a casa.", "A👨‍👩‍👧‍👦e\u{301}🇮🇹中文。", "Totale 12.50 euro; domani alle 10:30.", "甲乙丙丁戊己庚辛壬癸", "a b c d e f g h i j"]
+    var success = 0, rejected = 0
+    for i in 0..<20_000 {
+      let text = String(String(repeating: samples[i % samples.count], count: 1 + (i / 6) % 4).prefix(120))
+      let capacity = 1 + (i / 24) % 120
+      let fit: (String) -> Bool = { $0.count <= capacity }
+      if let pages = P.split(text, fits: fit) {
+        precondition(pages.joined() == text && pages.count <= P.maximumPages)
+        precondition(pages.allSatisfy { fit($0) && !$0.allSatisfy(\.isWhitespace) })
+        if fit(text) { precondition(pages == [text]) }
+        success += 1
+      } else { rejected += 1 }
+      var state = P()
+      state.select(text, font: 32, fits: fit)
+      precondition(state.pages.joined() == text && state.index == 0)
+      precondition(state.proposedIndex(at: 100) == 0)
+      state.didEnqueue(0, at: 100, enqueuedAt: 100.1)
+      precondition(state.proposedIndex(at: 100.2) == 0)
+      let next = state.proposedIndex(at: 1_000)
+      precondition(next == min(1, state.pages.count - 1))
+      state.didEnqueue(next, at: 1_000, enqueuedAt: 1_000.1)
+      precondition(state.index == next && state.proposedIndex(at: 1_000.2) == next)
+      state.suspend()
+      precondition(state.proposedIndex(at: 2_000) == next)
+      state.didEnqueue(next, at: 2_000, enqueuedAt: 2_000.1)
+      precondition(state.proposedIndex(at: .nan) == next)
+      state.select(text, font: 32) { _ in fatalError("unchanged selection rebuilt") }
+      state.select("新句", font: 32) { _ in true }
+      precondition(state.pages == ["新句"] && state.index == 0)
+      state.clear(); precondition(state.pages.isEmpty)
+    }
+    let sentence = "甲乙丙丁。戊己庚辛壬癸"
+    precondition(P.split(sentence) { $0.count <= 7 }?.first == "甲乙丙丁。")
+    let decimal = "aaaa12.50bbbb"
+    precondition(P.split(decimal) { $0.count <= 9 }?.first == "aaaa12.50")
+    precondition(P.split("", fits: { _ in true }) == nil)
+    precondition(P.split(String(repeating: "甲", count: 121), fits: { _ in true }) == nil)
+    precondition(P.split(String(repeating: "a", count: 120), fits: { $0.count < 2 }) == nil)
+    precondition(P.split("👨‍👩‍👧‍👦🇮🇹e\u{301}中", fits: { $0.count <= 1 })?.count == 4)
+    var state = P(); state.select("一二三四五六", font: 32) { $0.count <= 2 }
+    state.didEnqueue(0, at: 10, enqueuedAt: 10.1)
+    state.didEnqueue(2, at: 99, enqueuedAt: 99.1); precondition(state.index == 0)
+    for i in 1...2 { let t = 10.0 + Double(i) * 10; state.didEnqueue(i, at: t, enqueuedAt: t + 0.1) }
+    precondition(state.index == 2 && state.proposedIndex(at: 999) == 2)
+    state.select("一二三四五六", font: 28) { $0.count <= 3 }; precondition(state.index == 0 && state.pages.count == 2)
+    print("PASS Stage 11M: 20,000 simulated split/timing scenarios (\(success) plans, \(rejected) conservative fallbacks); graphemes, punctuation, decimal preference, pause, no loop, no skipped page, replan and bounds")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11MSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11NSmoke.swift | SHA256: 07933a66b044091f7eda468c41c23040d515c9815593903e648ed7e1994523f1 | BYTES: 5912 =====
+import Foundation
+@main struct Build110Stage11NSmoke {
+  final class Raster { let text: String; init(_ text: String) { self.text = text } }
+  static func main() throws {
+    typealias P = RegionDynamicPageState
+    typealias C = RegionDynamicOCRClassification
+    let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+    let source = RegionDynamicAppleCue(run: run, cueID: UUID(), source: "Andiamo in centro")
+    let samples = ["明天去市中心。然后一起吃午饭。", "请联系 Mario Rossi，然后回家。", "中文 AAAAAAAAAAAAAAAAAAAA", "我们一起回家！明天再见。", "你好👨‍👩‍👧‍👦世界。", "中文 12.50 欧元。"]
+    var multi = 0, whole = 0
+    for i in 0..<20_000 {
+      let text = String(String(repeating: samples[i % samples.count], count: 1 + (i / 6) % 4).prefix(120))
+      let c = RegionDynamicAppleCaption(cue: source, text: text), cap = 1 + (i / 24) % 120
+      let fit: (String) -> Bool = { $0.count <= cap }
+      let expected = RegionPiPPreviewPages.split(text, fits: fit).flatMap { P.safePages($0) ? $0 : nil } ?? [text]
+      var state = P(); state.select(c, font: 32, fits: fit)
+      if expected.count > 1 { multi += 1 } else { whole += 1 }
+      precondition(expected.joined() == text && expected.allSatisfy { P.safePages([$0]) })
+      for j in expected.indices {
+        let t = 10.0 + Double(j) * 10
+        let actual = state.proposed(at: t)!
+        precondition(actual.0 == j && actual.1 == expected[j])
+        precondition(state.permits(c, index: j, text: actual.1, at: t))
+        precondition(!state.permits(c, index: j, text: actual.1 + "x", at: t))
+        precondition(!state.permits(c, index: j+1, text: actual.1, at: t))
+        precondition(C.classify(actual.1) { RegionFeedbackLease.key($0) == RegionFeedbackLease.key(actual.1) } == .overlay)
+        precondition(C.classify(actual.1) { _ in false } == .unavailable)
+        state.didEnqueue(j, at: t, enqueuedAt: t + 0.1)
+      }
+      precondition(state.proposed(at: 1000)?.0 == expected.count-1)
+      state.suspend(); precondition(state.proposed(at: 2000)?.0 == expected.count-1)
+      precondition(state.proposed(at: .nan) == nil && state.proposed(at: -1) == nil)
+      let other = RegionDynamicAppleCaption(cue: .init(run: run, cueID: UUID(), source: source.source), text: text)
+      state.select(other, font: 32, fits: fit)
+      precondition(state.proposed(at: 3000)?.0 == 0)
+      precondition(!state.permits(c, index: 0, text: expected[0], at: 3000))
+      state.select(nil, font: 32, fits: fit); precondition(state.proposed(at: 4000) == nil)
+    }
+    precondition(!P.safePages(["你好", "Mario Rossi"]))
+    precondition(!P.safePages(["你好", "LBPIP6E 中文"]))
+    precondition(!P.safePages(["中文", "123"]))
+    precondition(C.classify("L B P I P 6 E") { _ in fatalError("marker first") } == .overlay)
+    precondition(C.classify("Ciao Mario") { _ in false } == .source("Ciao Mario"))
+    precondition(C.classify("中文 Mario") { _ in false } == .unavailable)
+    precondition(C.classify("Mario") { RegionFeedbackLease.key($0) == "中文 Mario" } == .source("Mario"))
+    precondition(C.classify(String(repeating:"A", count: 4097)) { _ in fatalError("oversize") } == .unavailable)
+    var cache = RegionDynamicRasterCache<Raster>(); let c = RegionDynamicAppleCaption(cue: source, text: "甲乙丙丁")
+    precondition(cache.select(c))
+    var draws = 0
+    func draw(_ s: String) -> Raster? { draws += 1; return Raster(s) }
+    let first = cache.image(text:"甲乙", make:draw)
+    for _ in 0..<20_000 { precondition(cache.image(text:"甲乙", make:draw) === first) }
+    precondition(draws == 1 && cache.image(text:"丙丁", make:draw)?.text == "丙丁" && draws == 2)
+    precondition(cache.caption == c)
+    cache.clear(); precondition(cache.caption == nil && cache.image(make:draw)?.text == "等待有效字幕")
+    // Exercise the existing atomic mailbox with distinct synthetic page digests.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let channel = RegionCaptureChannel(directory: folder)
+    let config = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true)
+    try channel.arm(config)
+    let a = String(repeating: "a", count: 64), b = String(repeating: "b", count: 64), owner = UUID()
+    try channel.publishFeedback(.init(sessionID: config.id, rendererID: owner, created: 101, digest: a), for: config)
+    precondition(channel.feedbackMatches(digest: a, for: config, uptime: 101))
+    try channel.publishFeedback(.init(sessionID: config.id, rendererID: owner, created: 104, digest: b), for: config)
+    precondition(!channel.feedbackMatches(digest: a, for: config, uptime: 104))
+    precondition(channel.feedbackMatches(digest: b, for: config, uptime: 104))
+    precondition(!channel.feedbackMatches(digest: b, for: config, uptime: 119))
+    try channel.revokeFeedback(for: config, rendererID: owner)
+    precondition(!channel.feedbackMatches(digest: b, for: config, uptime: 105))
+    let overlay = RegionCaptureSnapshot(id: config.id, time: 106, state: .overlayDetected, text: "", segmentID: UUID())
+    precondition(overlay.compatible(with: config) && RegionDynamicAppleCue.current(overlay, config: config, now: 106) == nil)
+    try channel.stop()
+    print("PASS Stage 11N mailbox: page digest replacement, expiry, owner revoke, overlay cannot authorize a source")
+    print("PASS Stage 11N: 20,000 simulated dynamic page plans (\(multi) multi, \(whole) whole), exact current cue/page, no Latin-only pages, marker-first/exact OCR classification, 20,000 cached page refreshes")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11NSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11OSmoke.swift | SHA256: 78fb948cc55f1ac7373b91fafe2b83b0d3879a492a300d3b78fefed0cbf3f06e | BYTES: 3416 =====
+import Foundation
+@main struct Build110Stage11OSmoke {
+  static func main() {
+    typealias Plan = RegionOCRLanguagePlan
+    func config(_ source: String, _ target: String, dynamic: Bool = true) -> RegionCaptureConfig {
+      .init(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: source, diagnosticsOnly: dynamic ? true : nil, ocrDiagnostic: dynamic ? true : nil, appleDynamicDiagnostic: dynamic ? true : nil, appleDynamicTarget: dynamic ? target : nil)
+    }
+    var count = 0
+    for source in RegionDynamicApplePair.Source.allCases {
+      for target in RegionDynamicApplePair.Target.allCases {
+        let c = config(source.rawValue, target.rawValue), zh = target.appleID
+        let other = target == .simplified ? "zh-Hant" : "zh-Hans"
+        let sc = source.rawValue
+        for _ in 0..<200 {
+          var calls: [Plan.Level] = []
+          let fast = Plan.resolve(for: c) { l in calls.append(l); return [sc, zh] }
+          precondition(fast == .bilingual(.fast, source: sc, target: zh) && calls == [.fast] && fast?.minimumInterval == 0.5)
+          calls = []
+          let accurate = Plan.resolve(for: c) { l in calls.append(l); return l == .fast ? [sc] : [sc, zh] }
+          precondition(accurate == .bilingual(.accurate, source: sc, target: zh) && calls == [.fast, .accurate] && accurate?.minimumInterval == 1)
+          precondition(Plan.resolve(for: c) { _ in [sc, other] } == .fast(sc))
+          precondition(Plan.resolve(for: c) { $0 == .fast ? [other] : [sc, zh] } == .bilingual(.accurate, source: sc, target: zh))
+          precondition(Plan.resolve(for: c) { $0 == .fast ? [other] : [sc] } == .accurate(sc))
+          precondition(Plan.resolve(for: c) { _ in [other] } == nil)
+          precondition(Plan.resolve(for: c) { _ in nil } == .fast(sc))
+          precondition(Plan.resolve(for: c) { $0 == .fast ? [sc] : nil } == .fast(sc))
+          precondition(Plan.resolve(for: config(sc, target.rawValue, dynamic:false)) { _ in [sc, zh] } == .fast(sc))
+          count += 9
+        }
+      }
+    }
+    precondition(Plan.resolve(for: config("it-IT", "zh-CN")) { _ in ["it", "zh-CN"] } == .bilingual(.fast, source:"it",target:"zh-CN"))
+    let legacy = RegionCaptureConfig(id: UUID(), armedAt: 100, x: 0, y: 0, width: 1, height: 1, landscape: true, language: "it", diagnosticsOnly: true, ocrDiagnostic: true, appleDynamicDiagnostic: true)
+    precondition(Plan.resolve(for: legacy) { _ in ["it", "zh-Hans"] } == .bilingual(.fast, source:"it",target:"zh-Hans"))
+    for i in 0...200 {
+      let text = String(repeating:"A", count:i) + "中文"
+      let bounded = RegionDynamicAppleText.preview(text)
+      if i >= 119 { precondition(bounded == nil) }
+      else { precondition(bounded != nil && bounded!.count <= 120 && RegionDynamicAppleText.hasCJK(bounded!)) }
+    }
+    precondition(RegionDynamicAppleText.preview(String(repeating:"你", count:130))?.count == 120)
+    precondition(RegionDynamicAppleText.target("你好 LBPIP6E") == nil)
+    precondition(RegionDynamicOCRClassification.classify("Ciao 中文") { _ in false } == .unavailable)
+    precondition(RegionDynamicOCRClassification.classify("Ciao") { _ in false } == .source("Ciao"))
+    print("PASS Stage 11O: \(count) capability assertions (12 language pairs, fast/accurate/unsupported paths, source-first, ordinary mode unchanged); 201 bounded target cases; legacy and feedback guards")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11OSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11PSmoke.swift | SHA256: 37f0909b6daacefb7bc20338d6f9494ecb3a6deb417ac6da6dd4f6614cf2fa1b | BYTES: 2490 =====
+import Foundation
+
+@main struct Build110Stage11PSmoke {
+  static func main() {
+    let now = ContinuousClock().now
+    let generation = UUID(), old = UUID(), worker = UUID()
+    let deadline = RegionForegroundRequestDeadline(generation: generation, worker: worker, now: now)
+    precondition(deadline.expires == now.advanced(by: .seconds(15)))
+    precondition(deadline.permits(generation: generation, now: now))
+    precondition(deadline.permits(generation: generation, now: deadline.expires.advanced(by: .nanoseconds(-1))))
+    precondition(!deadline.permits(generation: generation, now: deadline.expires))
+    precondition(deadline.expired(generation: generation, now: deadline.expires))
+    precondition(!deadline.expired(generation: old, now: deadline.expires))
+    precondition(!deadline.permits(generation: old, now: now))
+    // Same run, different worker: the retiring worker cannot clear a new token.
+    let replacement = RegionForegroundRequestDeadline(generation: generation, worker: UUID(), now: now)
+    precondition(replacement != deadline)
+    var active: RegionForegroundRequestDeadline? = replacement
+    if active == deadline { active = nil }
+    precondition(active == replacement)
+    // Each request receives its own budget; elapsed playback/session time is irrelevant.
+    let later = RegionForegroundRequestDeadline(generation: generation, worker: UUID(), now: now.advanced(by: .seconds(86_400)))
+    precondition(later.permits(generation: generation, now: now.advanced(by: .seconds(86_414))))
+    precondition(later.expired(generation: generation, now: now.advanced(by: .seconds(86_415))))
+    // Deterministic simulated monotonic offsets on either side of the cutoff.
+    for i in 0..<20_000 {
+      let start = now.advanced(by: .milliseconds(Int64(i) * 317))
+      let current = RegionForegroundRequestDeadline(generation: generation, worker: UUID(), now: start)
+      let offset = Int64((i * 197) % 30_001)
+      let sample = start.advanced(by: .milliseconds(offset))
+      precondition(current.permits(generation: generation, now: sample) == (offset < 15_000))
+      precondition(current.expired(generation: generation, now: sample) == (offset >= 15_000))
+      precondition(!current.permits(generation: old, now: sample))
+      precondition(!current.expired(generation: old, now: sample))
+    }
+    print("PASS Stage 11P: 20,000 simulated monotonic deadline samples; exact cutoff, generation isolation, worker token replacement, 24-hour later request")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11PSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11QSmoke.swift | SHA256: fdc53b25a881e123d75dd38763445f237e64c1a0765e84f3e6e72f7e2168531d | BYTES: 1933 =====
+import Foundation
+@main struct Build110Stage11QSmoke {
+  static func main() {
+    for enabled in [false, true] {
+      for awaiting in [false, true] {
+        for active in [false, true] {
+          precondition(RegionForegroundPollPolicy.intervalNanoseconds(enabled: enabled, awaitingConfirmation: awaiting, workerActive: active) == (enabled && (awaiting || active) ? 150_000_000 : 300_000_000))
+        }
+      }
+    }
+    let a = UUID(), b = UUID(), c = UUID()
+    precondition(!RegionForegroundPollPolicy.superseded(requestCue: a, latestCue: a))
+    precondition(!RegionForegroundPollPolicy.superseded(requestCue: nil, latestCue: a))
+    precondition(!RegionForegroundPollPolicy.superseded(requestCue: a, latestCue: nil))
+    precondition(RegionForegroundPollPolicy.superseded(requestCue: a, latestCue: b))
+    precondition(RegionForegroundPollPolicy.superseded(requestCue: a, latestCue: c))
+    // Same text after A-B-A still has a fresh producer identity.
+    var consumer = RegionCaptureConsumer(requireCueID: true)
+    consumer.observe(text: "ciao", time: 1, cueID: a)
+    consumer.observe(text: "ciao", time: 1, cueID: a)
+    precondition(consumer.nextRequest() == nil)
+    consumer.observe(text: "ciao", time: 1.5, cueID: a)
+    let old = consumer.nextRequest()!
+    consumer.observe(text: "buongiorno", time: 2, cueID: b)
+    consumer.observe(text: "ciao", time: 2.5, cueID: c)
+    consumer.observe(text: "ciao", time: 3, cueID: c)
+    precondition(consumer.needsCancellation && consumer.nextRequest() == nil)
+    precondition(!consumer.finish(old, output: "旧译文"))
+    let next = consumer.nextRequest()!
+    precondition(next.id != old.id && next.source == old.source)
+    precondition(consumer.finish(next, output: "你好"))
+    precondition(consumer.gate.translation == "你好")
+    print("PASS Stage 11Q: 8 polling states, cue identity, duplicate frame rejection, A-B-A cancellation and fresh admission")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11QSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11RSmoke.swift | SHA256: 9374dd199a2b052bb0d9143adc318df11f57e2247767e5fbe941e29b3eb6bca3 | BYTES: 3234 =====
+import Foundation
+@main struct Build110Stage11RSmoke {
+  static func main() {
+    typealias T = RegionDynamicAppleText
+    typealias P = RegionDynamicPageState
+    let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+    let cue = RegionDynamicAppleCue(run: run, cueID: UUID(), source: "Andiamo in centro")
+    var complete = 0, abbreviated = 0
+    for n in 1...300 {
+      let raw = String(repeating: "中", count: n)
+      let text = T.target(raw)!
+      precondition(text.count == min(240,n))
+      precondition(text.hasSuffix("…") == (n > 240))
+      precondition(T.target(text) == text)
+      let caption = RegionDynamicAppleCaption(cue: cue, text: text)
+      for capacity in [1, 15, 30, 45, 60, 90, 120, 300] {
+        var state = P(); state.select(caption, font: 32) { $0.count <= capacity }
+        state.select(caption, font: 32) { _ in fatalError("unchanged cue/font replanned") }
+        var pages: [String] = []
+        for i in 0..<4 {
+          let t = Double(i * 10 + 1)
+          let (j, page) = state.proposed(at: t)!
+          if j != i { break }
+          precondition(page.count <= 120 && P.safePages([page]))
+          precondition(state.permits(caption,index:j,text:page,at:t))
+          precondition(!state.permits(caption,index:j,text:page+"x",at:t))
+          pages.append(page); state.didEnqueue(j,at:t,enqueuedAt:t+0.1)
+        }
+        if pages.joined() == text { complete += 1 }
+        else { precondition(pages == [T.preview(text)!]); abbreviated += 1 }
+        state.select(nil, font: 32) { _ in true }
+        precondition(state.proposed(at:100) == nil)
+      }
+    }
+    let mixed = "中文" + String(repeating:"a",count:200)
+    var state = P(); let caption = RegionDynamicAppleCaption(cue: cue,text:T.target(mixed)!)
+    state.select(caption,font:32) { $0.count <= 60 }
+    precondition(state.proposed(at:1)?.1 == T.preview(mixed)) // reject Latin-only pages
+    precondition(T.target(String(repeating:"a", count:119)+"中文") == nil)
+    precondition(T.target(String(repeating:"中",count:250)+" LBPIP6E") == nil)
+    precondition(T.target(String(repeating:"中",count:1500)) == nil)
+    let emoji = "中文" + String(repeating:"👨‍👩‍👧‍👦中",count:100)
+    let normalized = T.target(emoji)!
+    precondition(normalized == emoji)
+    state.select(.init(cue:cue,text:normalized),font:32) { $0.count <= 60 }
+    precondition(state.proposed(at:2)?.1.count ?? 0 <= 120)
+    var gate = RegionDynamicAppleGate(); gate.select(cue)
+    let work = gate.begin()!; precondition(gate.finish(work,result: String(repeating:"中",count:220),current:cue))
+    precondition(gate.caption?.text.count == 220)
+    var cache = RegionDynamicReusePolicy(); cache.remember(gate.caption!,now:1)
+    let next = RegionDynamicAppleCue(run:run,cueID:UUID(),source:cue.source)
+    gate.select(next); precondition(gate.reuse(cache.lookup(next,now:2)!,current:next))
+    precondition(gate.caption?.cue == next && gate.caption?.text.count == 220)
+    precondition(gate.visible(current:cue) == nil)
+    print("PASS Stage 11R: \(complete) complete and \(abbreviated) abbreviated plans (2400 total); 240-character dynamic cue, 120-character safe page, Unicode, marker, cache and cue identity")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11RSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11SSmoke.swift | SHA256: c1e33d325cba3ea3a5576da3070b56f9a91c5abf910496d77550792ad953d588 | BYTES: 2725 =====
+import Foundation
+@main struct Build110Stage11SSmoke {
+  static func main() {
+    let now = ContinuousClock().now
+    let run = UUID(), stale = UUID(), a = UUID(), b = UUID(), worker = UUID()
+    let d = RegionForegroundRequestDeadline(generation: run, worker: worker, now: now, requestCue: a)
+    let end = d.expires
+    for i in 0..<20_000 {
+      let ms = Int64((i * 197) % 25_001)
+      let tick = now.advanced(by: .milliseconds(ms))
+      for retiring in [false, true] {
+        for latest: UUID? in [nil, a, b] {
+          let expected: RegionForegroundRequestDeadline.TimeoutAction = ms < 15_000 ? .none : ms >= 20_000 ? .stop : retiring ? .waitForExit : latest == b ? .retire : .stop
+          precondition(d.timeoutAction(generation: run, now: tick, retiring: retiring, validatedLatestCue: latest) == expected)
+          precondition(d.timeoutAction(generation: stale, now: tick, retiring: retiring, validatedLatestCue: latest) == .none)
+        }
+      }
+      precondition(d.permits(generation: run, now: tick) == (ms < 15_000))
+    }
+    precondition(d.timeoutAction(generation: run, now: end.advanced(by: .seconds(5)), retiring: true, validatedLatestCue: b) == .stop)
+    precondition(d.timeoutAction(generation: run, now: end.advanced(by: .seconds(5)).advanced(by: .nanoseconds(-1)), retiring: true, validatedLatestCue: b) == .waitForExit)
+    let missing = RegionForegroundRequestDeadline(generation: run, worker: worker, now: now)
+    precondition(missing.timeoutAction(generation: run, now: end, retiring: false, validatedLatestCue: b) == .stop)
+    for i in 0..<2000 {
+      var consumer = RegionCaptureConsumer(requireCueID: true)
+      let c = UUID()
+      consumer.observe(text: "ciao", time: 1, cueID: a)
+      consumer.observe(text: "ciao", time: 1.5, cueID: a)
+      let old = consumer.nextRequest()!
+      consumer.observe(text: "buongiorno", time: 2, cueID: b)
+      consumer.observe(text: i.isMultiple(of: 2) ? "ciao" : "buonasera", time: 2.5, cueID: c)
+      consumer.observe(text: i.isMultiple(of: 2) ? "ciao" : "buonasera", time: 3, cueID: c)
+      precondition(consumer.needsCancellation && consumer.nextRequest() == nil)
+      precondition(!consumer.permits(old, cueID: c))
+      if i.isMultiple(of: 2) { precondition(!consumer.finish(old, output: "旧译文")) }
+      else { consumer.fail(old) }
+      precondition(consumer.gate.cacheCount == 0)
+      let next = consumer.nextRequest()!
+      precondition(next.id != old.id && consumer.finish(next, output: "新译文"))
+      precondition(consumer.gate.translation == "新译文")
+    }
+    print("PASS Stage 11S: 240,000 timeout/generation decisions, 20,000 publication checks, exact drain cutoff, 2,000 replacement/exit scenarios")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11SSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11TSmoke.swift | SHA256: 8fc54fccf1c928fbf3816c8d5bdd8aef10d40f5cecb2b2a4a8985b6c458d0f3a | BYTES: 3896 =====
+import Foundation
+@main struct Build110Stage11TSmoke {
+  static func main() {
+    typealias Gate = RegionCaptureFrameGate
+    for interval in [0.5, 1.0] {
+      var gate = Gate()
+      precondition(gate.admit(at: 0, pts: 10, paused: false, minimumInterval: interval) == .process)
+      gate.finish(at: 0.125)
+      precondition(gate.admit(at: interval, pts: 10, paused: false, minimumInterval: interval) == .validateOnly)
+      precondition(gate.admit(at: interval + 0.001, pts: 10, paused: false, minimumInterval: interval) == .skip)
+      precondition(gate.admit(at: interval + 0.002, pts: 11, paused: false, minimumInterval: interval) == .process)
+      gate.finish(at: interval + 2)
+      precondition(gate.admit(at: interval + 2.249, pts: 12, paused: false, minimumInterval: interval) == .skip)
+      precondition(gate.admit(at: interval + 2.25, pts: 12, paused: false, minimumInterval: interval) == .process)
+      precondition(gate.admit(at: interval + 4, pts: .nan, paused: false, minimumInterval: interval) == .unavailable)
+      precondition(gate.admit(at: interval + 6, pts: 5, paused: false, minimumInterval: interval) == .unavailable)
+      precondition(gate.admit(at: interval + 8, pts: 5, paused: false, minimumInterval: interval) == .validateOnly)
+      precondition(gate.admit(at: interval + 8.001, pts: 6, paused: false, minimumInterval: interval) == .process)
+      gate.reset()
+      precondition(gate.admit(at: 0, pts: .nan, paused: true, minimumInterval: interval) == .validateOnly)
+      precondition(gate.admit(at: 0.01, pts: .nan, paused: true, minimumInterval: interval) == .skip)
+      gate.reset()
+      precondition(gate.admit(at: 0, pts: 6, paused: false, minimumInterval: interval) == .process)
+      precondition(gate.admit(at: .nan, pts: 7, paused: false, minimumInterval: interval) == .skip)
+      precondition(gate.admit(at: 10, pts: 7, paused: false, minimumInterval: .nan) == .skip)
+      gate.reset()
+      var frames = 0, checks = 0
+      for tick in 0..<345_600 {
+        switch gate.admit(at: Double(tick) / 4, pts: 1, paused: false, minimumInterval: interval) {
+        case .process: frames += 1; gate.finish(at: Double(tick) / 4 + 0.125)
+        case .validateOnly: checks += 1
+        case .skip: break
+        case .unavailable: preconditionFailure()
+        }
+      }
+      precondition(frames == 1 && checks == Int(86400 / interval) - 1)
+      precondition(gate.admit(at: 86400, pts: 2, paused: false, minimumInterval: interval) == .process)
+    }
+    for i in 0..<20_000 {
+      let interval = i.isMultiple(of: 2) ? 0.5 : 1.0
+      var gate = Gate()
+      precondition(gate.admit(at: 0, pts: 0, paused: false, minimumInterval: interval) == .process)
+      gate.finish(at: 0.125)
+      precondition(gate.admit(at: interval, pts: 0, paused: false, minimumInterval: interval) == .validateOnly)
+      precondition(gate.admit(at: interval + 0.001, pts: 1, paused: false, minimumInterval: interval) == .process)
+      precondition(gate.admit(at: interval + 0.002, pts: 2, paused: false, minimumInterval: interval) == .skip)
+    }
+    var cache = RegionSubtitleGate()
+    func fill(_ text: String) {
+      cache.observe(text); cache.observe(text)
+      if let request = cache.nextRequest() { precondition(cache.finish(request, output: "译" + text)) }
+    }
+    for i in 0..<128 { fill("cue\(i)") }
+    fill("cue0")
+    for _ in 0..<50_000 { cache.observe("cue0"); precondition(cache.translation == "译cue0" && cache.nextRequest() == nil) }
+    fill("new")
+    precondition(cache.cacheCount == 128)
+    cache.observe("cue0"); cache.observe("cue0"); precondition(cache.nextRequest() == nil)
+    cache.observe("cue1"); cache.observe("cue1"); precondition(cache.nextRequest()?.source == "cue1")
+    print("PASS Stage 11T: 691200 callbacks, 20000 fresh-frame scenarios, invalid/backward PTS, pause/reset, cooldown, 50000 cache hits and LRU eviction")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11TSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11USmoke.swift | SHA256: b59eee6ea9c97762013f5dcf4abfd1a8931038f5464a044b0ee6b0c1c063fa91 | BYTES: 7566 =====
+import Foundation
+
+@main struct Build110Stage11USmoke {
+  typealias Window = RegionPixelWindow
+  typealias Gate = RegionContentGate
+
+  // Independently project each source pixel forward, then compare the set of
+  // selected pixels against the inverse mapping used by the extension.
+  static func geometry() {
+    var count = 0
+    let w = 9, h = 6
+    for o: UInt32 in 1...8 {
+      let (width, height) = o <= 4 ? (w, h) : (h, w)
+      let extent = CGRect(x: 0, y: 0, width: width, height: height)
+      for left in 0..<(width - 1) {
+        for right in (left + 2)...width {
+          for top in 0..<(height - 1) {
+            for bottom in (top + 2)...height {
+              let crop = CGRect(x: left, y: height - bottom, width: right - left, height: bottom - top)
+              let window = Window(width: w, height: h, orientation: o, extent: extent, crop: crop)!
+              for y in 0..<h {
+                for x in 0..<w {
+                  let u = w - 1 - x, v = h - 1 - y
+                  let pixel = [(x,y),(u,y),(u,v),(x,v),(y,x),(v,x),(v,u),(y,u)][Int(o) - 1]
+                  let selected = (left..<right).contains(pixel.0) && (top..<bottom).contains(pixel.1)
+                  precondition(selected == (window.x.contains(x) && window.y.contains(y)))
+                  count += 1
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    let extent = CGRect(x: 0, y: 0, width: w, height: h)
+    for o: UInt32 in [0, 5, 9, .max] {
+      precondition(Window(width: w, height: h, orientation: o, extent: extent, crop: extent) == nil)
+    }
+    for bad in [CGRect.null, .infinite, CGRect(x: -1, y: 0, width: 3, height: 4),
+                CGRect(x: 0, y: 0, width: CGFloat.nan, height: 3), CGRect(x: 0, y: 0, width: 2, height: 1)] {
+      precondition(Window(width: w, height: h, orientation: 1, extent: extent, crop: bad) == nil)
+    }
+    precondition(Window(width: Int.max, height: h, orientation: 1, extent: extent, crop: extent) == nil)
+    let crop = CGRect(x: 1.25, y: 1.5, width: 5.5, height: 3.25)
+    let a = Window(width: w, height: h, orientation: 1, extent: extent, crop: crop)!
+    precondition(a.x == 1..<7 && a.y == 1..<5)
+    precondition(a.chroma.x == 0..<4 && a.chroma.y == 0..<3)
+    precondition(a.chroma.width == 5 && a.chroma.height == 3)
+    for plane in [a.bgra, a.luma, a.chroma] {
+      let stride = plane.width * plane.bytesPerPixel + 7
+      let storage = (0..<(stride * plane.height)).map { UInt8(truncatingIfNeeded: $0) }
+      var expected = [UInt8]()
+      for y in plane.y {
+        for x in plane.x {
+          for i in 0..<plane.bytesPerPixel { expected.append(storage[y * stride + x * plane.bytesPerPixel + i]) }
+        }
+      }
+      var seen = [UInt8]()
+      storage.withUnsafeBytes { bytes in
+        let base = bytes.baseAddress
+        precondition(plane.visit(base: base, stride: stride, width: plane.width, height: plane.height) {
+          seen.append(contentsOf: $0)
+        })
+        precondition(seen == expected && seen.count == plane.byteCount)
+        for bad in [Int.min, 0, stride - 8, 65537, Int.max] {
+          precondition(!plane.visit(base: base, stride: bad, width: plane.width, height: plane.height) { _ in preconditionFailure() })
+        }
+        precondition(!plane.visit(base: nil, stride: stride, width: plane.width, height: plane.height) { _ in preconditionFailure() })
+        precondition(!plane.visit(base: base, stride: stride, width: plane.width + 1, height: plane.height) { _ in preconditionFailure() })
+      }
+    }
+    print("PASS 11U geometry: \(count) pixel decisions, 8 EXIF orientations, fractional edges, odd chroma, padded rows, invalid layouts")
+  }
+
+  static func policy() throws {
+    var c = RegionCaptureConfig(id: UUID(), armedAt: 0, x: 0, y: 0, width: 1, height: 1,
+      landscape: true, language: "it")
+    let legacy = try JSONEncoder().encode(c)
+    precondition(!String(decoding: legacy, as: UTF8.self).contains("contentDeduplication"))
+    let decoded = try JSONDecoder().decode(RegionCaptureConfig.self, from: legacy)
+    precondition(!Gate.enabled(decoded, plan: .automatic))
+    c.contentDeduplication = true
+    precondition(Gate.enabled(c, plan: .automatic) && !Gate.enabled(c, plan: .accurate("it")))
+    c.diagnosticsOnly = true
+    precondition(!Gate.enabled(c, plan: .automatic))
+    c.ocrDiagnostic = true
+    precondition(!Gate.enabled(c, plan: .fast("it")))
+    c.fixtureDiagnostic = true
+    precondition(!Gate.enabled(c, plan: .fast("it")))
+    c.fixtureDiagnostic = nil; c.appleDynamicDiagnostic = true
+    precondition(Gate.enabled(c, plan: .bilingual(.fast, source: "it", target: "zh-Hans")))
+    precondition(!Gate.enabled(c, plan: .bilingual(.accurate, source: "it", target: "zh-Hans")))
+    let run = RegionCaptureRun(sessionID: c.id, segmentID: UUID())
+    let extent = CGRect(x: 0, y: 0, width: 128, height: 64)
+    func signature(_ o: UInt32 = 1, format: UInt32 = 0, value: UInt8 = 0) -> Gate.Signature {
+      .init(window: Window(width: 128, height: 64, orientation: o, extent: extent, crop: extent)!,
+        format: format, digest: Data(repeating: value, count: 32))
+    }
+    let sig = signature(), digest = String(repeating: "a", count: 64)
+    func frame(_ t: Double) -> Gate.Sample { .init(run: run, time: t, uptime: t, pts: t) }
+    var gate = Gate()
+    func seed() { gate.record(frame(2), signature: sig, matchingTime: 1.5, feedbackDigest: digest) }
+    for bad: Double? in [nil, .nan, -.infinity, -0.5, 2, 3] {
+      gate.record(frame(2), signature: sig, matchingTime: bad, feedbackDigest: digest)
+      precondition(!gate.hasAnchor)
+    }
+    for delta in [Double.nan, .infinity, -1, 0, 0.75001, 3] {
+      for sample in [Gate.Sample(run: run, time: 2 + delta, uptime: 2.5, pts: 2.5),
+                     Gate.Sample(run: run, time: 2.5, uptime: 2 + delta, pts: 2.5),
+                     Gate.Sample(run: run, time: 2.5, uptime: 2.5, pts: 2 + delta)] {
+        seed()
+        precondition(gate.consume(sample, signature: sig) == nil && !gate.hasAnchor)
+      }
+    }
+    for changed: Gate.Signature? in [nil, signature(3), signature(format: 1), signature(value: 1)] {
+      seed()
+      precondition(gate.consume(frame(2.5), signature: changed) == nil && !gate.hasAnchor)
+    }
+    for different in [RegionCaptureRun(sessionID: UUID(), segmentID: run.segmentID),
+                      RegionCaptureRun(sessionID: run.sessionID, segmentID: UUID())] {
+      seed()
+      precondition(gate.consume(.init(run: different, time: 2.5, uptime: 2.5, pts: 2.5), signature: sig) == nil)
+    }
+    seed(); gate.reset()
+    precondition(gate.consume(frame(2.5), signature: sig) == nil)
+    seed()
+    precondition(gate.consume(frame(2.75), signature: sig) == digest && !gate.hasAnchor)
+    var stability = RegionFrameStability()
+    var calls = 0, skipped = 0
+    for i in 0..<172800 {
+      let sample = frame(Double(i) / 2)
+      if gate.consume(sample, signature: sig) != nil {
+        precondition(i > 1 && i.isMultiple(of: 2))
+        skipped += 1
+      } else {
+        let match = stability.observe(text: "Buongiorno", time: sample.time, pts: sample.pts)
+        precondition((match == nil) == (i == 0))
+        gate.record(sample, signature: sig, matchingTime: match, feedbackDigest: digest)
+        calls += 1
+      }
+    }
+    precondition(calls == 86401 && skipped == 86399)
+    print("PASS 11U simulated static fast stream: 172800 admitted samples, \(calls) OCR decisions, \(skipped) single skips, no synthetic stability")
+  }
+
+  static func main() throws { geometry(); try policy() }
+}
+
+===== END FILE: Tests/Build110Stage11USmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11VSmoke.swift | SHA256: d10b38b2d2ce3f210fc93d1b38c1eee4869cc4ecf6c92cf2473dce610b8a4e0f | BYTES: 6573 =====
+import Foundation
+
+@main struct Build110Stage11VSmoke {
+  typealias Gate = RegionContentGate
+  static let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+  static let feedback = String(repeating: "a", count: 64)
+  static let extent = CGRect(x: 0, y: 0, width: 10, height: 7)
+  static let window = RegionPixelWindow(width: 10, height: 7, orientation: 1, extent: extent, crop: extent)!
+
+  static func sample(_ time: Double) -> Gate.Sample {
+    .init(run: run, time: time + 100, uptime: time, pts: time)
+  }
+
+  static func signature(_ value: Int, format: UInt32 = 1) -> Gate.Signature {
+    .init(window: window, format: format, digest: Data(repeating: UInt8(truncatingIfNeeded: value), count: 32))
+  }
+
+  // Input is already stable, just as at the point where real OCR can seed.
+  static func step(_ gate: inout Gate, at t: Double, value: Int) -> (read: Bool, skipped: Bool) {
+    var touched = false
+    func read() -> Gate.Signature { touched = true; return signature(value) }
+    let frame = sample(t)
+    let match = gate.consume(frame, signature: read())
+    if let match {
+      precondition(match == feedback && touched && !gate.hasAnchor)
+    } else {
+      gate.record(frame, signature: read(), matchingTime: frame.time - 0.5, feedbackDigest: feedback)
+    }
+    return (touched, match != nil)
+  }
+
+  static func longRun() {
+    var gate = Gate(), reads = 0
+    var first: [Int] = []
+    for i in 0..<172_800 {
+      let result = step(&gate, at: Double(i) / 2, value: i)
+      precondition(!result.skipped)
+      if result.read {
+        if first.count < 11 { first.append(i) }
+        reads += 1
+      }
+    }
+    precondition(first == [0,1,2,4,5,8,9,13,14,18,19])
+    precondition(reads == 7 + (172_800 - 13) / 5 * 2 + min(2, (172_800 - 13) % 5))
+    // Returning to still images must eventually yield one skip, followed
+    // by real OCR. A subsequent miss must start over at the first tier.
+    for i in 0..<6 {
+      let t = 86_400 + Double(i) / 2
+      if step(&gate, at: t, value: 100).skipped {
+        precondition(step(&gate, at: t + 0.5, value: 100) == (true, false))
+        precondition(step(&gate, at: t + 1, value: 101) == (true, false))
+        precondition(step(&gate, at: t + 1.5, value: 102) == (true, false))
+        precondition(step(&gate, at: t + 2, value: 103) == (false, false))
+        print("PASS 11V motion policy: 172800 admitted samples, \(reads) digest-bearing samples, 0 OCR skips, hold cap, recovery and tier reset")
+        return
+      }
+    }
+    preconditionFailure("motion hold never recovered")
+  }
+
+  static func boundaries() {
+    var gate = Gate()
+    func hold() {
+      gate.reset()
+      for i in 0...2 { precondition(step(&gate, at: Double(i) / 2, value: i) == (true, false)) }
+      precondition(!gate.hasAnchor)
+    }
+    hold()
+    for t in [1.5, 1.999] { precondition(step(&gate, at: t, value: 2) == (false, false)) }
+    precondition(step(&gate, at: 2, value: 2) == (true, false))
+    precondition(step(&gate, at: 2.5, value: 2) == (true, true))
+    hold()
+    gate.reset()
+    precondition(step(&gate, at: 1.5, value: 2) == (true, false))
+    let other = RegionCaptureRun(sessionID: run.sessionID, segmentID: UUID())
+    let replacement = RegionCaptureRun(sessionID: UUID(), segmentID: run.segmentID)
+    let discontinuities: [Gate.Sample] = [
+      sample(4), sample(0.9), sample(1), sample(.nan),
+      .init(run: other, time: 101.5, uptime: 1.5, pts: 1.5),
+      .init(run: replacement, time: 101.5, uptime: 1.5, pts: 1.5),
+      .init(run: run, time: 101, uptime: 1.5, pts: 1.5),
+      .init(run: run, time: 101.5, uptime: 1, pts: 1.5),
+      .init(run: run, time: 101.5, uptime: 1.5, pts: 0),
+      .init(run: run, time: 101.5, uptime: 1.5, pts: 1.751)
+    ]
+    func forbidden() -> Gate.Signature? { preconditionFailure("ineligible comparison read pixels") }
+    for event in discontinuities {
+      hold()
+      precondition(gate.consume(event, signature: forbidden()) == nil)
+      precondition(step(&gate, at: 1.5, value: 2) == (true, false))
+      gate.reset()
+      _ = step(&gate, at: 1, value: 1)
+      precondition(gate.consume(event, signature: forbidden()) == nil && !gate.hasAnchor)
+    }
+    let invalid = Gate.Signature(window: window, format: 1, digest: Data(count: 31))
+    for failure: Gate.Signature? in [nil, invalid, signature(3, format: 2)] {
+      gate.reset()
+      _ = step(&gate, at: 0, value: 0)
+      _ = step(&gate, at: 0.5, value: 1)
+      precondition(gate.consume(sample(1), signature: failure) == nil)
+      precondition(step(&gate, at: 1.5, value: 2) == (true, false))
+      precondition(step(&gate, at: 2, value: 2) == (true, true))
+    }
+    print("PASS 11V boundaries: lazy reads, exact deadline, 10 time/run discontinuities, bad digest, missing pixels, changed format")
+  }
+
+  static func memoryLayout() {
+    var cases = 0
+    for top in 0...5 {
+      for height in 2...(7 - top) {
+        for left in 0...2 {
+          let crop = CGRect(x: left, y: 7 - top - height, width: 10 - left, height: height)
+          let w = RegionPixelWindow(width: 10, height: 7, orientation: 1, extent: extent, crop: crop)!
+          for plane in [w.bgra, w.luma, w.chroma] {
+            for pad in [0, 1, 16] {
+              let stride = plane.width * plane.bytesPerPixel + pad
+              let storage = (0..<(stride * plane.height)).map { UInt8(truncatingIfNeeded: $0) }
+              var bytes = [UInt8](), calls = 0, reference = [UInt8]()
+              storage.withUnsafeBytes { src in
+                precondition(plane.visit(base: src.baseAddress, stride: stride, width: plane.width, height: plane.height) {
+                  bytes.append(contentsOf: $0); calls += 1
+                })
+              }
+              for row in plane.y {
+                let start = row * stride + plane.x.lowerBound * plane.bytesPerPixel
+                reference += storage[start..<(start + plane.x.count * plane.bytesPerPixel)]
+              }
+              let compact = pad == 0 && plane.x.count == plane.width
+              precondition(calls == (compact ? 1 : plane.y.count) && bytes == reference)
+              cases += 1
+            }
+          }
+        }
+      }
+    }
+    for i in 0..<256 {
+      let bytes = (0..<32).map { UInt8(truncatingIfNeeded: i + $0 * 13) }
+      precondition(RegionFeedbackLease.hex(bytes) == bytes.map { String(format: "%02x", $0) }.joined())
+    }
+    print("PASS 11V memory: \(cases) plane layouts, exact bytes and update counts, 256 feedback digest encoding comparisons")
+  }
+
+  static func main() { longRun(); boundaries(); memoryLayout() }
+}
+
+===== END FILE: Tests/Build110Stage11VSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11WSmoke.swift | SHA256: 661cef613ecfb86b815ef75b33ba4d03ad410f6126e141a28aacab5a73bf3d5b | BYTES: 3877 =====
+import Foundation
+
+@main struct Stage11WSmoke {
+  static func main() {
+    typealias Collector = RegionOCRTextCollector
+    let budget = RegionCaptureSnapshot.maxTextBytes
+    let large = String(repeating: "a", count: 1_000_000)
+    var reads = 0
+    func collect(_ lines: [String?], complete: Bool) -> String? {
+      reads = 0
+      return Collector.collect(count: lines.count, requireComplete: complete) { reads += 1; return lines[$0] }
+    }
+    precondition(collect([large, "must not read"], complete: false) == nil && reads == 1)
+    precondition(collect([large, "must not read"], complete: true) == nil && reads == 1)
+    precondition(collect([String(repeating: "a", count: budget)], complete: true)?.utf8.count == budget)
+    precondition(collect([String(repeating: "a", count: budget), ""], complete: false) == nil)
+    precondition(collect(["", "", "a"], complete: true) == "\n\na")
+    precondition(collect(["a", nil, "b"], complete: false) == "a\nb")
+    precondition(collect(["a", nil, "b"], complete: true) == nil && reads == 2)
+    precondition(collect(Array(repeating: "a", count: 41), complete: true) == nil && reads == 0)
+    precondition(collect(Array(repeating: "a", count: 41), complete: false)?.utf8.count == 79 && reads == 40)
+    precondition(Collector.collect(count: -1, requireComplete: false) { _ in fatalError() } == nil)
+    // Compare the new collector with the former compactMap/join semantics
+    // for varied bounded and over-budget Unicode inputs.
+    let tokens: [String?] = [nil, "", "你好", "caffe\u{300}", "👨‍👩‍👧‍👦", "a\n", String(repeating: "中", count: 1400)]
+    for i in 0..<10000 {
+      let n = i % 45
+      let values = (0..<n).map { tokens[(i / 45 + $0 * 3) % tokens.count] }
+      for complete in [false, true] {
+        let lines = values.prefix(40).compactMap { $0 }
+        let joined = lines.joined(separator: "\n")
+        let expected = (complete && (n > 40 || lines.count != n)) || joined.utf8.count > budget ? nil : joined
+        precondition(collect(values, complete: complete) == expected)
+      }
+    }
+    print("PASS 11W bounded text: 20,000 Unicode/line-policy comparisons, exact budget, early stop, empty and missing candidates")
+    let base = UnsafeMutableRawPointer.allocate(byteCount: 128, alignment: 16)
+    defer { base.deallocate() }
+    base.initializeMemory(as: UInt8.self, repeating: 0, count: 128)
+    typealias Plane = RegionPixelWindow.Plane
+    func invalid(_ p: Plane, stride: Int = 16) {
+      precondition(!p.visit(base: base, stride: stride, width: p.width, height: p.height) { _ in fatalError("invalid layout read memory") })
+    }
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: -1..<2, y: 0..<2))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<5, y: 0..<2))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<2, y: -1..<2))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<2, y: 0..<5))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<0, y: 0..<2))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<2, y: 0..<0))
+    invalid(.init(width: 4, height: 4, bytesPerPixel: Int.max, x: 0..<2, y: 0..<2))
+    invalid(.init(width: Int.max, height: 4, bytesPerPixel: 4, x: 0..<2, y: 0..<2))
+    invalid(.init(width: 4, height: Int.max, bytesPerPixel: 4, x: 0..<2, y: 0..<2))
+    invalid(.init(width: 8192, height: 8192, bytesPerPixel: 4, x: 0..<8192, y: 0..<8192), stride: 32768)
+    invalid(.init(width: 4, height: 4, bytesPerPixel: 4, x: 0..<2, y: 0..<2), stride: 15)
+    var bytes = 0
+    let valid = Plane(width: 4, height: 4, bytesPerPixel: 4, x: 1..<3, y: 1..<3)
+    precondition(valid.visit(base: base, stride: 16, width: 4, height: 4) { bytes += $0.count } && bytes == 16)
+    print("PASS 11W pixel plane: 11 rejected layouts before pointer access, valid partial rows unchanged")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11WSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11XSmoke.swift | SHA256: 1d1a296a7f813926fa81f7b938c76695e20223e57bf276413ecbd759fa6f748e | BYTES: 2952 =====
+import Foundation
+@main struct ConfirmationCadenceSmoke {
+  static func main() {
+    for (normal, fast) in [(0.5, 0.375), (1.0, 0.75)] {
+      var s = RegionFrameStability(); var g = RegionCaptureFrameGate()
+      func admit(_ now: Double, _ pts: Double, paused: Bool = false) -> RegionCaptureFrameGate.Admission {
+        g.admit(at: now, pts: pts, paused: paused, minimumInterval: normal, confirmationPending: s.awaitingConfirmation)
+      }
+      precondition(admit(0, 100) == .process)
+      precondition(s.observe(text: "Sì", time: 100, pts: 100) == nil && s.awaitingConfirmation)
+      let firstCue = s.cueID
+      g.finish(at: 0.125)
+      precondition(admit(fast - 0.001, 101) == .skip)
+      precondition(admit(fast, 100) == .skip)
+      precondition(admit(fast, 99) == .skip)
+      precondition(admit(fast, .nan) == .skip)
+      precondition(admit(fast, 101, paused: true) == .skip)
+      precondition(admit(fast, 100 + fast) == .process)
+      precondition(s.observe(text: "Si\u{300}", time: 100 + fast, pts: 100 + fast) == 100)
+      precondition(!s.awaitingConfirmation && s.cueID == firstCue)
+      g.finish(at: fast)
+      precondition(admit(2 * fast, 102) == .skip)
+      precondition(admit(fast + normal, 100 + fast + normal) == .process)
+      let start = fast + normal
+      precondition(s.observe(text: "No", time: 100 + start, pts: 100 + start) == nil && s.awaitingConfirmation && s.cueID != firstCue)
+      g.finish(at: start + fast)
+      precondition(admit(start + fast + 0.249, 103) == .skip)
+      precondition(admit(start + fast + 0.25, 100 + start + fast + 0.25) == .process)
+      precondition(s.observe(text: "   ", time: 104, pts: 104) == nil && !s.awaitingConfirmation && s.cueID == nil)
+      for raw in ["LBPIP6E", String(repeating: "a", count: 4097), ""] {
+        _ = s.observe(text: "No", time: 105, pts: 105)
+        precondition(s.awaitingConfirmation)
+        precondition(s.observe(text: raw, time: 106, pts: 106) == nil && !s.awaitingConfirmation)
+      }
+      _ = s.observe(text: "No", time: 107, pts: 107)
+      precondition(s.observe(text: "No", time: 107, pts: 107) == nil && !s.awaitingConfirmation)
+      s.reset(); g.reset()
+      var starts = [Double]()
+      for i in 0..<10_000 {
+        let t = Double(i) / 128
+        if admit(t, t) == .process {
+          if let prior = starts.last { precondition(t - prior >= fast) }
+          starts.append(t)
+          precondition(s.observe(text: "cue \(i)", time: t, pts: t) == nil)
+          g.finish(at: t)
+        }
+      }
+      precondition(starts.count > 1 && starts.count <= Int(78.125 / fast) + 1)
+      print("PASS cadence \(normal) -> \(fast), \(starts.count) attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused")
+    }
+    precondition(RegionCaptureWorkGate.effectiveInterval(2, confirmationPending: true) == 2)
+    precondition(RegionCaptureWorkGate.effectiveInterval(.nan, confirmationPending: true).isNaN)
+  }
+}
+
+===== END FILE: Tests/Build110Stage11XSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11YSmoke.swift | SHA256: d5f9aa0578785c17315a542a53a636a0045aaeb52d1efd9b3e9684a4965b9d57 | BYTES: 3765 =====
+import Foundation
+@main struct TypographySmoke {
+  static func main() {
+    let equivalent = [("l’acqua", "l'acqua"), ("d’accordo", "d'accordo"), ("c’è", "c'è"), ("don’t", "don't"), ("e\u{301}’a", "e\u{301}'a"), ("l’acqua\nd’accordo", "l'acqua\nd'accordo")]
+    let distinct = [("Si", "Sì"), ("No", "No?"), ("No, grazie", "No grazie"), ("Non è", "È"), ("1,50", "1.50"), ("l’acqua", "lacqua"), ("po’", "po'"), ("‘ciao’", "‘ciao'"), ("1’2", "1'2"), ("中’a", "中'a"), ("a’中", "a'中"), ("a′b", "a'b"), ("a‘b", "a'b"), ("a ’ b", "a ' b"), ("a’×", "a'×"), ("a’÷", "a'÷"), ("a’\u{301}b", "a'\u{301}b")]
+    for (a,b) in equivalent {
+      precondition(RegionOCRTypography.canonical(a) == b)
+      precondition(RegionOCRTypography.canonical(b) == b)
+      precondition(RegionFeedbackLease.key(a) == RegionFeedbackLease.key(b))
+      precondition(RegionDynamicAppleText.source(a) == RegionDynamicAppleText.source(b))
+      var gate = RegionFrameStability()
+      precondition(gate.observe(text: RegionOCRTypography.canonical(a), time: 1, pts: 1) == nil)
+      let id = gate.cueID
+      precondition(gate.observe(text: RegionOCRTypography.canonical(b), time: 1.5, pts: 1.5) == 1)
+      precondition(id == gate.cueID)
+    }
+    for (a,b) in distinct {
+      precondition(RegionOCRTypography.canonical(a) != RegionOCRTypography.canonical(b), "unexpected equivalence: \(a) vs \(b)")
+      precondition(RegionFeedbackLease.key(a) != RegionFeedbackLease.key(b))
+    }
+    let oversized = String(repeating: "a’b", count: 1000)
+    precondition(RegionOCRTypography.canonical(oversized) == oversized)
+    precondition(RegionDynamicAppleText.source(oversized) == nil)
+    let letters = Array("abcXYZàèéìòùöñç")
+    let other = Array("0×÷中あ ’‘′?.,!-\n")
+    var state: UInt64 = 1234567
+    func next(_ count: Int) -> Int { state = state &* 6364136223846793005 &+ 1; return Int((state >> 32) % UInt64(count)) }
+    for _ in 0..<20000 {
+      let a = letters[next(letters.count)], b = letters[next(letters.count)], c = other[next(other.count)]
+      let input = "\(a)’\(b) \(c)’\(a)"
+      let expected = "\(a)'\(b) \(c)’\(a)"
+      let output = RegionOCRTypography.canonical(input)
+      precondition(output == expected)
+      precondition(RegionOCRTypography.canonical(output) == output)
+      precondition(output.utf8.count <= input.utf8.count)
+    }
+    let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+    let cue = RegionDynamicAppleCue(run: run, cueID: UUID(), source: RegionDynamicAppleText.source("l’acqua")!)
+    var gate = RegionDynamicAppleGate(); var cache = RegionDynamicReusePolicy()
+    precondition(gate.select(cue)); let work = gate.begin()!
+    let same = RegionDynamicAppleCue(run: run, cueID: cue.cueID, source: RegionDynamicAppleText.source("l'acqua")!)
+    precondition(!gate.select(same)); precondition(gate.authorizes(work, current: same))
+    precondition(gate.finish(work, result: "水", current: same)); cache.remember(gate.caption!, now: 1)
+    let new = RegionDynamicAppleCue(run: run, cueID: UUID(), source: same.source)
+    precondition(gate.select(nil)); precondition(gate.visible(current: nil) == nil)
+    precondition(gate.select(new)); precondition(cache.lookup(new, now: 2) == "水")
+    precondition(gate.reuse("水", current: new)); precondition(gate.visible(current: new)?.cue == new)
+    let different = RegionDynamicAppleCue(run: run, cueID: UUID(), source: "l'acqua?")
+    precondition(gate.select(different)); precondition(gate.visible(current: different) == nil)
+    precondition(cache.lookup(different, now: 3) == nil)
+    print("PASS 11Y: 6 equivalent, 17 distinct, 20,000 generated typography cases, bounds, cue/cache lifecycle")
+  }
+}
+
+===== END FILE: Tests/Build110Stage11YSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage11ZSmoke.swift | SHA256: 9c06e8d12ff6d8b2674352ca6fed0db8b27fcfb9c30f52fec967204371284d04 | BYTES: 2508 =====
+import Foundation
+@main struct LayoutBoundarySmoke {
+ static func main() {
+  let layouts = ["L'acqua è pronta", "L'acqua\nè pronta", " L'acqua\r\nè\tpronta ", "L'acqua\u{00a0}è pronta"]
+  var producer = RegionFrameStability()
+  var consumer = RegionSubtitleGate(strictRevision: true)
+  for (i,text) in layouts.enumerated() {
+   precondition(RegionFrameStability.normalized(text) == layouts[0])
+   precondition(RegionSubtitleGate.normalized(text) == layouts[0])
+   precondition(RegionFeedbackLease.key(text) == layouts[0])
+   precondition(RegionDynamicAppleText.source(text) == layouts[0])
+   let result = producer.observe(text:text,time:Double(i+1),pts:Double(i+1))
+   precondition((result != nil) == (i > 0)); consumer.observe(text)
+  }
+  let request = consumer.nextRequest()!
+  precondition(consumer.finish(request,output:"水准备好了"))
+  consumer.observe(layouts[1]); precondition(consumer.nextRequest() == nil)
+  for (a,b) in [("a b","ab"),("1 234","1234"),("No?","No"),("a-b","ab"),("a\nb","b\na")] {
+   precondition(RegionFrameStability.normalized(a) != RegionFrameStability.normalized(b))
+   precondition(RegionSubtitleGate.normalized(a) != RegionSubtitleGate.normalized(b))
+  }
+  let expansion = String(repeating:"\u{1D15E}",count:1024)
+  precondition(expansion.utf8.count == 4096 && expansion.precomposedStringWithCanonicalMapping.utf8.count > 4096)
+  precondition(RegionFrameStability.normalized(expansion).isEmpty)
+  precondition(RegionSubtitleGate.normalized(expansion).isEmpty)
+  let small = "a " + String(repeating:"\u{1D15E}",count:100)
+  precondition(RegionDynamicAppleText.source(small) == nil)
+  let exact = String(repeating:"\u{1D15E}",count:512)
+  precondition(RegionFrameStability.normalized(exact).utf8.count == 4096)
+  precondition(RegionSubtitleGate.normalized(exact).utf8.count == 4096)
+  precondition(producer.observe(text:expansion,time:5,pts:5) == nil && producer.cueID == nil)
+  consumer.observe(expansion); precondition(consumer.nextRequest() == nil && consumer.translation.isEmpty)
+  for n in 0...2100 {
+   let raw = "a " + String(repeating:"\u{1D15E}",count:n)
+   let expected = raw.utf8.count <= 4096 && raw.precomposedStringWithCanonicalMapping.utf8.count <= 4096
+   let a = RegionFrameStability.normalized(raw), b = RegionSubtitleGate.normalized(raw)
+   precondition(a == b && (!a.isEmpty) == expected && a.utf8.count <= 4096)
+  }
+  print("PASS 11Z: layout equivalence, semantic distinctions, 2101 Unicode expansion cases, exact budget and cue invalidation")
+ }
+}
+
+===== END FILE: Tests/Build110Stage11ZSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage12ASmoke.swift | SHA256: 87257d425a558c5293722bc8b21c1ee7d8bb108274e01e450b7abdc64e7cc822 | BYTES: 4072 =====
+import Foundation
+
+@main struct Build110Stage12ASmoke {
+  static func main() {
+    let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+    let other = RegionCaptureRun(sessionID: run.sessionID, segmentID: UUID())
+    func source(_ i: Int) -> String { "Line \(i) " + String(repeating: "a", count: 490) }
+    func cue(_ i: Int, _ runID: RegionCaptureRun? = nil) -> RegionDynamicAppleCue {
+      .init(run: runID ?? run, cueID: UUID(), source: source(i))
+    }
+    let large = String(repeating: "汉", count: 240)
+    let small = "你好"
+    func caption(_ i: Int, _ text: String = large) -> RegionDynamicAppleCaption { .init(cue: cue(i), text: text) }
+    func weight(_ i: Int, _ text: String) -> Int { source(i).utf8.count + text.utf8.count }
+    precondition(RegionDynamicAppleText.target(large) == large)
+    var cache = RegionDynamicReusePolicy()
+    var model: [(id: Int, text: String, created: Double)] = []
+    var seed: UInt64 = 1234567
+    func random(_ n: Int) -> Int { seed = seed &* 6364136223846793005 &+ 1; return Int((seed >> 32) % UInt64(n)) }
+    var budgetEvictions = 0
+    for step in 0..<20_000 {
+      let now = Double(step) / 10
+      model.removeAll { now - $0.created >= 300 }
+      let id = random(110)
+      switch random(250) {
+      case 0: cache.clearCache(); model.removeAll()
+      case 1: cache.tick(now: now, activeRun: other); model.removeAll()
+      case 2...50:
+        let expected = model.firstIndex { $0.id == id }.map { index -> String in
+          let hit = model.remove(at: index); model.append(hit); return hit.text
+        }
+        precondition(cache.lookup(cue(id), now: now) == expected)
+      default:
+        let text = random(5) == 0 ? small : large
+        cache.remember(caption(id, text), now: now)
+        model.removeAll { $0.id == id }
+        model.append((id, text, now))
+        while model.count > 64 || model.reduce(0, { $0 + weight($1.id, $1.text) }) > 65_536 {
+          if model.count <= 64 { budgetEvictions += 1 }
+          model.removeFirst()
+        }
+      }
+      let expectedBytes = model.reduce(0) { $0 + weight($1.id, $1.text) }
+      precondition(cache.count == model.count && cache.bytes == expectedBytes && cache.bytes <= 65_536 && cache.count <= 64)
+    }
+    precondition(budgetEvictions > 0)
+    // Deterministic pressure; touching the oldest keeps it, but not its TTL.
+    cache = .init()
+    for i in 0..<53 { cache.remember(caption(i), now: Double(i)) }
+    precondition(cache.count == 53 && cache.lookup(cue(0), now: 53) == large)
+    for i in 53..<60 { cache.remember(caption(i), now: Double(i)); precondition(cache.bytes <= 65_536) }
+    precondition(cache.lookup(cue(0), now: 60) == large && cache.lookup(cue(1), now: 60) == nil)
+    precondition(cache.lookup(cue(0), now: 300) == nil)
+    cache.tick(now: 600, activeRun: nil); precondition(cache.count == 0 && cache.bytes == 0)
+    cache.remember(caption(1), now: 601)
+    precondition(cache.lookup(cue(1), now: .nan) == nil && cache.bytes == 0)
+    // Memory warning uses clearCache only: current caption, pending work,
+    // authorization and cloud admission clock belong to separate state.
+    var gate = RegionDynamicAppleGate()
+    let first = cue(1); gate.select(first)
+    let work = gate.begin()!; precondition(gate.finish(work, result: small, current: first))
+    cache.remember(gate.caption!, now: 602)
+    precondition(cache.admit(cloud: true, now: 602))
+    cache.clearCache()
+    precondition(cache.bytes == 0 && gate.visible(current: first)?.text == small)
+    precondition(!cache.admit(cloud: true, now: 602.5))
+    let next = cue(2); gate.select(next); let pending = gate.begin()!
+    cache.clearCache(); precondition(gate.pending == pending && !gate.canBegin)
+    gate.select(first); precondition(!gate.finish(pending, result: small, current: first))
+    precondition(cache.admit(cloud: true, now: 603))
+    print("PASS Stage 12A: 20000 modeled operations, byte/count caps, replacement, expiry, run/clock isolation, memory-warning gate and rate retention; random byte evictions \(budgetEvictions)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage12ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage12BSmoke.swift | SHA256: 6957ab054c657f8e991f676248358a47758568ea9c35793ff0f98d9f6610d7e0 | BYTES: 1422 =====
+import Foundation
+
+@main struct Build110Stage12BSmoke {
+  static func main() throws {
+    for seed in 0..<20_000 {
+      let input = Array(0..<(seed % 65))
+      let expected = input.compactMap { $0.isMultiple(of: 3) ? nil : $0 + seed }
+      var calls = 0
+      let output = try OCRPostprocess.compactMap(input, check: {}) { value in
+        calls += 1
+        return value.isMultiple(of: 3) ? nil : value + seed
+      }
+      precondition(output == expected && calls == input.count)
+      // Cancel before any extraction, during extraction, and at final commit.
+      let cancellationAt = seed % (input.count + 2)
+      var checks = 0; var processed = 0
+      do {
+        let _: [Int] = try OCRPostprocess.compactMap(input, check: {
+          defer { checks += 1 }
+          if checks == cancellationAt { throw CancellationError() }
+        }) { value in processed += 1; return value }
+        preconditionFailure("partial result escaped cancellation")
+      } catch is CancellationError {
+        precondition(processed == min(input.count, max(0, cancellationAt - 1)))
+      }
+    }
+    let rows = [(0,"a"),(1,""),(2,"c")]
+    let kept = try OCRPostprocess.compactMap(rows, check: {}) { (index, text) -> Int? in
+      text.isEmpty ? nil : index
+    }
+    precondition(kept == [0,2])
+    print("PASS Stage 12B: 20,000 ordered compactMap comparisons, 20,000 cancellation boundaries, positioned indices preserved")
+  }
+}
+
+===== END FILE: Tests/Build110Stage12BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage12CSmoke.swift | SHA256: 6c48afb8aa234b4f015a3708df20299cb264606002c263346f1b740e464987f9 | BYTES: 6278 =====
+import Foundation
+
+private final class WeakObservation<T: AnyObject> {
+  weak var value: T?
+  init(_ value: T?) { self.value = value }
+}
+@main struct Build110Stage12CSmoke {
+  typealias P = RegionPiPPreviewPages
+  typealias D = RegionDynamicPageState
+  final class Raster { let text: String; init(_ text: String) { self.text = text } }
+  static func oldSplit(_ text: String, totalLimit: Int = RegionPiPPreviewPages.maxCharacters, fits: (String) -> Bool) -> [String]? {
+    guard (1...RegionDynamicAppleText.maximumTargetCharacters).contains(totalLimit),
+      !text.isEmpty, text.utf8.count <= RegionPiPCaptionLayout.maxUTF8Bytes,
+      text.count <= totalLimit else { return nil }
+    if fits(text) { return [text] }
+    let chars = Array(text)
+    var result: [String] = []
+    var start = 0
+    while start < chars.count {
+      guard result.count < RegionPiPPreviewPages.maximumPages else { return nil }
+      let rest = String(chars[start...])
+      if fits(rest) { result.append(rest); break }
+      var low = 1, high = chars.count - start - 1, best = 0
+      // Bound the number of UIKit measurements; each chosen page is checked.
+      while low <= high {
+        let n = low + (high - low) / 2
+        if fits(String(chars[start..<(start + n)])) { best = n; low = n + 1 }
+        else { high = n - 1 }
+      }
+      guard best > 0 else { return nil }
+      let floor = max(1, best * 3 / 5)
+      let sentence: Set<Character> = ["。", "！", "？", "；", ".", "!", "?", ";", "\n"]
+      let phrase: Set<Character> = ["，", "、", "：", ",", ":"]
+      let candidates = Array(stride(from: best, through: floor, by: -1))
+      // Do not prefer a punctuation break inside a decimal/number token.
+      func safePunctuation(_ n: Int, _ set: Set<Character>) -> Bool {
+        let at = start + n - 1
+        guard set.contains(chars[at]) else { return false }
+        if at > 0, at + 1 < chars.count, chars[at - 1].isNumber, chars[at + 1].isNumber { return false }
+        return true
+      }
+      let choices = candidates.filter { safePunctuation($0, sentence) } +
+        candidates.filter { safePunctuation($0, phrase) } +
+        candidates.filter { chars[start + $0 - 1].isWhitespace } + [best]
+      guard let n = choices.first(where: { fits(String(chars[start..<(start + $0)])) }) else { return nil }
+      result.append(String(chars[start..<(start + n)])); start += n
+    }
+    guard result.joined() == text, result.allSatisfy({ !$0.isEmpty && !$0.allSatisfy(\.isWhitespace) }) else { return nil }
+    return result
+  }
+  static func main() {
+    let samples = ["明天上午十点。我们去市中心，然后一起吃午饭。", "Buongiorno! Domani andiamo in centro, poi a casa.", "A👨‍👩‍👧‍👦e\u{301}🇮🇹中文。", "Totale 12.50 euro; domani alle 10:30.", "甲乙丙丁戊己庚辛壬癸", "a b c d e f g h i j", "   ", "中文；Mario，回家。"]
+    var oldCalls = 0, newCalls = 0, improved = 0
+    for i in 0..<20_000 {
+      let text = String(String(repeating: samples[i % samples.count], count: 1 + (i / 8) % 8).prefix(i % 2 == 0 ? 120 : 240))
+      let limit = i % 2 == 0 ? 120 : 240
+      let cap = 1 + (i / 32) % 150
+      // Mix monotone and nonmonotone deterministic measurements, including
+      // a simulated word-wrap discontinuity. Compare to frozen 12B algorithm.
+      let fits: (String) -> Bool = { s in s.count <= cap && (i % 7 != 0 || s.count % 5 != 3) }
+      var a = 0, b = 0
+      let old = oldSplit(text, totalLimit: limit) { a += 1; return fits($0) }
+      let new = P.split(text, totalLimit: limit) { b += 1; return fits($0) }
+      precondition(old == new && b <= a, "split mismatch at \(i): \(a)/\(b)")
+      if b < a { improved += 1 }; oldCalls += a; newCalls += b
+    }
+    precondition(improved > 0 && newCalls < oldCalls)
+    print("PASS 20,000 paging comparisons: old measurements \(oldCalls), new \(newCalls), improved cases \(improved)")
+    for i in 0..<2_000 {
+      let run = RegionCaptureRun(sessionID: UUID(), segmentID: UUID())
+      let cue = RegionDynamicAppleCaption(cue: .init(run: run, cueID: UUID(), source: "Andiamo a casa"), text: "甲乙丙丁戊己")
+      var pages = D(); var raster = RegionDynamicRasterCache<Raster>()
+      precondition(raster.select(cue)); pages.select(cue, font: 32) { $0.count <= 2 }
+      pages.didEnqueue(0, at: 10, enqueuedAt: 10)
+      pages.didEnqueue(1, at: 20, enqueuedAt: 20)
+      let second = pages.proposed(at: 21)!
+      precondition(second.0 == 1 && second.1 == "丙丁")
+      let oldImage = WeakObservation<Raster>(raster.image(text: second.1) { Raster($0) })
+      precondition(oldImage.value != nil)
+      raster.invalidateImage() // memory warning retains selection and page clock
+      precondition(oldImage.value == nil && raster.caption == cue)
+      precondition(!raster.select(cue))
+      pages.select(cue, font: 32) { _ in fatalError("unnecessary replan") }
+      precondition(pages.proposed(at: 21)?.0 == 1 && pages.proposed(at: 23)?.0 == 2)
+      precondition(pages.permits(cue, index: second.0, text: second.1, at: 21))
+      precondition(raster.image(text: second.1) { Raster($0) }?.text == second.1)
+      if i % 2 == 0 {
+        let other = RegionDynamicAppleCaption(cue: .init(run: run, cueID: UUID(), source: "Ciao"), text: cue.text)
+        precondition(raster.select(other)); pages.clear(); pages.select(other, font: 32) { $0.count <= 2 }
+        precondition(pages.proposed(at: 30)?.0 == 0 && !pages.permits(cue, index: 1, text: second.1, at: 30))
+      } else {
+        precondition(raster.select(nil)); pages.clear()
+        precondition(pages.proposed(at: 30) == nil && raster.caption == nil)
+      }
+      var live = RegionLiveRasterCache<Raster>()
+      precondition(live.select("有效字幕"))
+      let liveImage = WeakObservation<Raster>(live.image { Raster($0) })
+      precondition(liveImage.value != nil); live.invalidateImage()
+      precondition(liveImage.value == nil && !live.select("有效字幕"))
+      precondition(live.image { Raster($0) }?.text == "有效字幕")
+      live.clear(); precondition(live.image { Raster($0) }?.text == "")
+    }
+    print("PASS 2,000 memory-pressure lifecycles: release pixels, retain page position/dwell, recreate same image, revoke changed/expired cue, live cache")
+  }
+}
+
+===== END FILE: Tests/Build110Stage12CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13ASmoke.swift | SHA256: f058210879942b2cc38e4fdf56316c7cff1f8a5f1c73e533946f61e0fe68a0eb | BYTES: 3302 =====
+import Foundation
+@main struct Build110Stage13ASmoke {
+  static func main() {
+    let groups: [[(String,String)]] = [
+      [("Devo pagare", "我必须付款"), ("Non sono tenuta a pagare", "我不需要付款"), ("Mi è vietato pagare", "我被禁止付款")],
+      [("L’ordine è stato annullato", "订单已经取消了"), ("L'ordine non è stato annullato", "訂單未取消")],
+      [("Vorrei anticipare l'appuntamento", "我想把预约时间提前"), ("Vorrei posticipare l’appuntamento", "我想把預約時間推遲")],
+      [("Vorrei annullare l’appuntamento", "我想取消预约"), ("Vorrei spostare l'appuntamento", "我想改約")],
+      [("Ho già ricevuto il rimborso", "我已經收到退款了"), ("Non ho ancora ricevuto il rimborso", "我还没收到退款")],
+      [("È necessario prenotare", "必須預約"), ("Non è necessario prenotare", "无需预约"), ("È vietato prenotare", "禁止預約")]
+    ]
+    var contrasts = 0, equivalent = 0, abstentions = 0
+    for group in groups {
+      for (i, a) in group.enumerated() {
+        for (j, b) in group.enumerated() {
+          for locale in ["zh-CN", "zh-TW"] {
+            for (s,t,f,d) in [(a.0,b.1,"it-IT",locale),(b.1,a.0,locale,"it-IT")] {
+              let found = LockedFactReview.findings(source:s,target:t,from:f,to:d)
+              precondition(found.contains(.semanticContrast) == (i != j), "\(s) / \(t) \(found)")
+              precondition(LockedFactReview.requiresFinalPreview(source:s,from:f,to:d))
+              if i == j { equivalent += 1 } else { contrasts += 1 }
+            }
+          }
+        }
+      }
+    }
+    let safe = [("È necessario prenotare?","禁止预约"),("È necessario prenotare...","禁止预约"),("È necessario prenotare, ma","禁止预约"),("È necessario prenotare\n","禁止预约"),("Non devo pagare","我被禁止付款"),("Vorrei spostare l'appuntamento","我想把预约时间提前"),("Vorrei anticipare l'appuntamento","我想把预约时间提前"),("Ho già ricevuto il rimborso","我昨天收到退款了"),("L'ordine è stato annullato","我想取消预约")]
+    for (a,b) in safe {
+      for (s,t,f,d) in [(a,b,"it-IT","zh-CN"),(b,a,"zh-CN","it-IT")] {
+        precondition(!LockedFactReview.findings(source:s,target:t,from:f,to:d).contains(.semanticContrast), "false positive \(s) / \(t)")
+        abstentions += 1
+      }
+    }
+    precondition(!LockedFactReview.requiresFinalPreview(source:"È necessario prenotare?",from:"it-IT",to:"zh-CN"))
+    precondition(!LockedFactReview.findings(source:"È necessario prenotare",target:"禁止预约",from:"en-US",to:"zh-CN").contains(.semanticContrast))
+    for zh in ["Chinese","Simplified Chinese","Traditional Chinese"] {
+      for (a,b) in [(zh,"Italian"),("Italian",zh)] {
+        let guidance = TranslationAPI.spokenPairGuidance(from:a,to:b)
+        precondition(guidance.contains("prohibition") && guidance.contains("postponing") && guidance.contains("short acknowledgement"))
+      }
+    }
+    precondition(TranslationAPI.spokenPairGuidance(from:"English",to:"Italian").isEmpty)
+    precondition(TranslationAPI.spokenPairGuidance(from:"Chinese",to:"English").isEmpty)
+    print("PASS 13A: \(contrasts) contrasts, \(equivalent) equivalent, \(abstentions) abstentions, preview and guidance scope")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13BSmoke.swift | SHA256: d237ab4143ecd2817fbc2386024edcc9e6092900e26a15d0475c06a9a88c0f16 | BYTES: 2563 =====
+import Foundation
+@main struct Build110Stage13BSmoke {
+  static func main() {
+    typealias H = [(String, Double)]
+    let fixtures: [(String,H,Bool?)] = [
+      ("嗯。",[("zh-Hans",0.91),("ja",0.04)],false),
+      ("對！",[("zh-Hant",0.89),("it",0.05)],false),
+      ("好",[("zh",0.85)],false), ("不",[],nil),
+      ("是",[("zh",0.84)],nil), ("行",[("zh",0.90),("ja",0.65)],nil),
+      ("嗯",[("ja",0.95),("zh",0.04)],nil), ("王",[("zh",0.99)],nil),
+      ("Va bene!",[("it",0.69),("es",0.25)],true),
+      ("D’ACCORDO.",[("it",0.70),("fr",0.25)],true),
+      ("non  lo\tso",[("it",0.68),("es",0.26)],true),
+      ("Mi scusi",[("it",0.67),("en",0.15)],true),
+      ("non ancora",[("it",0.68),("es",0.20)],true),
+      ("un attimo",[("it",0.64),("en",0.1)],nil),
+      ("ho capito",[("it",0.69),("es",0.55)],nil),
+      ("per favore",[("pt",0.81),("it",0.12)],nil),
+      ("ci vediamo",[],nil), ("No!",[("it",0.99)],true), ("No!",[("it",0.65),("en",0.25)],nil),
+      ("OK",[("it",0.98)],nil), ("okay",[("it",0.99)],nil),
+      ("2026",[("it",0.99)],nil), ("Mario",[("it",0.60)],nil),
+      ("今天去 Prato 办手续",[("zh",0.95),("it",0.01)],false),
+      ("Va bene 你好",[("it",0.95),("zh",0.02)],nil),
+      ("你好 안녕",[("zh",0.99)],nil), ("你好 Mario Rossi",[("it",0.98)],nil),
+      ("嗯",[("zh",.nan)],nil), ("va bene",[("it",1.01)],nil),
+      ("SÌ",[("it",0.64),("es",0.20)],true), ("grazie",[("it",0.54)],nil)
+    ]
+    for (text,h,expected) in fixtures {
+      precondition(LockedDirectionPolicy.direction(text,first:"zh-CN",second:"it-IT",hypotheses:h) == expected, text)
+      precondition(LockedDirectionPolicy.direction(text,first:"it-IT",second:"zh-TW",hypotheses:h.reversed()) == expected.map{ !$0 }, "reverse: \(text)")
+    }
+    precondition(LockedDirectionPolicy.direction("嗯",first:"zh",second:"en",hypotheses:[("zh",0.99)]) == nil)
+    precondition(LockedDirectionPolicy.direction("va bene",first:"en",second:"it",hypotheses:[("it",0.68)]) == nil)
+    precondition(LockedDirectionPolicy.direction("no",first:"it",second:"en",hypotheses:[("it",0.99)]) == false)
+    for (a,b) in [("Italian","Simplified Chinese"),("Traditional Chinese","Italian")] {
+      let guide=TranslationAPI.spokenPairGuidance(from:a,to:b)
+      precondition(guide.contains("brief replies") && guide.contains("both languages"))
+    }
+    precondition(TranslationAPI.spokenPairGuidance(from:"English",to:"Italian").isEmpty)
+    print("PASS 13B: \(fixtures.count*2) bidirectional routing checks, 3 other-pair checks, 3 guidance checks")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13CSmoke.swift | SHA256: b99bd29e611cd7bd22e04ce70d88de568bee29875ea0e79f9e3d4da5127109b4 | BYTES: 2866 =====
+import Foundation
+
+@main struct Build110Stage13CSmoke {
+  static func main() throws {
+    let quiet = Data(repeating: 0, count: 960)
+    let voice = Data((0..<480).flatMap { i -> [UInt8] in
+      let n = UInt16(bitPattern: i % 2 == 0 ? Int16(300) : Int16(-300))
+      return [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)]
+    })
+    let silent = quiet + quiet + quiet + quiet + quiet
+    let spoken = voice + voice + voice + voice + voice
+    let vad: ([Int16]) -> Bool? = { $0.contains { $0 != 0 } }
+    for _ in 0..<20 {
+      var normal = LockedAudioBoundary(), hesitant = LockedAudioBoundary()
+      for i in 1...60 {
+        let a = try normal.append(spoken, activity: vad)
+        let b = try hesitant.append((21...23).contains(i) ? silent : spoken, activity: vad)
+        precondition(!a && !b)
+      }
+      for i in 1...5 {
+        if i <= 3 { let a = try normal.append(silent, activity: vad); precondition(a == (i == 3)) }
+        let b = try hesitant.append(silent, activity: vad); precondition(b == (i == 5))
+      }
+      hesitant.reset(keepNoise: true)
+      for i in 1...63 { let cut = try hesitant.append(i <= 60 ? spoken : silent, activity: vad); precondition(cut == (i == 63)) }
+      var cap = LockedAudioBoundary()
+      for i in 1...120 { let cut = try cap.append((11...13).contains(i) ? silent : spoken, activity: vad); precondition(cut == (i == 120)) }
+    }
+    // A partial terminal frame can push the short reply out of the three-frame
+    // count even though the retained PCM and contiguous evidence still exist.
+    var rescued = 0
+    for n in 1...4 {
+      var gate = LockedSpeechGate()
+      let first = quiet + quiet + quiet + voice + voice
+      let partial = Data(repeating: 0, count: n * 2)
+      let all = [first, silent, silent, partial]
+      for pcm in all { let out = try gate.append(pcm, activity: vad); precondition(out.frames.isEmpty && !out.commit) }
+      precondition(gate.voiceBytes == 0)
+      let out = gate.finishIdleTail()
+      precondition(out == all && gate.voiceBytes == 1920 && gate.maxRMS >= 300)
+      precondition(gate.finishIdleTail().isEmpty)
+      gate.committed(); gate.discardIdleTail()
+      precondition(out.reduce(0) { $0 + $1.count } + gate.discardedBytes == all.reduce(0) { $0 + $1.count })
+      rescued += 1
+    }
+    for first in [silent, quiet + quiet + quiet + quiet + voice, quiet + voice + quiet + voice + quiet] {
+      var gate = LockedSpeechGate()
+      for pcm in [first, silent, silent, Data(repeating: 0, count: 2)] { let out = try gate.append(pcm, activity: vad); precondition(out.frames.isEmpty && !out.commit) }
+      precondition(gate.finishIdleTail().isEmpty)
+    }
+    print("PASS 13C: 20 repetitions of normal/hesitant pause, reset and hard cap; \(rescued) retained partial-stop rescues; silence, single click, separated impulses and PCM accounting")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13DSmoke.swift | SHA256: 22297918777fc0188b416e2f39f6dcdf29cdd6dedb3087a43ec75ab135799f71 | BYTES: 7289 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// All HTTP responses are local fixtures; no real service or credential.
+final class Stage13DTransport: URLProtocol {
+  static var bodies = [[String: Any]]()
+  static let lock = NSLock()
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() {
+    var data = request.httpBody ?? Data()
+    if let stream = request.httpBodyStream, data.isEmpty {
+      stream.open(); defer { stream.close() }
+      var buffer = [UInt8](repeating: 0, count: 4096)
+      while true {
+        let n = stream.read(&buffer, maxLength: buffer.count)
+        precondition(n >= 0)
+        if n == 0 { break }
+        data.append(contentsOf: buffer.prefix(n)); precondition(data.count < 65536)
+      }
+    }
+    let body = try! JSONSerialization.jsonObject(with: data) as! [String: Any]
+    let messages = body["messages"] as! [[String: String]]
+    let payload = try! JSONSerialization.jsonObject(with: Data(messages.last!["content"]!.utf8)) as! [String: Any]
+    Self.lock.lock(); Self.bodies.append(payload); Self.lock.unlock()
+    let reply = try! JSONSerialization.data(withJSONObject: ["choices": [["finish_reason": "stop", "message": ["content": "fixture translation"]]]])
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: reply); client?.urlProtocolDidFinishLoading(self)
+  }
+  static func take() -> [[String: Any]] { lock.lock(); defer { lock.unlock() }; let snapshot = bodies; bodies.removeAll(); return snapshot }
+}
+
+@main struct Build110Stage13DSmoke {
+  static func main() async throws {
+    func work(_ n: Int, _ text: String, reverse: Bool = false, at: Double? = nil) -> LockedSegmentWork {
+      .init(number: n, content: .translate(text), reverse: reverse, committedAt: at ?? Double(n))
+    }
+    let prior = work(1, "Ho visto Maria.")
+    let next = work(2, "Le ho parlato.")
+    let older = TranslationContextPair(source: "Ho visto Maria.", target: "我见到了Maria。")
+    func populated() -> LockedTranslationContext {
+      var c = LockedTranslationContext(); c.record(work: prior, target: older.target); c.record(work: next, target: "我和她谈过。")
+      return c
+    }
+    let yes = ["Cambiamo discorso", " CAMBIAMO  ARGOMENTO: il lavoro", "Passiamo a un altro argomento, grazie", "换个话题。", "換個話題：工作", "换一个话题", "換一個話題！", "我们换个话题，工作", "我們換個話題：工作"]
+    let no = ["Non cambiamo discorso", "Ha detto cambiamo argomento", "\"Cambiamo discorso\"", "Cambiamo argomentox", "不要换个话题", "他说换个话题", "换个话题吗", "Le ho parlato", "No, aspetta, domani.", "A proposito di Maria", "不是这个，是那个"]
+    for source in yes {
+      precondition(LockedTranslationContext.startsNewTopic(source), source)
+      for direction in [false, true] {
+        let boundary = work(3, source, reverse: direction)
+        var c = populated()
+        let empty = c.reference(for: boundary)
+        precondition(empty.source.isEmpty && empty.target.isEmpty && empty.earlier == nil)
+        c.record(work: boundary, target: "新话题")
+        let ref = c.reference(for: work(4, "E poi?", reverse: direction))
+        precondition(ref.source == source && ref.target == "新话题" && ref.earlier == nil)
+        // Defensive record even if the caller did not request a reference.
+        c = populated(); c.record(work: boundary, target: "新话题")
+        precondition(c.reference(for: work(4, "E poi?", reverse: direction)).earlier == nil)
+      }
+    }
+    for source in no {
+      precondition(!LockedTranslationContext.startsNewTopic(source), source)
+      var c = populated()
+      let ref = c.reference(for: work(3, source))
+      precondition(ref.source == "Le ho parlato." && ref.earlier == older)
+    }
+    func payload(_ source: String, _ target: String, spoken: Bool, prior: TranslationContextPair? = older) throws -> [String: Any] {
+      let encoded = try TranslationAPI.translationPayload("current", previousSource: source, previousTranslation: target, earlierContext: prior, spokenSegment: spoken)
+      return try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
+    }
+    let complete = try payload("Le ho parlato.", "我和她谈过。", spoken: true)
+    precondition(complete["text_to_translate"] as? String == "current" && complete["previous_source_context"] as? String == "Le ho parlato." && complete["earlier_context"] != nil)
+    let huge = "x" + String(repeating: "\u{0301}", count: 1100)
+    for invalid in ["", " \n", String(repeating: "字", count: 601), huge] {
+      for (a,b) in [(invalid,"OK"),("OK",invalid)] {
+        let p = try payload(a,b,spoken:true)
+        precondition(p.count == 1 && p["text_to_translate"] as? String == "current")
+      }
+    }
+    let boundary300 = String(repeating: "字", count: 300)
+    let accepted = try payload(boundary300,"OK",spoken:true)
+    precondition(accepted["previous_source_context"] as? String == boundary300)
+    let legacy = try payload(String(repeating: "a", count: 301),"OK",spoken:false)
+    precondition((legacy["previous_source_context"] as? String)?.count == 300 && legacy["earlier_context"] == nil)
+    let provider = Provider(name: "fixture", base: "https://example.invalid/v1", model: "fixture", mode: .chat, maxOutputTokens: 256)
+    let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [Stage13DTransport.self]
+    let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+    let api = TranslationAPI(provider: provider, key: "fake", session: session)
+    let long = String(repeating: "a", count: 128) + String(repeating: "b", count: 128) + String(repeating: "c", count: 32)
+    for spoken in [true,false] {
+      _ = try await api.translate(long, from: "Italian", to: "Simplified Chinese", contextSource: "Le ho parlato.", contextTranslation: "我和她谈过。", earlierContext: older, spokenSegment: spoken)
+      let requests = Stage13DTransport.take()
+      precondition(requests.count == 3 && requests[0]["previous_source_context"] as? String == "Le ho parlato." && requests[0]["earlier_context"] != nil)
+      precondition(requests.compactMap { $0["text_to_translate"] as? String }.joined() == long)
+      for item in requests.dropFirst() {
+        precondition(item["earlier_context"] == nil)
+        if spoken { precondition(item.count == 1) }
+        else { precondition(item["previous_translation_context"] as? String == "fixture translation") }
+      }
+    }
+    let guide = TranslationAPI.spokenPairGuidance(from: "Italian", to: "Simplified Chinese")
+    precondition(guide.contains("conflicting earlier") && guide.contains("polite Lei") && guide.contains("never silently update"))
+    print("PASS 13D: 9 explicit topic markers, 11 non-markers, both directions, complete-pair boundaries, 6 local HTTP requests, unchanged non-spoken multipart behavior")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13ESmoke.swift | SHA256: 57280d98b25b06ae2873cc6d930c1a977996f0901897194ee6c27d05fa5805c9 | BYTES: 3695 =====
+import Foundation
+@main struct Build110Stage13ESmoke {
+  static func main() throws {
+    var gate = TranslationPreviewGate()
+    let key = "secret-123"
+    func update(_ text: String, _ revision: UInt64, _ now: Double) -> String? {
+      gate.update(text: text, revision: revision, keys: [key], now: now)
+    }
+    precondition(update("", 0, 0) == nil)
+    for i in 1...1000 { precondition(update("", 0, Double(i) / 100_000) == nil) }
+    precondition(update(" ", 1, 0.02) == nil)
+    precondition(update(" s", 2, 0.03) == nil)
+    precondition(update(" Buon", 3, 0.04) == " Buon")
+    precondition(update(" Buong", 4, 0.05) == nil)
+    precondition(update(" Buongiorno", 5, 0.08) == nil)
+    precondition(update(" Buongiorno", 5, 0.20) == " Buongiorno")
+    precondition(update(" Buongiorno s", 6, 0.40) == " Buongiorno ")
+    precondition(update(" Buongiorno secret-", 7, 0.60) == nil)
+    precondition(update(" Buongiorno secret-123", 8, 0.80) == "")
+    precondition(update("Ciao", 9, 0.81) == "Ciao")
+    // Fresh gate: no previous request state or timer can affect first text.
+    var second = TranslationPreviewGate()
+    precondition(second.update(text: "你好", revision: 1, keys: [key], now: 0.82) == "你好")
+    // Simulate frequent arrivals; every published value must be distinct and
+    // later than the previous one by at least 100ms. Raw data is not altered.
+    var burst = TranslationPreviewGate(), text = "", last = "", lastTime = -1.0, publications = 0
+    for i in 1...1000 {
+      text += "好"
+      let now = Double(i) / 1000
+      if let visible = burst.update(text: text, revision: UInt64(i), keys: [], now: now) {
+        precondition(visible == text && visible != last && now - lastTime >= 0.1)
+        last = visible; lastTime = now; publications += 1
+      }
+    }
+    precondition(publications >= 9 && publications <= 10 && text.count == 1000)
+    // An event with a new revision that was throttled can be inspected later.
+    precondition(burst.update(text: text, revision: 1000, keys: [], now: 1.2) == text)
+    precondition(burst.update(text: text, revision: 1000, keys: [], now: 2) == nil)
+    var accumulator = TranslationStreamAccumulator(mode: .chat, key: key)
+    try accumulator.accept(#"{"choices":[{"index":0,"delta":{"role":"assistant"}}]}"#)
+    precondition(accumulator.previewRevision == 0)
+    try accumulator.accept(#"{"choices":[{"index":0,"delta":{"content":""}}]}"#)
+    precondition(accumulator.previewRevision == 0)
+    try accumulator.accept(#"{"choices":[{"index":0,"delta":{"content":"Ciao"}}]}"#)
+    precondition(accumulator.previewRevision == 1)
+    try accumulator.accept(#"{"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}"#)
+    try accumulator.accept(#"{"usage":{"total_tokens":5},"choices":[]}"#)
+    try accumulator.accept("[DONE]")
+    precondition(accumulator.previewRevision == 1 && accumulator.finished)
+    let final = try accumulator.result(); precondition(final == "Ciao")
+    var responses = TranslationStreamAccumulator(mode: .responses, key: key)
+    try responses.accept(#"{"type":"response.output_text.delta","delta":"Cia"}"#)
+    try responses.accept(#"{"type":"response.completed","response":{"status":"completed","output":[{"type":"message","content":[{"type":"output_text","text":"Ciao"}]}]}}"#)
+    precondition(responses.previewRevision == 2 && responses.finished)
+    let corrected = try responses.result(); precondition(corrected == "Ciao")
+    print("PASS: first safe visible preview bypasses metadata/whitespace; 1000 metadata events; credential withholding and clear; request isolation; 1000 burst deltas -> \(publications) preview publications; complete final and revisions preserved")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage13FSmoke.swift | SHA256: b0b0aa35c3d7bd39de9a13518a7cd36321338bdf1edea0578a5af6ea78af2d6b | BYTES: 3530 =====
+import Foundation
+@main struct Build110Stage13FSmoke {
+  static func main() {
+    typealias F = LockedFactReview.Finding
+    // Original contrastive cases: same source, plausible correct and incorrect translations.
+    let cases: [(String,String,String,F)] = [
+      ("Costa 35,80 euro.","价格是35.80欧元。","价格是53.80欧元。",.amount),
+      ("17/12/2026","2026年12月17日","2026年12月18日",.date),
+      ("Via Roma 23","罗马街23号","罗马街32号",.houseNumber),
+      ("Nome: Mario Rossi","姓名：Mario Rossi","姓名：Marco Rossi",.properName),
+      ("telefono: 0574 123456","电话：0574123456","电话：574123456",.phone),
+      ("2 kg","2000克","200克",.measurement),
+      ("Non ho capito","我没听懂","我明白了",.polarity),
+      ("Non sono tenuto a pagare","我不必付款","我必须付款",.semanticContrast),
+      ("Non è necessario prenotare","不必预约","必须预约",.semanticContrast),
+      ("Vorrei posticipare l'appuntamento","我想把预约时间延后","我想把预约时间提前",.semanticContrast),
+      ("Ho già ricevuto il rimborso","我已经收到退款了","我还没收到退款",.semanticContrast),
+      ("Devo pagare","我必须付款","我不必付款",.semanticContrast),
+      ("È necessario prenotare","必须预约","不必預約",.semanticContrast),
+      ("Vorrei anticipare l'appuntamento","我想把预约时间提前","我想把預約時間延後",.semanticContrast)
+    ]
+    var checked = 0
+    for (a,good,bad,expected) in cases {
+      for zh in ["zh-CN","zh-TW"] {
+        for (src,dst,from,to) in [(a,good,"it-IT",zh),(good,a,zh,"it-IT")] {
+          precondition(LockedFactReview.findings(source:src,target:dst,from:from,to:to).isEmpty,"false positive \(src) / \(dst)")
+          precondition(LockedFactReview.requiresFinalPreview(source:src,from:from,to:to)); checked += 1
+        }
+        for (src,dst,from,to) in [(a,bad,"it-IT",zh),(bad,a,zh,"it-IT")] {
+          precondition(LockedFactReview.findings(source:src,target:dst,from:from,to:to).contains(expected),"miss \(src) / \(dst)")
+          precondition(LockedFactReview.requiresFinalPreview(source:src,from:from,to:to)); checked += 1
+        }
+      }
+    }
+    let ambiguous = [("Non ho capito","我明白了"),("Ho già ricevuto il rimborso","我还没收到退款"),("Posso","我不能"),("È necessario prenotare","禁止预约")]
+    var abstentions = 0
+    for (a,b) in ambiguous {
+      for (src,dst,from,to) in [(a,b,"it-IT","zh-CN"),(b,a,"zh-TW","it-IT")] {
+        for suffix in ["...","…","⋯","。。",".。","?","？","\n","\r"] {
+          let unfinished = src + suffix
+          precondition(LockedFactReview.findings(source:unfinished,target:dst,from:from,to:to).isDisjoint(with:[.polarity,.semanticContrast]))
+          precondition(LockedFactReview.findings(source:dst,target:unfinished,from:to,to:from).isDisjoint(with:[.polarity,.semanticContrast]))
+          precondition(!LockedFactReview.requiresFinalPreview(source:unfinished,from:from,to:to)); abstentions += 2
+        }
+        for suffix in [".","。","!","！"] {
+          precondition(!LockedFactReview.findings(source:src+suffix,target:dst,from:from,to:to).isDisjoint(with:[.polarity,.semanticContrast]))
+          precondition(LockedFactReview.requiresFinalPreview(source:src+suffix,from:from,to:to))
+        }
+      }
+    }
+    print("PASS 13F: \(checked) contrastive and equivalent comparisons, \(abstentions) unfinished/question abstentions, 32 complete punctuation checks")
+  }
+}
+
+===== END FILE: Tests/Build110Stage13FSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage14ASmoke.swift | SHA256: 41f468189cfeb3cadea88aa92ea8f1cec28577cdc2f533f382fdcfe92e79e3fc | BYTES: 3878 =====
+import Foundation
+
+@main struct Build110Stage14ASmoke {
+  static func main() {
+    var caption = LiveCaptionBuffer()
+    // One enormous composed character previously bypassed the character cap.
+    let giant = "a" + String(repeating: "\u{0301}", count: 40_001)
+    precondition(giant.count == 1 && giant.utf8.count > 80_000)
+    precondition(!caption.appendNative(giant) && caption.full.isEmpty)
+    precondition(!caption.appendNative("你好" + giant + "fine"))
+    precondition(caption.full == "你好" && caption.visible == caption.full)
+    caption = LiveCaptionBuffer()
+    let emoji = "👨‍👩‍👧‍👦"
+    let n = 80_000 / emoji.utf8.count
+    precondition(!caption.appendNative(String(repeating: emoji, count: n + 1)))
+    precondition(caption.full == String(repeating: emoji, count: n))
+    precondition(caption.full.utf8.count <= 80_000)
+    caption = LiveCaptionBuffer()
+    for _ in 0..<2_000 { precondition(caption.appendNative("abcdefghij")) }
+    precondition(caption.full.count == 20_000 && !caption.appendNative("\n"))
+    precondition(caption.full.count == 20_000)
+    caption = LiveCaptionBuffer()
+    precondition(caption.appendNative("old")); caption.clearScreen(suppressUntilReset: true)
+    precondition(caption.appendNative("新字幕") && caption.visible.isEmpty && caption.full == "old新字幕")
+    // Event-boundary combining characters, normal Unicode, and long-session
+    // overflow: accepted content is always a prefix and never exceeds limits.
+    var checks = 0
+    for token in ["a", "中", "é", "e\u{0301}", "👩🏽‍💻", "\u{0301}", "\r\n"] {
+      var actual = LiveCaptionBuffer(), expected = ""
+      for _ in 0..<100 {
+        let chunk = String(repeating: token, count: 400)
+        let old = actual.full
+        let success = actual.appendNative(chunk)
+        precondition(actual.full.utf8.count <= 80_000 && actual.full.count <= 20_000)
+        precondition(actual.visible == actual.full)
+        if success { expected += chunk; precondition(actual.full == expected) }
+        else { precondition(actual.full.utf8.starts(with: old.utf8)); expected = actual.full }
+        checks += 1
+      }
+    }
+    print("PASS Stage14A native dual caption bounds: \(checks) mixed Unicode iterations, giant grapheme, exact cap, clear suppression")
+    // 10 minutes of 10 ms chunks, no real-time sleep. Accounting must remain exact.
+    let long = LiveCaptureLoss()
+    for i in 0..<60_000 {
+      precondition(long.beginInput())
+      precondition(long.observeInput(sampleTime: Int64(i * 480), frames: 480, sampleRate: 48_000))
+      long.recordCaptured(480); long.recordTransmitted(480); long.endInput()
+    }
+    let a = long.accounting
+    precondition(a.inputFrames == 28_800_000 && a.captured == 28_800_000 && a.transmitted == a.captured && a.timestampDeviation == 0)
+    for _ in 0..<1_000 {
+      let failed = LiveCaptureLoss(), drain = DispatchSemaphore(value: 0)
+      precondition(failed.beginInput()); failed.closeInput { drain.signal() }
+      precondition(failed.mark("test failure") && !failed.mark("later failure"))
+      failed.endInput()
+      precondition(drain.wait(timeout: .now()) == .timedOut && failed.message == "test failure" && !failed.beginInput())
+      let open = LiveCaptureLoss(); precondition(open.mark())
+      DispatchQueue.concurrentPerform(iterations: 8) { _ in precondition(!open.beginInput()) }
+      open.closeInput { drain.signal() }
+      precondition(drain.wait(timeout: .now()) == .timedOut)
+    }
+    let good = LiveCaptureLoss(), drain = DispatchSemaphore(value: 0)
+    precondition(good.beginInput()); good.closeInput { drain.signal() }; good.endInput()
+    precondition(drain.wait(timeout: .now()) == .success && !good.beginInput())
+    print("PASS Stage14A 60,000 simulated audio callbacks, 1,000 failure/drain checks and 8,000 blocked admissions; graceful stop preserved")
+  }
+}
+
+===== END FILE: Tests/Build110Stage14ASmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage14BSmoke.swift | SHA256: 1266b9eb9ed115a50a4858d9981981a9ba9a73c92636e6a797b1fcb20f9d6201 | BYTES: 3252 =====
+import Foundation
+
+private final class WeakObservation<T: AnyObject> {
+  weak var value: T?
+  init(_ value: T?) { self.value = value }
+}
+
+private final class FakePCM {
+  let capacity: UInt32
+  var length = 0
+  let bytes: UnsafeMutablePointer<UInt8>
+  init(_ capacity: UInt32) {
+    self.capacity = capacity
+    bytes = .allocate(capacity: Int(capacity) * 2)
+    bytes.initialize(repeating: 0, count: Int(capacity) * 2)
+  }
+  deinit { bytes.deinitialize(count: Int(capacity) * 2); bytes.deallocate() }
+  func snapshot() -> Data { Data(bytes: bytes, count: length * 2) }
+}
+
+@main struct Build110Stage14BSmoke {
+  static func main() {
+    var allocations = 0
+    var resets = 0
+    let allocate: (UInt32) -> FakePCM? = { n in allocations += 1; return FakePCM(n) }
+    let reset: (FakePCM) -> Void = { b in resets += 1; b.length = 0 }
+    var scratch: LiveCaptureScratch<FakePCM>? = LiveCaptureScratch()
+    weak var retained: FakePCM?
+    var firstSnapshot = Data()
+    for i in 0..<60_000 {
+      let b = scratch!.acquire(capacity: 1056, allocate: allocate, reset: reset)!
+      precondition(b.capacity == 1056 && b.length == 0)
+      if i == 0 { retained = b }
+      precondition(retained === b)
+      b.length = i % 1056 + 1
+      let marker = UInt8(i % 251)
+      b.bytes.update(repeating: marker, count: b.length * 2)
+      let copied = b.snapshot()
+      precondition(copied.count == b.length * 2 && copied.first == marker && copied.last == marker)
+      if i == 0 { firstSnapshot = copied }
+      precondition(firstSnapshot == Data([0, 0]))
+    }
+    precondition(allocations == 1 && resets == 60_000)
+    print("PASS Stage14B 60,000 equal-capacity callbacks: one scratch allocation, valid lengths reset, copied output independent")
+    weak var oversized: FakePCM?
+    do {
+      let b = scratch!.acquire(capacity: 8193, allocate: allocate, reset: reset)!
+      oversized = b
+      precondition(b.capacity == 8193)
+    }
+    precondition(oversized == nil && retained != nil)
+    precondition(scratch!.acquire(capacity: 1056, allocate: allocate, reset: reset) === retained)
+    let beforeZero = allocations
+    precondition(scratch!.acquire(capacity: 0, allocate: allocate, reset: reset) == nil && allocations == beforeZero)
+    precondition(scratch!.acquire(capacity: 8192, allocate: allocate, reset: reset)?.capacity == 8192)
+    precondition(retained == nil)
+    let changed = WeakObservation<FakePCM>(scratch!.acquire(capacity: 8192, allocate: allocate, reset: reset))
+    precondition(changed.value != nil)
+    precondition(scratch!.acquire(capacity: 100, allocate: { _ in nil }, reset: reset) == nil && changed.value == nil)
+    precondition(scratch!.acquire(capacity: 100, allocate: allocate, reset: reset)?.capacity == 100)
+    for i in 1...1000 {
+      let n = UInt32(i % 2 == 0 ? 1056 : 2048)
+      precondition(scratch!.acquire(capacity: n, allocate: allocate, reset: reset)?.capacity == n)
+    }
+    let last = WeakObservation<FakePCM>(scratch!.acquire(capacity: 1056, allocate: allocate, reset: reset))
+    precondition(last.value != nil)
+    scratch = nil
+    precondition(last.value == nil)
+    print("PASS Stage14B 1,000 varying capacities, exact cap, oversized bypass, zero size, allocation failure and generation teardown")
+  }
+}
+
+===== END FILE: Tests/Build110Stage14BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage14CSmoke.swift | SHA256: 6dbe03f540b0dc456f46862ab424640f0d094364ca4d6307f7078a0ef56e42a1 | BYTES: 8368 =====
+extension LiveController {
+  @MainActor static func stage14C() async {
+    let from = Language(id: "zh-CN", name: "中文", english: "Chinese")
+    let to = Language(id: "it-IT", name: "Italiano", english: "Italian")
+    let live = LiveController()
+    func configure(ready: Bool, reconnecting: Bool) {
+      live.configuration = Configuration(backend: .openAI, model: "test", key: "fake", from: from, to: to, playback: false, custom: "", noiseReduction: .farField)
+      live.active = true; live.ready = ready; live.reconnecting = reconnecting; live.reconnectEnabled = true
+      live.authorizeConnection = { true }
+    }
+    live.sessionBudget = .init()
+    live.sourceCaption.append("confirmed")
+    live.targetCaption.append("confirmed translation")
+    configure(ready: true, reconnecting: false)
+    live.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    precondition(live.attempts == 1 && live.active && live.retryTask != nil)
+    precondition(live.source == "confirmed\n[连接中断]\n")
+    precondition(live.status.contains("不会补传"))
+    let source = live.source, target = live.target
+    let first = live.retryTask!
+    first.cancel(); live.retryTask = nil
+    configure(ready: false, reconnecting: true)
+    live.transportFailed(URLError(.dnsLookupFailed), fallback: "end")
+    precondition(live.attempts == 2 && live.active && live.retryTask != nil)
+    precondition(live.source == source && live.target == target && live.reconnectGapPending)
+    let second = live.retryTask!
+    live.finish()
+    precondition(second.isCancelled && !live.active && live.retryTask == nil && live.source == source)
+    precondition(!live.reconnectGapPending && !live.source.contains("[连接已恢复]"))
+    let recovery = LiveController()
+    recovery.sourceCaption.append("confirmed")
+    recovery.reconnectGapPending = true
+    // Pure controller marker hook; the real call site is after ready/audio start.
+    precondition(recovery.finishReconnectCaptionGap() && recovery.source == "confirmed")
+    recovery.reconnecting = true
+    precondition(recovery.finishReconnectCaptionGap() && recovery.source == "confirmed" + LiveConnectionCaptionMarker.restored)
+    precondition(recovery.target.isEmpty && !recovery.reconnectGapPending)
+    let restored = recovery.source
+    precondition(recovery.finishReconnectCaptionGap() && recovery.source == restored)
+    var tooFull = LiveCaptionBuffer(), normal = LiveCaptionBuffer()
+    tooFull.append(String(repeating: "a", count: LiveCaptionBuffer.nativeCharacterLimit - 1))
+    normal.append("existing"); normal.clearScreen(suppressUntilReset: true)
+    precondition(LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.interrupted, source: normal, target: tooFull) == nil)
+    precondition(normal.full == "existing" && normal.visible.isEmpty && tooFull.full.count == LiveCaptionBuffer.nativeCharacterLimit - 1)
+    let marked = LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.interrupted, source: normal, target: LiveCaptionBuffer())!
+    precondition(marked.source.full == "existing" + LiveConnectionCaptionMarker.interrupted && marked.source.visible.isEmpty && marked.target.full.isEmpty)
+    var exact = LiveCaptionBuffer()
+    exact.append(String(repeating: "a", count: LiveCaptionBuffer.nativeCharacterLimit - LiveConnectionCaptionMarker.configurationChanged.count))
+    precondition(LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.configurationChanged, source: exact, target: LiveCaptionBuffer(), leaveRoom: false)?.source.full.count == LiveCaptionBuffer.nativeCharacterLimit)
+    precondition(LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.configurationChanged, source: exact, target: LiveCaptionBuffer()) == nil)
+    var byteFull = LiveCaptionBuffer()
+    byteFull.append(String(repeating: "a" + String(repeating: "\u{301}", count: 40), count: 987) + String(repeating: "x", count: 40))
+    precondition(byteFull.full.count < LiveCaptionBuffer.nativeCharacterLimit && byteFull.full.utf8.count <= LiveCaptionBuffer.nativeByteLimit &&
+      byteFull.full.utf8.count + LiveConnectionCaptionMarker.restored.utf8.count > LiveCaptionBuffer.nativeByteLimit)
+    precondition(LiveConnectionCaptionMarker.applying(LiveConnectionCaptionMarker.restored, source: byteFull, target: normal) == nil)
+    print("PASS controller: atomic interruption/recovery markers, blank and suppressed sides, cancellation, cap boundaries")
+    let nearCap = LiveController()
+    nearCap.configuration = Configuration(backend: .openAI, model: "test", key: "fake", from: from, to: to, playback: false, custom: "", noiseReduction: .farField)
+    nearCap.active = true; nearCap.ready = true; nearCap.reconnectEnabled = true
+    nearCap.authorizeConnection = { true }; nearCap.sessionBudget = .init()
+    let prefix = String(repeating: "a", count: LiveCaptionBuffer.nativeCharacterLimit - LiveConnectionCaptionMarker.interrupted.count - 1)
+    nearCap.sourceCaption.append(prefix)
+    nearCap.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    precondition(!nearCap.active && nearCap.retryTask == nil && nearCap.source == prefix + LiveConnectionCaptionMarker.interrupted)
+    precondition(nearCap.status.contains("容量不足"))
+    let delayed = LiveController()
+    delayed.configuration = Configuration(backend: .openAI, model: "test", key: "fake", from: from, to: to, playback: false, custom: "", noiseReduction: .farField)
+    delayed.active = true; delayed.ready = true; delayed.reconnectEnabled = true
+    delayed.authorizeConnection = { true }
+    delayed.sessionBudget = .init()
+    delayed.sourceCaption.append("confirmed")
+    delayed.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    let scheduled = delayed.retryTask!
+    delayed.sessionBudget = .init(wallStart: Date().addingTimeInterval(-590))
+    await scheduled.value
+    precondition(!delayed.active && delayed.socket == nil && delayed.session == nil && delayed.retryTask == nil)
+    precondition(delayed.status.contains("剩余时间不足") && delayed.source.hasPrefix("confirmed") && !MediaWorkerGate.shared.isBusy)
+    print("PASS delayed wake: exhausted budget stops before new audio or socket")
+    let revoked = LiveController()
+    revoked.configuration = Configuration(backend: .openAI, model: "test", key: "fake", from: from, to: to, playback: false, custom: "", noiseReduction: .farField)
+    revoked.active = true; revoked.ready = true; revoked.reconnectEnabled = true; revoked.sessionBudget = .init()
+    revoked.authorizeConnection = { false }
+    revoked.sourceCaption.append("confirmed")
+    revoked.transportFailed(URLError(.networkConnectionLost), fallback: "end")
+    precondition(!revoked.active && revoked.retryTask == nil && revoked.socket == nil && revoked.source == "confirmed" + LiveConnectionCaptionMarker.configurationChanged)
+    precondition(revoked.status.contains("配置或密钥已变化"))
+    print("PASS revoked credential: no reconnect, prior confirmed captions preserved")
+  }
+}
+@main struct Stage14CSmoke {
+  @MainActor static func main() async {
+    for i in 0...1000 {
+      let jitter = Double(i)/1000
+      for attempt in 0...1 {
+        let expected = Double(2 * (attempt+1)) + jitter
+        func delay(_ remaining: Double) -> Double? {
+          LiveRetryPolicy.delay(enabled: true, ready: true, finishing: false, attempts: attempt,
+            remaining: remaining, error: URLError(.networkConnectionLost), jitter: jitter)
+        }
+        precondition(delay(100) == expected)
+        precondition(delay(expected + 15) == nil)
+        precondition(delay(expected + 15 + 0.001) == expected)
+      }
+    }
+    for jitter in [-1, 1.01, .infinity, -.infinity, .nan] {
+      precondition(LiveRetryPolicy.delay(enabled: true, ready: true, finishing: false, attempts: 0,
+        remaining: 100, error: URLError(.networkConnectionLost), jitter: jitter) == nil)
+    }
+    for code in [URLError.Code.cancelled, .secureConnectionFailed, .serverCertificateUntrusted, .userAuthenticationRequired] {
+      precondition(LiveRetryPolicy.delay(enabled: true, ready: true, finishing: false, attempts: 0,
+        remaining: 100, error: URLError(code), jitter: 0.5) == nil)
+    }
+    print("PASS 6006 jitter and budget boundary checks; invalid jitter and unsafe failures rejected")
+    await LiveController.stage14C()
+  }
+}
+
+===== END FILE: Tests/Build110Stage14CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage14DSmoke.swift | SHA256: d5ba38a6f86811530cf8d97154422dbc151aaf7687eb45fefc2b9ec8f198bc7b | BYTES: 5458 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// End-to-end mock HTTP responses: no live service or credential.
+final class Stage14DProtocol: URLProtocol {
+  static var fixtures: [String: [String: Any]] = [:]
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let body = Self.fixtures[request.url!.host!]!
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+@main struct Stage14DTest {
+  static func main() async throws {
+    typealias Fixture = (Provider.Mode, [String: Any], String?)
+    let text = ["type":"output_text", "text":"你好"]
+    let message: [String: Any] = ["type":"message", "status":"completed", "content":[text]]
+    let chat: [String: Any] = ["index":0,"finish_reason":"stop","message":["content":"你好"]]
+    let gpart = ["text":"你好"]
+    let claudeText = ["type":"text","text":"你好"]
+    let cases: [Fixture] = [
+      (.responses,["status":"completed","output":[message]],"你好"),
+      (.responses,["output":[["content":[text]]]],"你好"),
+      (.responses,["output_text":"你好"],"你好"),
+      (.responses,["status":"completed","output":[["type":"reasoning"],message]],"你好"),
+      (.responses,["status":NSNull(),"output":[message]],nil),
+      (.responses,["status":1,"output":[message]],nil),
+      (.responses,["output":[["type":"message","status":"incomplete","content":[text]]]],nil),
+      (.responses,["output":[message,["type":"web_search_call"]]],nil),
+      (.responses,["output":[["content":[text,["type":"refusal","refusal":"no"]]]]],nil),
+      (.responses,["output":"broken","output_text":"你好"],nil),
+      (.responses,["output":[],"output_text":"你好"],nil),
+      (.responses,["output":[["content":[text,["type":"output_text","text":4]]]]],nil),
+      (.chat,["choices":[chat]],"你好"),
+      (.localChat,["choices":[["message":["content":"你好"]]]],"你好"),
+      (.chat,["choices":[["finish_reason":"EOS","message":["content":"你好"]]]],"你好"),
+      (.chat,["choices":[chat,chat]],nil),
+      (.chat,["choices":[["index":1,"message":["content":"你好"]]]],nil),
+      (.chat,["choices":[["finish_reason":NSNull(),"message":["content":"你好"]]]],nil),
+      (.localChat,["choices":[["finish_reason":4,"message":["content":"你好"]]]],nil),
+      (.chat,["choices":[["finish_reason":"length","message":["content":"你好"]]]],nil),
+      (.claude,["stop_reason":"end_turn","content":[claudeText]],"你好"),
+      (.claude,["content":[["type":"thinking","thinking":"hidden"],claudeText]],"你好"),
+      (.claude,["stop_reason":"end_turn","content":[["type":"redacted_thinking","data":"hidden"],claudeText]],"你好"),
+      (.claude,["stop_reason":false,"content":[claudeText]],nil),
+      (.claude,["stop_reason":"end_turn","content":[claudeText,["type":"tool_use","id":"x"]]],nil),
+      (.claude,["content":[claudeText,["type":"text","text":7]]],nil),
+      (.gemini,["candidates":[["finishReason":"STOP","content":["parts":[gpart]]]]],"你好"),
+      (.gemini,["candidates":[["content":["parts":[["text":"hidden","thought":true],gpart]]]]],"你好"),
+      (.gemini,["candidates":[["content":["parts":[gpart,["functionCall":["name":"x"]]]]]]],nil),
+      (.gemini,["candidates":[["content":["parts":[["text":"你好","functionCall":["name":"x"]]]]]]],nil),
+      (.gemini,["candidates":[["content":["parts":[gpart,["inlineData":["data":"a"]]]]]]],nil),
+      (.gemini,["candidates":[["finishReason":1,"content":["parts":[gpart]]]]],nil),
+      (.gemini,["candidates":[["finishReason":"MAX_TOKENS","content":["parts":[gpart]]]]],nil),
+      (.gemini,["candidates":[["index":1,"content":["parts":[gpart]]]]],nil),
+      (.gemini,["candidates":[["content":["parts":[gpart]]],["content":["parts":[gpart]]]]],nil)
+    ]
+    Stage14DProtocol.fixtures = Dictionary(uniqueKeysWithValues: cases.enumerated().map { ("fixture\($0.offset).\($0.element.0 == .localChat ? "local" : "example")",$0.element.1) })
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [Stage14DProtocol.self]
+    let session = URLSession(configuration: config)
+    defer { session.invalidateAndCancel() }
+    var good = 0, rejected = 0
+    for (i, fixture) in cases.enumerated() {
+      let api = TranslationAPI(provider: .init(name:"Test",base:"https://fixture\(i).\(fixture.0 == .localChat ? "local" : "example")/v1",model:"test-model",mode:fixture.0), key:"test-key", session:session)
+      do {
+        let output = try await api.translate("ciao",from:"it",to:"zh")
+        precondition(fixture.2 == output,"unexpected accepted fixture \(i)")
+        good += 1
+      } catch {
+        precondition(fixture.2 == nil,"valid fixture \(i) rejected: \(error)")
+        precondition((error as? AppError)?.recovery == .singleFailure,"unexpected replay classification \(i)")
+        rejected += 1
+      }
+    }
+    print("PASS Stage14D: \(good) compatible responses accepted, \(rejected) invalid/mixed responses rejected")
+  }
+}
+
+===== END FILE: Tests/Build110Stage14DSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage14ESmoke.swift | SHA256: cff94f100e7757a0cd4d0369750c300018737df8910b2bfba532a789b5ca724a | BYTES: 2353 =====
+import Foundation
+
+@main struct Stage14ESmoke {
+  static func main() {
+    let p = Provider(name: "Example", base: "https://example.com/v1", model: "model-a", mode: .chat)
+    let text = TextTranslationSnapshot(input: "Va bene", sourceID: "it-IT", targetID: "zh-CN")
+    let baseline = TextPageRequestContext(snapshot: text, provider: p, style: "natural", streaming: false)
+    var variants: [TextPageRequestContext] = [baseline]
+    for input in ["Va bene", "Ciao", " ", "Va bene\n"] {
+      for source in ["it-IT", "auto"] {
+        for target in ["zh-CN", "zh-TW"] {
+          for style in ["natural", "formal"] {
+            for stream in [false, true] {
+              for model in ["model-a", "model-b"] {
+                var candidate = p; candidate.model = model
+                variants.append(.init(snapshot: .init(input: input, sourceID: source, targetID: target), provider: candidate, style: style, streaming: stream))
+              }
+            }
+          }
+        }
+      }
+    }
+    for change in 0..<5 {
+      var candidate = p
+      switch change {
+      case 0: candidate.id = UUID()
+      case 1: candidate.base = "https://other.example.com/v1"
+      case 2: candidate.mode = .responses
+      case 3: candidate.temperature = 0.1
+      default: candidate.maxOutputTokens = 100
+      }
+      variants.append(.init(snapshot: text, provider: candidate, style: "natural", streaming: false))
+    }
+    var count = 0
+    for current in variants {
+      for mask in 0..<32 {
+        let available = mask & 1 != 0, active = mask & 2 != 0, enabled = mask & 4 != 0, busy = mask & 8 != 0, blocked = mask & 16 != 0
+        let expected = current == baseline && available
+        precondition(baseline.permits(current: current, available: available) == expected)
+        precondition(baseline.canAutomaticallySubmit(current: current, available: available, active: active, enabled: enabled, busy: busy, blocked: blocked) == (expected && active && enabled && !busy && !blocked))
+        count += 1
+      }
+    }
+    let empty = TextPageRequestContext(snapshot: .init(input: " \n", sourceID: "auto", targetID: "zh-CN"), provider: p, style: "natural", streaming: false)
+    precondition(!empty.permits(current: empty, available: true))
+    print("PASS Stage14E: \(count) request-context/availability combinations, \(count * 2 + 1) assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage14ESmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage15CSmoke.swift | SHA256: c25a56b6907408bc86a1c1047c604303e76cf785d9a36ead016b5b7f2cbf3bb8 | BYTES: 1824 =====
+import Foundation
+
+@main struct Stage15CSmoke {
+  static func main() {
+    let provider = Provider(name: "Example", base: "https://example.com/v1", model: "a", mode: .chat)
+    let base = ScreenshotRequestContext(snapshot: .init(input: "Ciao", sourceID: "it-IT", targetID: "zh-CN"), provider: provider, positioned: true)
+    var count = 0
+    for text in ["Ciao", "Ciao ", " ", "Buongiorno"] {
+      for from in ["it-IT", "en-US"] {
+        for to in ["zh-CN", "zh-TW"] {
+          for model in ["a", "b"] {
+            for positioned in [true, false] {
+              for available in [true, false] {
+                var p = provider; p.model = model
+                let other = ScreenshotRequestContext(snapshot: .init(input: text, sourceID: from, targetID: to), provider: p, positioned: positioned)
+                precondition(base.permits(current: other, available: available) == (available && text == "Ciao" && from == "it-IT" && to == "zh-CN" && model == "a" && positioned))
+                count += 1
+              }
+            }
+          }
+        }
+      }
+    }
+    for variant in 0..<6 {
+      var p = provider
+      switch variant {
+      case 0: p.id = UUID()
+      case 1: p.base = "https://other.example.com/v1"
+      case 2: p.mode = .responses
+      case 3: p.temperature = 0.1
+      case 4: p.maxOutputTokens = 100
+      default: p.name = "Other"
+      }
+      precondition(!base.permits(current: .init(snapshot: base.snapshot, provider: p, positioned: true), available: true)); count += 1
+    }
+    let empty = ScreenshotRequestContext(snapshot: .init(input: " \n", sourceID: "it-IT", targetID: "zh-CN"), provider: provider, positioned: false)
+    precondition(!empty.permits(current: empty, available: true)); count += 1
+    print("PASS Stage15C: \(count) screenshot request-context assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage15CSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16B2Smoke.swift | SHA256: f09b9c92c5c4e3cb4972d4bb56b20b242839f3c6d16579f7af5eb40ee23d38a4 | BYTES: 7060 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Direct production API + injected HTTP fixtures; no real service or iOS transport.
+final class B2Fixture: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func stopLoading() {}
+  override func startLoading() {
+    let url = request.url!
+    let status: Int
+    let object: [String: Any]
+    if url.path.hasSuffix("/models") {
+      status = 200; object = ["data": ["gpt-live-transcribe", "text-embedding-3-small", "future-text", "gpt-4o"].map { ["id": $0] }]
+    } else if url.host == "api.anthropic.com" {
+      status = 529; object = ["error": ["type": "overloaded_error"]]
+    } else {
+      status = 200; object = ["choices": [["index": 0, "finish_reason": "stop", "message": ["content": [["type":"text", "text":"你"], ["type":"text", "text":"好"]]]]]]
+    }
+    client?.urlProtocol(self, didReceive: HTTPURLResponse(url:url,statusCode:status,httpVersion:"HTTP/1.1",headerFields:["Content-Type":"application/json"])!, cacheStoragePolicy:.notAllowed)
+    client?.urlProtocol(self, didLoad:try! JSONSerialization.data(withJSONObject:object))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+}
+@main struct B2Smoke {
+  static func main() async throws {
+    var count = 0
+    func check(_ v: Bool, _ why: String) { precondition(v, why); count += 1 }
+    let claude = Provider(name:"Claude",base:"https://api.anthropic.com/v1",model:"claude-opus-4-7",mode:.claude)
+    let gemini = Provider(name:"Gemini",base:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-4-carbon",mode:.gemini)
+    let openAI = Provider(name:"OpenAI",base:"https://api.openai.com/v1",model:"future-text",mode:.chat)
+    let proxy = Provider(name:"Proxy",base:"https://proxy.example/v1",model:"future-text",mode:.claude)
+    let now = Date(timeIntervalSince1970:0)
+    func classify(_ status:Int,_ error:[String:Any]?,_ p:Provider, _ headers:[String:String] = [:]) -> TranslationRecovery {
+      TranslationRecovery.response(HTTPURLResponse(url:URL(string:p.base)!,statusCode:status,httpVersion:nil,headerFields:headers),remoteError:error,provider:p,now:now)
+    }
+    check(classify(429,["code":"rate_limit_exceeded"],openAI) == .retry,"explicit rate")
+    check(classify(429,["code":"slow_down"],openAI) == .retry,"slow down")
+    for code in ["insufficient_quota","api_key_spend_limit_exceeded","credit_balance_exhausted","billing_not_active","usage_limit_exceeded"] {
+      check(classify(429,["code":"rate_limit_exceeded","type":code],openAI) == .pause,"account precedence")
+    }
+    check(classify(429,["status":"RESOURCE_EXHAUSTED"],gemini) == .pause,"ambiguous Gemini quota")
+    check(classify(429,["type":"rate_limit_error"],claude,["x-should-retry":"true"]) == .pause,"ambiguous Claude spend cap")
+    check(classify(429,["type":"rate_limit_error","details":["error_code":"ramp_limit_exceeded"]],claude) == .retry,"explicit ramp")
+    check(classify(529,["type":"overloaded_error"],claude) == .retry,"official overload")
+    check(classify(529,["type":"overloaded_error"],proxy) == .singleFailure,"proxy not trusted")
+    check(classify(529,nil,claude) == .singleFailure,"unconfirmed overload")
+    check(classify(503,nil,gemini,["x-should-retry":"false"]) == .pause,"server veto")
+    for status in [408,409,500,502,504] { check(classify(status,nil,openAI) == .singleFailure,"ambiguous POST not replayed") }
+    for (header,wanted) in [("0",TranslationRecovery.retry),("1",.retry),("2",.pause),("1.5",.pause),("Thu, 01 Jan 1970 00:00:01 GMT",.retry),("Thu, 01 Jan 1970 00:00:02 GMT",.pause),("bad",.pause)] {
+      check(classify(503,["status":"UNAVAILABLE"],gemini,["Retry-After":header]) == wanted,"retry header \(header)")
+    }
+    check(classify(503,nil,gemini) == .singleFailure,"missing structured overload cannot replay")
+    check(TranslationRecovery.network(.timedOut) == .singleFailure,"ambiguous timeout")
+    check(TranslationRecovery.network(.networkConnectionLost) == .singleFailure,"ambiguous disconnect")
+    let parts = [["type":"text","text":"你"],["type":"text","text":"好"]]
+    let text = try TranslationAPI.chatText(parts); check(text == "你好","ordered parts")
+    let plain = try TranslationAPI.chatText("ok"); check(plain == "ok","string")
+    let missing = try TranslationAPI.chatText(NSNull()); check(missing == nil,"null delta")
+    for bad:Any in [[ ["type":"refusal","refusal":"x"] ], [["type":"text","text":"x","tool_calls":[]]], [["type":"image","text":"x"]], 12, [["type":"text","text":String(repeating:"a",count:512001)]]] {
+      do { _ = try TranslationAPI.chatText(bad); fatalError("bad content accepted") } catch { count += 1 }
+    }
+    var stream = TranslationStreamAccumulator(mode:.chat,key:"fixture-secret")
+    func payload(_ object:[String:Any]) throws -> String { String(decoding:try JSONSerialization.data(withJSONObject:object),as:UTF8.self) }
+    try stream.accept(payload(["choices":[["delta":["content":parts]]]]))
+    try stream.accept(payload(["choices":[["delta":[:],"finish_reason":"stop"]]]))
+    try stream.accept("[DONE]"); let result = try stream.result(); check(result == "你好","stream ordered parts")
+    var leak = TranslationStreamAccumulator(mode:.chat,key:"fixture-secret")
+    do { try leak.accept(payload(["choices":[["delta":["content":[["type":"text","text":"fixture-"],["type":"text","text":"secret"]]]]]])); fatalError("parts leak") } catch { count += 1 }
+    for id in ["gpt-live-transcribe","gpt-realtime-translate","text-embedding-3-small","whisper-1","gpt-image-2","omni-moderation-latest"] { check(Provider.openAITextModelIssue(id) != nil,"specialty model") }
+    check(Provider.openAITextModelIssue("future-text") == nil,"unknown model retained")
+    var custom = proxy; custom.mode = .chat; custom.model = "gpt-realtime-custom"; check(custom.textModelIssue == nil,"custom model retained")
+    check(TranslationAPI.claudeStopMessage("refusal").contains("拒绝"),"refusal message")
+    check(TranslationAPI.claudeStopMessage("model_context_window_exceeded").contains("上下文"),"context message")
+    let cfg = URLSessionConfiguration.ephemeral; cfg.protocolClasses = [B2Fixture.self]
+    let session = URLSession(configuration:cfg); defer { session.invalidateAndCancel() }
+    let api = TranslationAPI(provider:openAI,key:"fixture-secret",session:session)
+    let models = try await api.models(); check(models == ["future-text","gpt-4o"],"official list filter")
+    let output = try await api.translate("ciao",from:"Italian",to:"Chinese"); check(output == "你好","real production parser over fixture")
+    do { _ = try await TranslationAPI(provider:claude,key:"fixture-secret",session:session).translate("ciao",from:"Italian",to:"Chinese"); fatalError("529 accepted") } catch { check((error as? AppError)?.recovery == .retry,"production HTTP 529") }
+    print("PASS Stage16B2: \(count) direct production API / fixture assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16B2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16B3Smoke.swift | SHA256: 25cf35239ffc06951c1278449ea1b689b5b53d139a41c3ab8ac7d9b2ade6b4e7 | BYTES: 6071 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+@main struct Stage16B3Smoke {
+  static func main() async throws {
+    var count = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); count += 1 }
+    func json(_ value: [String:Any]) throws -> String {
+      String(decoding: try JSONSerialization.data(withJSONObject: value), as: UTF8.self)
+    }
+    func delta(_ value: String) throws -> String { try json(["choices":[["delta":["content":value]]]]) }
+    func finish(_ s: inout TranslationStreamAccumulator) throws -> String {
+      try s.accept(json(["choices":[["delta":[:],"finish_reason":"stop"]]])); try s.accept("[DONE]"); return try s.result()
+    }
+    let p = Provider(name:"Fixture",base:"https://api.openai.com/v1",model:"gpt-4o",mode:.chat)
+    let local = Provider(name:"Local",base:"http://192.168.1.1/v1",model:"local",mode:.localChat)
+    let normal = TranslationAPI(provider:p,key:"fixture-token")
+    let spoken = normal.forSpokenSegment()
+    check(normal.requestTimeout(bodyBytes:nil) == 45,"models")
+    check(normal.requestTimeout(bodyBytes:16384) == 90,"short request")
+    check(normal.requestTimeout(bodyBytes:16385) == 180,"long request")
+    check(normal.session.configuration.timeoutIntervalForResource == 180,"standard resource")
+    check(spoken.requestTimeout(bodyBytes:1) == 30,"spoken request")
+    check(spoken.session.configuration.timeoutIntervalForResource == 30,"spoken resource")
+    check(spoken.session !== normal.session,"dedicated native session")
+    check(normal.forSpokenSegment().session === spoken.session,"reuse bounded session")
+    check(spoken.session.configuration.httpShouldSetCookies == false,"cookies disabled")
+    check(spoken.session.configuration.urlCredentialStorage == nil,"credential storage disabled")
+    check(TranslationAPI(provider:local,key:"").requestTimeout(bodyBytes:1) == 180,"local long model")
+    let fixture = URLSession(configuration:.ephemeral); defer { fixture.invalidateAndCancel() }
+    check(TranslationAPI(provider:p,key:"fixture-token",session:fixture).forSpokenSegment().session === fixture,"injected transport retained")
+    check(TranslationRecovery.network(.timedOut) == .singleFailure,"timeout never auto replay")
+    for key in ["fixture-token", "密钥测试", "café-token", "K-token"] {
+      let chars = Array(key)
+      for i in 1..<chars.count {
+        var s = TranslationStreamAccumulator(mode:.chat,key:key)
+        try s.accept(delta("start " + String(chars[..<i])))
+        do { try s.accept(delta(String(chars[i...]))); fatalError("split credential accepted") }
+        catch { check(!s.text.contains(key),"rejected split without publishing") }
+      }
+    }
+    var unicode = TranslationStreamAccumulator(mode:.chat,key:"fixture-café")
+    try unicode.accept(delta("译文 fixture-cafe"))
+    do { try unicode.accept(delta("\u{301}")); fatalError("canonical secret accepted") } catch { count += 1 }
+    var mixed = TranslationStreamAccumulator(mode:.chat,key:"fixture-token")
+    try mixed.accept(delta("你好, caffè ")); try mixed.accept(delta("it is safe"))
+    let mixedResult = try finish(&mixed); check(mixedResult == "你好, caffè it is safe","Unicode preserved")
+    var long = TranslationStreamAccumulator(mode:.chat,key:"fixture-token")
+    let unit = try delta("abcdefghij")
+    for _ in 0..<20_000 { try long.accept(unit) }
+    let longResult = try finish(&long); check(longResult.utf8.count == 200_000,"many small ASCII deltas")
+    var boundary = TranslationStreamAccumulator(mode:.chat,key:"")
+    for _ in 0..<4 { try boundary.accept(delta(String(repeating:"a",count:128_000))) }
+    check(boundary.text.utf8.count == TranslationStreamAccumulator.outputByteLimit,"exact limit")
+    do { try boundary.accept(delta("x")); fatalError("limit accepted") } catch { count += 1 }
+    var responses = TranslationStreamAccumulator(mode:.responses,key:"fixture-token")
+    let final:[String:Any] = ["type":"response.completed","response":["status":"completed","output":[["type":"message","content":[["type":"output_text","text":"fixture"],["type":"output_text","text":"token"]]]]]]
+    try responses.accept(json(final)); let responseResult = try responses.result(); check(responseResult == "fixture\ntoken","completed replacement")
+    var gemini = TranslationStreamAccumulator(mode:.gemini,key:"fixture-token")
+    try gemini.accept(json(["candidates":[["content":["parts":[["thought":true,"thoughtSignature":"sig"],["text":"你好"]]],"finishReason":"STOP"]]]))
+    let g = try gemini.result(); check(g == "你好","thought metadata not translated")
+    var hostile = TranslationStreamAccumulator(mode:.gemini,key:"fixture-token")
+    do { try hostile.accept(json(["candidates":[["content":["parts":[["thought":true,"functionCall":["name":"x"]]]]]]])); fatalError("tool block accepted") } catch { count += 1 }
+    var gp = Provider(name:"Gemini",base:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-4-hydrogen",mode:.gemini)
+    let google = TranslationAPI(provider:gp,key:"fixture-token")
+    let config = google.positionedGeminiConfig(model:gp.model)
+    let schema = config["responseJsonSchema"] as? [String:Any]
+    check(schema?["type"] as? String == "array","positioned schema")
+    let item = schema?["items"] as? [String:Any]
+    check(item?["required"] as? [String] == ["id","translation"],"required fields")
+    let body = try google.configuredBody(["generationConfig":config])
+    let generation = body["generationConfig"] as? [String:Any]
+    check(generation?["responseJsonSchema"] != nil && generation?["thinkingConfig"] != nil,"schema survives settings")
+    check(google.positionedGeminiConfig(model:"unknown-model")["responseJsonSchema"] == nil,"unknown model unchanged")
+    gp.base = "https://example.com/v1beta"
+    check(TranslationAPI(provider:gp,key:"fixture-token").positionedGeminiConfig(model:gp.model)["responseJsonSchema"] == nil,"custom gateway unchanged")
+    print("PASS Stage16B3: \(count) assertions; 20,000 small deltas")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16B3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16BSmoke.swift | SHA256: 53546ca7c5844bd2750957ef04796558b6bce3df1c485919456f6d8fc81a615d | BYTES: 7537 =====
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+
+// Production API.swift compiled directly. Fixture only; no real API or iOS frameworks.
+final class Stage16BProtocol: URLProtocol {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    precondition(request.url?.host == "generativelanguage.googleapis.com")
+    precondition(request.url?.path == "/v1beta/models/gemini-4-carbon:generateContent")
+    let body: [String: Any] = ["candidates": [["finishReason": "STOP", "content": ["parts": [["text": "你好"]]]]]]
+    let response = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type":"application/json"])!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+@main struct Stage16BSmoke {
+  static func main() async throws {
+    var assertions = 0
+    func check(_ condition: Bool, _ label: String) { precondition(condition, label); assertions += 1 }
+    let key = "secret-123456"
+    check(TranslationAPI.responseSafety(["id":"a", "nested": [["text":"你好"]]], key: key) == .safe, "normal response")
+    check(TranslationAPI.responseSafety(["nested": [["text":"echo " + key]]], key: key) == .credential, "nested credential")
+    check(TranslationAPI.responseSafety(["prefix"+key: "hello"], key: key) == .credential, "field credential")
+    var deep: Any = "ok"
+    for _ in 0..<TranslationAPI.responseDepthLimit { deep = [deep] }
+    check(TranslationAPI.responseSafety(deep, key: "") == .safe, "depth boundary")
+    deep = [deep]
+    check(TranslationAPI.responseSafety(deep, key: "") == .resourceLimit, "unauthenticated depth limit")
+    check(TranslationAPI.responseSafety(deep, key: key) == .resourceLimit, "authenticated depth limit")
+    check(TranslationAPI.responseSafety(Array(repeating: 0, count: TranslationAPI.responseNodeLimit - 1), key: "") == .safe, "node boundary")
+    check(TranslationAPI.responseSafety(Array(repeating: 0, count: TranslationAPI.responseNodeLimit), key: "") == .resourceLimit, "node limit")
+    let wide = Dictionary(uniqueKeysWithValues: (0..<50_000).map { (String($0), 0) })
+    check(TranslationAPI.responseSafety(wide, key: "") == .resourceLimit, "object keys counted")
+    do { try TranslationAPI.validateResponseSafety(deep, key: ""); fatalError("over-limit accepted") }
+    catch { check((error as? AppError)?.recovery == .pause, "limit fail closed") }
+    func chunk(_ text: String) throws -> String {
+      String(decoding: try JSONSerialization.data(withJSONObject: ["choices": [["delta": ["content": text]]]]), as: UTF8.self)
+    }
+    for i in 1..<key.count {
+      let prefix = String(key.prefix(i)), suffix = String(key.dropFirst(i))
+      var stream = TranslationStreamAccumulator(mode: .chat, key: key)
+      var gate = TranslationPreviewGate()
+      try stream.accept(chunk("Safe " + prefix))
+      check(gate.update(text: stream.text, revision: stream.previewRevision, keys: [key], now: 1) == "Safe ", "split prefix \(i)")
+      do { try stream.accept(chunk(suffix)); fatalError("credential split escaped") }
+      catch { check(error.localizedDescription.contains("密钥"), "split suffix \(i)") }
+    }
+    let local = Provider(name: "local", base: "https://server.local/v1", model: "m", mode: .localChat)
+    for short in ["id", "ok", "123", "key", "1234567", "        "] {
+      check(!TranslationAPI.canAuthenticate(local, key: short), "short token")
+      do { _ = try await TranslationAPI(provider: local, key: short).models(); fatalError("short key accepted") }
+      catch { check(error.localizedDescription.contains("8 个字符"), "explicit preflight error") }
+    }
+    check(TranslationAPI.canAuthenticate(local, key: ""), "no key local")
+    check(TranslationAPI.canAuthenticate(local, key: key), "long token")
+    for model in ["claude-opus-4-7", "claude-opus-4-8", "claude-sonnet-5", "claude-mythos-preview", "unknown-alias"] {
+      var p = Provider(name:"Claude",base:"https://api.anthropic.com/v1",model:model,mode:.claude)
+      p.temperature = 0.2
+      let body = try TranslationAPI(provider:p,key:key).configuredBody(["model":model,"temperature":0.4,"top_p":0.9,"top_k":5])
+      check(!p.allowsCustomTemperature && body["temperature"] == nil && body["top_p"] == nil && body["top_k"] == nil, "unsupported sampling \(model)")
+    }
+    for model in ["claude-sonnet-4-6", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022"] {
+      var p = Provider(name:"Claude",base:"https://api.anthropic.com/v1",model:model,mode:.claude)
+      p.temperature = 0.2
+      let body = try TranslationAPI(provider:p,key:key).configuredBody(["model":model])
+      check(p.allowsCustomTemperature && body["temperature"] as? Double == 0.2, "legacy sampling \(model)")
+    }
+    var gemini = Provider(name:"Gemini",base:"https://generativelanguage.googleapis.com/v1beta",model:"gemini-4-argon",mode:.gemini)
+    gemini.temperature = 0.2
+    check(gemini.migratingRetiredModel().model == "gemini-4-carbon" && gemini.modelMigrationNotice != nil, "migration notice")
+    check(gemini.migratedFavorites(["gemini-4-argon", "gemini-4-carbon", "models/gemini-4-argon"]) == ["gemini-4-carbon"], "favorites migration")
+    let body = try TranslationAPI(provider:gemini,key:key).configuredBody(["generationConfig":["temperature":0.7,"topK":3]])
+    let cfg = body["generationConfig"] as? [String:Any]
+    check(cfg?["temperature"] == nil && cfg?["topK"] == nil && (cfg?["thinkingConfig"] as? [String:String])?["thinkingLevel"] == "LOW", "carbon parameters")
+    var proxy = gemini; proxy.base = "https://proxy.example/v1beta"
+    check(proxy.migratingRetiredModel().model == "gemini-4-argon", "no custom endpoint migration")
+    let config = URLSessionConfiguration.ephemeral; config.protocolClasses = [Stage16BProtocol.self]
+    let session = URLSession(configuration: config); defer { session.invalidateAndCancel() }
+    let result = try await TranslationAPI(provider:gemini,key:key,session:session).translate("ciao",from:"Italian",to:"Chinese")
+    check(result == "你好", "actual routed request")
+    var ids = [String](), bytes = 0
+    try TranslationAPI.appendModelIDs(Array(repeating: "a", count: 10_000),to:&ids,bytes:&bytes)
+    check(ids.count == 10_000 && bytes == 10_000, "model count boundary")
+    do { try TranslationAPI.appendModelIDs(["a"],to:&ids,bytes:&bytes); fatalError("count accepted") }
+    catch { check(error.localizedDescription.contains("数量"), "model count failure") }
+    ids = []; bytes = 0
+    try TranslationAPI.appendModelIDs(Array(repeating: String(repeating:"a",count:1024), count:1024),to:&ids,bytes:&bytes)
+    check(bytes == 1_048_576, "model bytes boundary")
+    do { try TranslationAPI.appendModelIDs(["a"],to:&ids,bytes:&bytes); fatalError("size accepted") }
+    catch { check(error.localizedDescription.contains("大小"), "model size failure") }
+    ids = []; bytes = 0
+    do { try TranslationAPI.appendModelIDs([String(repeating:"a",count:1025)],to:&ids,bytes:&bytes); fatalError("long ID accepted") }
+    catch { check(error.localizedDescription.contains("大小"), "single ID limit") }
+    print("PASS Stage16B: \(assertions) production API policy, mock HTTP and stream assertions")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16C1Smoke.swift | SHA256: 4183e8701756ef2bb1da225a7d43eab3f8a2e7708590269fb55b9503b3a90b37 | BYTES: 3537 =====
+import Foundation
+
+@main struct Build110Stage16C1Smoke {
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    let p = Provider(name: "Test", base: "https://example.com/v1", model: "model", mode: .chat)
+    let legacy = ConfigurationSnapshot(providers: [p], favorites: [p.id.uuidString: ["model"]], phrases: SavedPhrase.starter)
+    try storage.save(legacy.providers, key: "providers")
+    try storage.save(legacy.favorites, key: "favoriteModelsV04")
+    defaults.set(try JSONEncoder().encode(legacy.phrases), forKey: "savedPhrasesV07")
+    let migrated = try ConfigurationSnapshot.load(from: storage)
+    precondition(migrated == legacy)
+    precondition(fm.fileExists(atPath: storage.url("providers").path))
+    precondition(!fm.fileExists(atPath: storage.url("savedPhrasesV07").path))
+    precondition(defaults.data(forKey: "savedPhrasesV07") != nil)
+    var next = legacy
+    next.providers[0].name = "Updated"
+    next.favorites[p.id.uuidString] = ["new-model"]
+    next.phrases = []
+    let saved = try next.persisted(in: storage)
+    precondition(saved == next)
+    let restarted = try ConfigurationSnapshot.load(from: storage)
+    precondition(restarted == next)
+    let oldProviders = try storage.load([Provider].self, key: "providers", empty: [])
+    precondition(oldProviders == legacy.providers)
+    let committedBytes = try Data(contentsOf: storage.url(ConfigurationSnapshot.key))
+    var invalid = next
+    invalid.providers[0].temperature = .nan
+    precondition((try? invalid.persisted(in: storage)) == nil)
+    let afterEncodeFailure = try Data(contentsOf: storage.url(ConfigurationSnapshot.key))
+    precondition(afterEncodeFailure == committedBytes)
+    let blocked = root.appendingPathComponent("blocked")
+    try Data([1]).write(to: blocked)
+    let unwritable = LocalJSONStorage(directory: blocked, defaults: defaults)
+    precondition((try? next.persisted(in: unwritable)) == nil)
+    let afterWriteFailure = try ConfigurationSnapshot.load(from: storage)
+    precondition(afterWriteFailure == next)
+    let corrupt = Data("not JSON".utf8)
+    try corrupt.write(to: storage.url(ConfigurationSnapshot.key), options: .atomic)
+    precondition((try? ConfigurationSnapshot.load(from: storage)) == nil)
+    let afterCorruption = try Data(contentsOf: storage.url(ConfigurationSnapshot.key))
+    precondition(afterCorruption == corrupt)
+    let oversized = Data(repeating: 32, count: ConfigurationSnapshot.maximumBytes + 1)
+    try oversized.write(to: storage.url(ConfigurationSnapshot.key), options: .atomic)
+    precondition((try? ConfigurationSnapshot.load(from: storage)) == nil)
+    let oversizedLength = try storage.url(ConfigurationSnapshot.key).resourceValues(forKeys: [.fileSizeKey]).fileSize
+    precondition(oversizedLength == oversized.count)
+    try fm.removeItem(at: storage.url(ConfigurationSnapshot.key))
+    let migratedAgain = try ConfigurationSnapshot.load(from: storage)
+    precondition(migratedAgain == legacy)
+    print("Stage16C1: 16 assertions passed (real Foundation file I/O, migration, failed encoding/write, corruption, byte cap)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16C1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16C2Smoke.swift | SHA256: b079f495d8ff66274f3e65b32529aa7a47eae20e73b98e5b03fce03fd4cbea63 | BYTES: 5065 =====
+import Foundation
+
+@main struct Build110Stage16C2Smoke {
+  enum Failure: Error { case expected }
+  static var checks = 0
+  static func check(_ condition: Bool) { precondition(condition); checks += 1 }
+  static func rejected(_ action: () throws -> Void) { do { try action(); fatalError("unexpected success") } catch { checks += 1 } }
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    let old = ConfigurationSnapshot.starter
+    var next = old; next.providers[0].name += " updated"
+    _ = try old.persisted(in: storage)
+    var calls: [String] = []
+    let write: (ConfigurationSnapshot) throws -> Void = { value in calls.append(value == old ? "old" : "new"); _ = try value.persisted(in: storage) }
+    let read = { try ConfigurationSnapshot.load(from: storage) }
+    check(ConfigurationSnapshot.commit(previous: old, next: next, write: { _ in calls.append("write failed"); throw Failure.expected }, credentialChange: { calls.append("key") }) == .writeFailed)
+    check(calls == ["write failed"]); check(try read() == old)
+    calls = []
+    check(ConfigurationSnapshot.commit(previous: old, next: next, write: write, credentialChange: { calls.append("key failed"); throw Failure.expected }) == .credentialFailed)
+    check(calls == ["new", "key failed", "old"]); check(try read() == old)
+    calls = []
+    check(ConfigurationSnapshot.commit(previous: old, next: next, write: { value in if value == old { calls.append("rollback failed"); throw Failure.expected }; try write(value) }, credentialChange: { calls.append("key failed"); throw Failure.expected }) == .rollbackFailed)
+    check(calls == ["new", "key failed", "rollback failed"]); check(try read() == next)
+    _ = try old.persisted(in: storage); calls = []
+    check(ConfigurationSnapshot.commit(previous: old, next: next, write: write, credentialChange: { calls.append("key") }) == .committed)
+    check(calls == ["new", "key"]); check(try read() == next)
+    calls = []
+    check(ConfigurationSnapshot.commit(previous: next, next: next, write: write, credentialChange: { calls.append("key") }) == .committed)
+    check(calls == ["key"])
+    calls = []
+    check(ConfigurationSnapshot.commit(previous: next, next: next, write: write, credentialChange: { calls.append("key failed"); throw Failure.expected }) == .credentialFailed)
+    check(calls == ["key failed"]); check(try read() == next)
+    let make = { Entry(original: "原文", translated: "译文", from: "it", to: "zh", model: "m", starred: true) }
+    let stars = (0..<500).map { _ in make() }
+    try HistoryTools.validateChange(stars, previous: []); checks += 1
+    let over = stars + [make()]
+    rejected { try HistoryTools.validateChange(over, previous: stars) }
+    try HistoryTools.validateChange(over, previous: over); checks += 1
+    try HistoryTools.validateChange(stars, previous: over); checks += 1
+    rejected { try HistoryTools.validateChange(over + [make()], previous: over) }
+    rejected { try HistoryTools.validate([stars[0], stars[0]]) }
+    rejected { try HistoryTools.validate([Entry(original: "a", translated: "b", from: String(repeating: "x", count: 4097), to: "zh", model: "m")]) }
+    rejected { try HistoryTools.validate([Entry(original: String(repeating: "a", count: 2 * 1024 * 1024 + 1), translated: "b", from: "it", to: "zh", model: "m")]) }
+    rejected { try HistoryTools.validate((0...5000).map { _ in make() }) }
+    let load = { try HistoryTools.load(existing: { try storage.existing([Entry].self, key: "history", maximumBytes: HistoryTools.maximumBytes) }, legacy: { defaults.data(forKey: "history") }, save: { try storage.save($0, key: "history", maximumBytes: HistoryTools.maximumBytes) }) }
+    check(try load().isEmpty)
+    let duplicate = try JSONEncoder().encode([stars[0], stars[0]])
+    defaults.set(duplicate, forKey: "history")
+    rejected { _ = try load() }; check(defaults.data(forKey: "history") == duplicate); check(!fm.fileExists(atPath: storage.url("history").path))
+    defaults.set(try JSONEncoder().encode(over), forKey: "history")
+    check(try load().count == 501); check(defaults.data(forKey: "history") == nil)
+    let corrupt = Data("invalid".utf8); try corrupt.write(to: storage.url("history"), options: .atomic)
+    rejected { _ = try load() }; check(try Data(contentsOf: storage.url("history")) == corrupt)
+    let large = Data(repeating: 32, count: HistoryTools.maximumBytes + 1); try large.write(to: storage.url("history"), options: .atomic)
+    rejected { _ = try load() }; check(try Data(contentsOf: storage.url("history")).count == large.count)
+    print("Stage16C2: \(checks) assertions passed (real file I/O, simulated Keychain outcomes, history capacity and invalid migration)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16C2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16C3Smoke.swift | SHA256: f85c102f915dadf075f471bc3a59c453d5ba63b5c24b5e864e3feac996cd57bc | BYTES: 5266 =====
+import Foundation
+
+@main struct Build110Stage16C3Smoke {
+  static var checks = 0
+  static func check(_ condition: Bool) { precondition(condition); checks += 1 }
+  static func rejected(_ action: () throws -> Void) { do { try action(); fatalError("unexpected success") } catch { checks += 1 } }
+  static func main() throws {
+    let fm = FileManager.default
+    let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let suite = "LinguaBridge.test." + UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { try? fm.removeItem(at: root); defaults.removePersistentDomain(forName: suite) }
+    let storage = LocalJSONStorage(directory: root, defaults: defaults)
+    let provider = Provider(name: "Example", base: "https://example.com/v1", model: "model", mode: .chat)
+    let prefs = BackupPreferences(theme: "经典蓝", fontSize: 23, speechRate: 0.5, speechPitch: 1, autoTextDirection: true, flipRemote: true)
+    let b = ConfigurationBackup(providers: [provider], favorites: [provider.id.uuidString: ["model"]], phrases: SavedPhrase.starter, preferences: prefs)
+    let data = try b.encoded(knownKeys: ["sentinel-private-token"])
+    check(try ConfigurationBackup.decode(data).providers == [provider])
+    let object = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+    check(Set(object.keys) == ["version", "providers", "favorites", "phrases", "preferences"])
+    let providers = object["providers"] as! [[String: Any]]
+    check(Set(providers[0].keys) == ["id", "name", "base", "model", "mode"])
+    let secret = "sentinel-private-token"
+    var mutated = b; mutated.providers[0].name = secret
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated = b; mutated.providers[0].base = "https://example.com/\(secret)/v1"
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated.providers[0].base = "https://example.com/sentinel%2Dprivate%2Dtoken/v1"
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated = b; mutated.providers[0].model = secret
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated = b; mutated.favorites[provider.id.uuidString] = [secret]
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated = b; mutated.phrases[0].original = secret
+    rejected { _ = try mutated.encoded(knownKeys: [secret]) }
+    mutated = b; mutated.phrases[0].translated = "sk-" + String(repeating: "Z", count: 25)
+    rejected { _ = try mutated.encoded() }
+    rejected { _ = try ConfigurationBackup.decode(JSONEncoder().encode(mutated)) }
+    mutated = b; mutated.phrases[0].title = "-----BEGIN PRIVATE KEY-----"
+    rejected { _ = try mutated.encoded() }
+    mutated = b; mutated.phrases[0].from = String(repeating: "x", count: 21)
+    rejected { _ = try mutated.encoded() }
+    mutated = b; mutated.preferences.textSource = "private-token"
+    rejected { _ = try mutated.encoded(knownKeys: ["private-token"]) }
+    mutated = b; mutated.version = 2
+    rejected { _ = try mutated.encoded() }
+    let full = (0..<300).map { i in SavedPhrase(title: "Phrase \(i)", original: "a", translated: "b", from: "it-IT", to: "zh-CN") }
+    let details = b.mergePhraseDetails(existing: full)
+    check(details.added == 0 && details.omitted == 5 && details.duplicates == 0 && details.phrases == full)
+    let partial = b.mergePhraseDetails(existing: Array(full.prefix(298)))
+    check(partial.added == 2 && partial.omitted == 3 && partial.phrases.count == 300)
+    let duplicate = b.mergePhraseDetails(existing: SavedPhrase.starter)
+    check(duplicate.added == 0 && duplicate.duplicates == 5 && duplicate.omitted == 0)
+    let models = (0..<200).map { "m\($0)" }
+    rejected { _ = try b.mergedProviders(existing: [provider], existingFavorites: [provider.id.uuidString: models]) }
+    let initial = ConfigurationSnapshot(providers: [provider], favorites: [:], phrases: SavedPhrase.starter)
+    _ = try initial.persisted(in: storage)
+    let initialBytes = try Data(contentsOf: storage.url(ConfigurationSnapshot.key))
+    var bad = initial; bad.providers.append(provider)
+    rejected { _ = try bad.persisted(in: storage) }
+    check(try Data(contentsOf: storage.url(ConfigurationSnapshot.key)) == initialBytes)
+    bad = initial; bad.favorites[UUID().uuidString] = ["m"]
+    rejected { _ = try bad.persisted(in: storage) }
+    bad = initial; bad.providers[0].base = "http://public.example.com"
+    rejected { _ = try bad.persisted(in: storage) }
+    bad = initial; bad.phrases.append(bad.phrases[0])
+    rejected { _ = try bad.persisted(in: storage) }
+    let corrupt = try JSONEncoder().encode(bad)
+    try corrupt.write(to: storage.url(ConfigurationSnapshot.key), options: .atomic)
+    rejected { _ = try ConfigurationSnapshot.load(from: storage) }
+    check(try Data(contentsOf: storage.url(ConfigurationSnapshot.key)) == corrupt)
+    try initialBytes.write(to: storage.url(ConfigurationSnapshot.key), options: .atomic)
+    check(try ConfigurationSnapshot.load(from: storage) == initial)
+    check(try ConfigurationSnapshot.starter.persisted(in: storage) == .starter)
+    print("Stage16C3: \(checks) assertions passed (production backup validation, secret checks, merge limits, actual filesystem)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16C3Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D1Smoke.swift | SHA256: 0a47764eecdf54c3cab9388816c0f25383915be5704dcc80c515d91e06206db5 | BYTES: 3846 =====
+import Foundation
+
+@main struct Build110Stage16D1Smoke {
+  static func main() throws {
+    var checks = 0
+    func check(_ condition: Bool, _ label: String) {
+      precondition(condition, label); checks += 1
+    }
+    func frame(_ sample: (Int) -> Int16) -> Data {
+      Data((0..<2400).flatMap { i -> [UInt8] in
+        let n = UInt16(bitPattern: sample(i))
+        return [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)]
+      })
+    }
+    let quiet = frame { _ in 0 }
+    let dc = frame { _ in 100 }
+    let steady = frame { $0 % 2 == 0 ? 20 : -20 }
+    let strong = frame { $0 % 2 == 0 ? 300 : -300 }
+    // Synthetic 200 Hz weak waveform, not recorded speech.
+    func weak(_ amplitude: Double) -> Data {
+      frame { Int16((amplitude * sin(2 * Double.pi * Double($0) / 120)).rounded()) }
+    }
+    for amp in [16.0, 20, 24, 28, 32] {
+      for useVAD in [false, true] {
+        let activity: (([Int16]) -> Bool?)? = useVAD ? { _ in false } : nil
+        var gate = LockedSpeechGate(), submitted = 0, captured = 0, commits = 0
+        // Unclassified weak energy must not progressively raise the floor.
+        for pcm in Array(repeating: steady, count: 40) + Array(repeating: weak(amp), count: 5) + Array(repeating: quiet, count: 15) {
+          let result = try gate.append(pcm, activity: activity)
+          captured += pcm.count
+          submitted += result.frames.reduce(0) { $0 + $1.count }
+          if result.commit {
+            check(gate.hasSignal, "weak signal metadata")
+            check(gate.maxRMS >= 10, "weak RMS")
+            check(gate.sentBytes <= LockedAudioBoundary.maxTurnBytes, "turn cap")
+            commits += 1; gate.committed()
+          }
+        }
+        check(commits == 1, "weak utterance must be admitted and committed")
+        check(submitted >= 5 * weak(amp).count, "weak audio uploaded")
+        gate.discardIdleTail()
+        check(captured == submitted + gate.discardedBytes, "capture accounting")
+      }
+    }
+    var gate = LockedSpeechGate()
+    for _ in 0..<20 {
+      let out = try gate.append(quiet, activity: { _ in true })
+      check(out.frames.isEmpty && !out.commit, "VAD hangover on silence")
+    }
+    for _ in 0..<8 {
+      let out = try gate.append(dc)
+      check(out.frames.isEmpty && !out.commit, "DC rejection")
+    }
+    for i in 1...8 {
+      let out = try gate.append(steady)
+      check(out.frames.isEmpty && !out.commit, "stationary weak background")
+      check(gate.weakInputWarning == (i >= 6), "weak-input warning threshold")
+    }
+    let opened = try gate.append(strong)
+    check(opened.frames.count == 9, "800 ms pre-roll plus current frame")
+    check(opened.frames == Array(repeating: steady, count: 8) + [strong], "pre-roll exact PCM")
+    check(!gate.weakInputWarning && gate.hasSignal, "warning clears when admitted")
+    gate.committed()
+    check(!gate.hasSignal && !gate.weakInputWarning, "commit resets metadata")
+    // Retained short candidate is rescued once, and isolated impulse is not.
+    let w = weak(24)
+    let candidate = Data(w.prefix(1920)) + Data(repeating: 0, count: 2880)
+    var tail = LockedSpeechGate()
+    let held = try tail.append(candidate)
+    check(held.frames.isEmpty && !held.commit, "40 ms is held")
+    check(tail.finishIdleTail() == [candidate] && tail.hasSignal, "weak short reply rescue")
+    check(tail.finishIdleTail().isEmpty, "no duplicate rescue")
+    var impulse = LockedSpeechGate()
+    _ = try impulse.append(Data(w.prefix(960)) + Data(repeating: 0, count: 3840))
+    for _ in 0..<10 { _ = try impulse.append(quiet) }
+    check(impulse.finishIdleTail().isEmpty, "single weak click not rescued")
+    print("PASS Stage16D1: \(checks) assertions; synthetic weak audio, injected VAD, stationary/DC rejection, pre-roll, short tail, accounting and diagnostic state (no native VAD or microphone)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16D1Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D2Smoke.swift | SHA256: 85b99b40812784b28d58ec4777353a41c805a8bee6da75dce370c372762538d9 | BYTES: 2062 =====
+import Foundation
+@main struct Stage16D2Smoke {
+  static func main() {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool) { precondition(condition()); checks += 1 }
+    var h = LiveHeartbeatPolicy(now: 0)
+    check(h.tick(now: 0) == .wait)
+    check(h.tick(now: 14.999) == .wait)
+    guard case .ping(let a) = h.tick(now: 15) else { fatalError("first probe") }
+    check(h.tick(now: 15) == .wait)
+    check(h.tick(now: 22.999) == .wait)
+    check(!h.acceptPong(UUID(), now: 20))
+    check(h.acceptPong(a, now: 22.999))
+    check(!h.acceptPong(a, now: 23))
+    check(h.tick(now: 29.999) == .wait)
+    guard case .ping(let b) = h.tick(now: 30) else { fatalError("second probe") }
+    check(a != b)
+    check(!h.acceptPong(a, now: 31))
+    h.eventReceived(now: 37)
+    check(!h.eventsQuiet(now: 38))
+    check(h.tick(now: 38) == .timeout)
+    check(!h.acceptPong(b, now: 38))
+    check(h.tick(now: 100) == .timeout)
+    var fresh = LiveHeartbeatPolicy(now: 100)
+    check(!fresh.acceptPong(b, now: 101))
+    check(fresh.tick(now: 114) == .wait)
+    check(!fresh.eventsQuiet(now: 129.999))
+    check(fresh.eventsQuiet(now: 130))
+    fresh.eventReceived(now: 130)
+    check(!fresh.eventsQuiet(now: 130))
+    check(!LiveHeartbeatPolicy.captureStalled(now: 3.999, started: 0, lastCapture: nil))
+    check(LiveHeartbeatPolicy.captureStalled(now: 4, started: 0, lastCapture: nil))
+    check(!LiveHeartbeatPolicy.captureStalled(now: 10, started: 0, lastCapture: 9))
+    check(LiveHeartbeatPolicy.captureStalled(now: 13, started: 0, lastCapture: 9))
+    for i in 0..<1000 {
+      let t = Double(i * 100)
+      var state = LiveHeartbeatPolicy(now: t)
+      guard case .ping(let token) = state.tick(now: t + 15) else { fatalError("probe") }
+      check(state.tick(now: t + 16) == .wait)
+      check(state.acceptPong(token, now: t + 17))
+      check(!state.acceptPong(token, now: t + 18))
+      check(state.tick(now: t + 29) == .wait)
+    }
+    print("Stage16D2 heartbeat policy: \(checks) assertions passed (synthetic monotonic time; no network)")
+  }
+}
+
+===== END FILE: Tests/Build110Stage16D2Smoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D3BSmoke.swift | SHA256: 7f532f08748b8bbe8edb3487862270379af0625bad15e627fa425b04bbff3450 | BYTES: 4325 =====
+// Appended to the real controller; platform AVFAudio declarations are mocked.
+extension LiveController {
+  @MainActor static func smokeEarlyHandoff() async throws {
+    var checks = 0
+    func check(_ condition: @autoclosure () -> Bool, _ label: String) {
+      precondition(condition(), label); checks += 1
+    }
+    for rate in [16_000.0, 24_000.0] {
+      let max = Int(rate * 2 * LiveHandoffBudget.seconds)
+      let b = LiveHandoffBudget(sampleRate: rate, now: 100)!
+      check(b.admit(max, now: 100), "exact byte limit")
+      check(b.open(now: 103.99), "ready before deadline")
+      check(b.admit(max, now: 200), "ordinary post-ready data is no longer staged")
+      check(!b.open(now: 200), "no second opening")
+      check(b.admit(2, now: 201), "duplicate ready does not poison open gate")
+      b.cancel(); check(!b.admit(2), "cancel after ready")
+      let overflow = LiveHandoffBudget(sampleRate: rate, now: 100)!
+      check(!overflow.admit(max+2, now: 101), "byte overflow")
+      check(!overflow.open(now: 101), "overflow cannot open")
+      let expired = LiveHandoffBudget(sampleRate: rate, now: 100)!
+      check(!expired.open(now: 104), "deadline inclusive")
+      check(!expired.admit(2, now: 104), "expired stays failed")
+      let chunks = LiveHandoffBudget(sampleRate: rate, now: 100)!
+      for _ in 0..<LiveHandoffBudget.chunkLimit { check(chunks.admit(2, now: 101), "bounded chunk") }
+      check(!chunks.admit(2, now: 101), "chunk overflow")
+      check(!chunks.open(now: 101), "chunk overflow cannot open")
+      for bad in [0, -2, 1, Int.max] {
+        let invalid = LiveHandoffBudget(sampleRate: rate, now: 100)!
+        check(!invalid.admit(bad, now: 101), "invalid count")
+      }
+      let canceled = LiveHandoffBudget(sampleRate: rate, now: 100)!
+      canceled.cancel(); check(!canceled.open(now: 101), "no opening after cancel")
+    }
+    check(LiveHandoffBudget(sampleRate: .infinity) == nil, "invalid sample rate")
+    check(LiveHandoffBudget(sampleRate: 0) == nil, "zero sample rate")
+    // Test the production preparation/take path with a real AsyncStream,
+    // but no vendor connection and no native microphone.
+    let c = LiveController()
+    c.active = true; c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+    let owner = c.resourceSafety.audioOwner!, id = c.generation
+    try c.prepareHandoffCapture(id: id)
+    check(c.bufferingHandoff && c.installed && c.engine.isRunning, "local engine active")
+    check(c.sendTask == nil && !c.ready && c.socket == nil, "no socket consumer before readiness")
+    do { try c.prepareHandoffCapture(id: id); preconditionFailure("duplicate tap") }
+    catch { checks += 1 }
+    do { _ = try c.takeHandoffCapture(id: UUID()); preconditionFailure("old generation") }
+    catch { checks += 1 }
+    check(c.bufferingHandoff, "stale event cannot consume")
+    let originalEngine = c.engine
+    for n in 1...3 { _ = c.continuation!.yield(Data([UInt8(n),0])) }
+    let stream = try c.takeHandoffCapture(id: id)!
+    check(!c.bufferingHandoff && c.preparedCapture == nil && c.engine === originalEngine, "reuse same capture")
+    var iterator = stream.makeAsyncIterator()
+    for n in 1...3 { let item = await iterator.next(); check(item == Data([UInt8(n),0]), "FIFO order") }
+    check(MediaWorkerGate.shared.owns(owner), "same owner")
+    c.stop()
+    check(!MediaWorkerGate.shared.isBusy && !c.active && c.handoffBudget == nil, "teardown")
+    for reason in 0...3 {
+      let d = LiveController(); d.active = true
+      d.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      try d.prepareHandoffCapture(id: d.generation)
+      switch reason {
+      case 0: d.finish()
+      case 1: d.audioRouteLost()
+      case 2: d.mediaServicesReset()
+      default: d.transportFailed(URLError(.timedOut), fallback: "timeout")
+      }
+      check(!d.active && !d.mayStartNext && d.sendTask == nil && d.preparedCapture == nil && d.handoffBudget == nil, "no replay or restart on failure")
+      check(d.status.contains("未补传") && !MediaWorkerGate.shared.isBusy, "discard and release")
+    }
+    print("PASS Stage16D3B: \(checks) assertions (budget + production controller / platform mocks)")
+  }
+}
+@main struct EarlyHandoffSmoke { @MainActor static func main() async throws { try await LiveController.smokeEarlyHandoff() } }
+
+===== END FILE: Tests/Build110Stage16D3BSmoke.swift =====
+
+===== BEGIN FILE: Tests/Build110Stage16D3Smoke.swift | SHA256: dd538ebf9cebb798dc26a4080134ddaa96fc4afd1359be7b814cd0ef7203e471 | BYTES: 2634 =====
+// Appended to the production controller for a portable regression; native AVFAudio is mocked.
+extension LiveController {
+  @MainActor static func smokeTurnHandoff() {
+    let c = LiveController()
+    c.skipEndingAudio()
+    precondition(!c.skippedEndingAudio && !c.canSkipEndingAudio)
+    c.active = true; c.ready = true; c.playback = true
+    c.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+    let owner = c.resourceSafety.audioOwner!, generation = c.generation
+    c.sourceCaption.append("confirmed original")
+    c.targetCaption.append("confirmed translation")
+    c.queuedFrames = 24000
+    c.skipEndingAudio()
+    precondition(c.queuedFrames == 24000 && !c.skippedEndingAudio)
+    c.finishing = true
+    let epoch = c.playbackEpoch
+    precondition(c.canSkipEndingAudio)
+    c.skipEndingAudio()
+    precondition(c.skippedEndingAudio && !c.canSkipEndingAudio && c.queuedFrames == 0)
+    precondition(c.active && c.generation == generation && c.playbackEpoch != epoch)
+    precondition(MediaWorkerGate.shared.owns(owner))
+    c.play(Data([0,0]), id: generation) // late delta must not play or stop the session
+    precondition(c.active && c.queuedFrames == 0)
+    c.skipEndingAudio()
+    precondition(c.active && c.generation == generation)
+    c.finishPlayback(id: generation, message: "normal", allowRestart: true)
+    precondition(!c.active && c.mayStartNext && !MediaWorkerGate.shared.isBusy)
+    precondition(c.source == "confirmed original" && c.target == "confirmed translation")
+    precondition(c.status.contains("已跳过剩余译音"))
+    for normal in [true, false] {
+      let d = LiveController()
+      d.active = true; d.ready = true; d.playback = true; d.finishing = true
+      d.resourceSafety.audioOwner = MediaWorkerGate.shared.acquire()!
+      d.queuedFrames = 24000
+      d.finishPlayback(id: d.generation, message: "drain", allowRestart: normal)
+      precondition(d.awaitingPlayback && d.active && d.canSkipEndingAudio)
+      d.skipEndingAudio()
+      precondition(!d.active && d.mayStartNext == normal && !MediaWorkerGate.shared.isBusy)
+      precondition(d.status.contains("已跳过剩余译音"))
+    }
+    let noPlayback = LiveController(); noPlayback.active = true; noPlayback.finishing = true
+    noPlayback.skipEndingAudio()
+    precondition(!noPlayback.skippedEndingAudio && !noPlayback.canSkipEndingAudio)
+    noPlayback.stop()
+    print("PASS Stage16D3: explicit playback skip, late delta, gate ownership, normal/abnormal drain, caption preservation (platform mocks)")
+  }
+}
+@main struct TurnHandoffSmoke { @MainActor static func main() { LiveController.smokeTurnHandoff() } }
+
+===== END FILE: Tests/Build110Stage16D3Smoke.swift =====
