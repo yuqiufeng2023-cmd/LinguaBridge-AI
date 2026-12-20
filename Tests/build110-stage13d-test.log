@@ -1,0 +1,9 @@
+13a.exit: exit 0
+13b.exit: exit 0
+13c.exit: exit 0
+api.exit: exit 0
+controller.exit: exit 0
+portable.exit: exit 0
+PASS 13D: 9 explicit topic markers, 11 non-markers, both directions, complete-pair boundaries, 6 local HTTP requests, unchanged non-spoken multipart behavior
+
+All relevant test suites passed; see bundled raw logs.

@@ -1,0 +1,218 @@
+{
+  "stage13c": "PASS 13C: 20 repetitions of normal/hesitant pause, reset and hard cap; 4 retained partial-stop rescues; silence, single click, separated impulses and PCM accounting",
+  "targeted": [
+    {
+      "case": "LiveSmoke",
+      "rc": 0,
+      "seconds": 18.9
+    },
+    {
+      "case": "Build110Stage10BSmoke",
+      "rc": 0,
+      "seconds": 21.7
+    }
+  ],
+  "controller": 0,
+  "project": 0,
+  "historical_results": [
+    {
+      "case": "Build110Stage8SSmoke",
+      "rc": 0,
+      "seconds": 4.7
+    },
+    {
+      "case": "Build110Stage8TSmoke",
+      "rc": 0,
+      "seconds": 4.7
+    },
+    {
+      "case": "Build110Stage8WSmoke",
+      "rc": 0,
+      "seconds": 6.5
+    },
+    {
+      "case": "Build110Stage8XSmoke",
+      "rc": 0,
+      "seconds": 3.6
+    },
+    {
+      "case": "Build110Stage8YSmoke",
+      "rc": 0,
+      "seconds": 11.3
+    },
+    {
+      "case": "Build110Stage8ZSmoke",
+      "rc": 0,
+      "seconds": 7.2
+    },
+    {
+      "case": "Build110Stage9ASmoke",
+      "rc": 0,
+      "seconds": 11.5
+    },
+    {
+      "case": "Build110Stage9BSmoke",
+      "rc": 0,
+      "seconds": 16.3
+    },
+    {
+      "case": "Build110Stage9CSmoke",
+      "rc": 0,
+      "seconds": 18.8
+    },
+    {
+      "case": "Build110Stage9DSmoke",
+      "rc": 0,
+      "seconds": 11.0
+    },
+    {
+      "case": "Build110Stage9ESmoke",
+      "rc": 0,
+      "seconds": 6.6
+    },
+    {
+      "case": "Build110Stage9HSmoke",
+      "rc": 0,
+      "seconds": 11.3
+    },
+    {
+      "case": "Build110Stage9ISmoke",
+      "rc": 0,
+      "seconds": 6.1
+    },
+    {
+      "case": "Build110Stage9LSmoke",
+      "rc": 0,
+      "seconds": 6.5
+    },
+    {
+      "case": "Build110Stage9NSmoke",
+      "rc": 0,
+      "seconds": 9.6
+    },
+    {
+      "case": "Build110Stage9OSmoke",
+      "rc": 0,
+      "seconds": 4.3
+    },
+    {
+      "case": "Build110Stage9PSmoke",
+      "rc": 0,
+      "seconds": 9.5
+    },
+    {
+      "case": "Build110Stage9QSmoke",
+      "rc": 0,
+      "seconds": 6.2
+    },
+    {
+      "case": "Build110Stage9RSmoke",
+      "rc": 0,
+      "seconds": 5.4
+    },
+    {
+      "case": "Build110Stage9SSmoke",
+      "rc": 0,
+      "seconds": 5.0
+    },
+    {
+      "case": "Build110Stage9TSmoke",
+      "rc": 0,
+      "seconds": 5.2
+    },
+    {
+      "case": "Build110Stage9USmoke",
+      "rc": 0,
+      "seconds": 4.1
+    },
+    {
+      "case": "Build110Stage9VSmoke",
+      "rc": 0,
+      "seconds": 5.5
+    },
+    {
+      "case": "Build110Stage9WSmoke",
+      "rc": 0,
+      "seconds": 7.4
+    },
+    {
+      "case": "Build110Stage9XSmoke",
+      "rc": 0,
+      "seconds": 4.1
+    },
+    {
+      "case": "Build110Stage9YSmoke",
+      "rc": 0,
+      "seconds": 6.7
+    },
+    {
+      "case": "Build110Stage9ZSmoke",
+      "rc": 0,
+      "seconds": 4.0
+    },
+    {
+      "case": "Feature103Smoke",
+      "rc": 0,
+      "seconds": 5.7
+    },
+    {
+      "case": "PolishSmoke",
+      "rc": 0,
+      "seconds": 4.7
+    },
+    {
+      "case": "Stage11VMix",
+      "rc": 0,
+      "seconds": 3.9
+    },
+    {
+      "case": "UsageSmoke",
+      "rc": 0,
+      "seconds": 4.0
+    },
+    {
+      "case": "run-apple-feature-bridge-smoke",
+      "rc": 0,
+      "seconds": 1.7
+    },
+    {
+      "case": "run-speech-controller-smoke",
+      "rc": 0,
+      "seconds": 9.4
+    },
+    {
+      "case": "run-stage9f-smoke",
+      "rc": 0,
+      "seconds": 1.2
+    },
+    {
+      "case": "run-stage9g-smoke",
+      "rc": 0,
+      "seconds": 14.7
+    },
+    {
+      "case": "run-stage9j-smoke",
+      "rc": 0,
+      "seconds": 10.4
+    },
+    {
+      "case": "run-stage9k-smoke",
+      "rc": 0,
+      "seconds": 10.9
+    },
+    {
+      "case": "run-stage9m-smoke",
+      "rc": 0,
+      "seconds": 2.5
+    },
+    {
+      "case": "run-stream-transport-smoke",
+      "rc": 0,
+      "seconds": 4.3
+    }
+  ],
+  "cumulative_coverage": 121,
+  "historical_total": 121,
+  "remaining": [],
+  "note": "Initial parallel batch interrupted; all remaining history and controller/project subsequently completed; cumulative coverage across versions, not a full 13C rerun."
+}

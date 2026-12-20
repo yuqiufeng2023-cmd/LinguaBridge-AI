@@ -1,0 +1,260 @@
+{
+  "stage13b": "PASS 13B: 62 bidirectional routing checks, 3 other-pair checks, 3 guidance checks",
+  "stage13a": "PASS 13A: 80 contrasts, 56 equivalent, 18 abstentions, preview and guidance scope",
+  "stage10c": "PASS 10C: 28 fixtures, 56000 direction checks in both orders; same-script pairs, ambiguity, names/numbers, mixed scripts and language variants",
+  "status": {
+    "13b": 0,
+    "13a": 0,
+    "10c-correct": 0,
+    "controller": 0,
+    "project": 0,
+    "history": 0,
+    "history2": 0
+  },
+  "initial_10c_invocation_error": "API.swift omitted from manual command; corrected production source list and rerun passed. Original log retained.",
+  "historical_results": [
+    {
+      "case": "Build110Stage11JSmoke",
+      "rc": 0,
+      "seconds": 4.3
+    },
+    {
+      "case": "Build110Stage11SSmoke",
+      "rc": 0,
+      "seconds": 9.0
+    },
+    {
+      "case": "Build110Stage11TSmoke",
+      "rc": 0,
+      "seconds": 9.0
+    },
+    {
+      "case": "Build110Stage11USmoke",
+      "rc": 0,
+      "seconds": 4.3
+    },
+    {
+      "case": "Build110Stage11VSmoke",
+      "rc": 0,
+      "seconds": 3.6
+    },
+    {
+      "case": "Build110Stage11WSmoke",
+      "rc": 0,
+      "seconds": 4.4
+    },
+    {
+      "case": "Build110Stage11XSmoke",
+      "rc": 0,
+      "seconds": 3.3
+    },
+    {
+      "case": "Build110Stage11YSmoke",
+      "rc": 0,
+      "seconds": 4.1
+    },
+    {
+      "case": "Build110Stage2Smoke",
+      "rc": 0,
+      "seconds": 7.0
+    },
+    {
+      "case": "Build110Stage3Smoke",
+      "rc": 0,
+      "seconds": 2.1
+    },
+    {
+      "case": "Build110Stage4Smoke",
+      "rc": 0,
+      "seconds": 3.4
+    },
+    {
+      "case": "Build110Stage5Smoke",
+      "rc": 0,
+      "seconds": 2.5
+    },
+    {
+      "case": "Build110Stage6BSmoke",
+      "rc": 0,
+      "seconds": 6.5
+    },
+    {
+      "case": "Build110Stage6CSmoke",
+      "rc": 0,
+      "seconds": 6.0
+    },
+    {
+      "case": "Build110Stage6DSmoke",
+      "rc": 0,
+      "seconds": 6.3
+    },
+    {
+      "case": "Build110Stage6ESmoke",
+      "rc": 0,
+      "seconds": 8.2
+    },
+    {
+      "case": "Build110Stage6FSmoke",
+      "rc": 0,
+      "seconds": 4.8
+    },
+    {
+      "case": "Build110Stage6Smoke",
+      "rc": 0,
+      "seconds": 3.6
+    },
+    {
+      "case": "Build110Stage7ASmoke",
+      "rc": 0,
+      "seconds": 1.8
+    },
+    {
+      "case": "Build110Stage7BSmoke",
+      "rc": 0,
+      "seconds": 1.7
+    },
+    {
+      "case": "Build110Stage7CSmoke",
+      "rc": 0,
+      "seconds": 1.9
+    },
+    {
+      "case": "Build110Stage7DSmoke",
+      "rc": 0,
+      "seconds": 2.2
+    },
+    {
+      "case": "Build110Stage8ASmoke",
+      "rc": 0,
+      "seconds": 8.2
+    },
+    {
+      "case": "Build110Stage8BSmoke",
+      "rc": 0,
+      "seconds": 3.2
+    },
+    {
+      "case": "Build110Stage8CSmoke",
+      "rc": 0,
+      "seconds": 8.8
+    },
+    {
+      "case": "Build110Stage8DSmoke",
+      "rc": 0,
+      "seconds": 4.0
+    },
+    {
+      "case": "Build110Stage8ESmoke",
+      "rc": 0,
+      "seconds": 3.8
+    },
+    {
+      "case": "Build110Stage8FSmoke",
+      "rc": 0,
+      "seconds": 5.5
+    },
+    {
+      "case": "Build110Stage8GSmoke",
+      "rc": 0,
+      "seconds": 5.4
+    },
+    {
+      "case": "Build110Stage8HSmoke",
+      "rc": 0,
+      "seconds": 6.5
+    },
+    {
+      "case": "Build110Stage8ISmoke",
+      "rc": 0,
+      "seconds": 4.0
+    },
+    {
+      "case": "Build110Stage8JSmoke",
+      "rc": 0,
+      "seconds": 3.5
+    },
+    {
+      "case": "Build110Stage8KSmoke",
+      "rc": 0,
+      "seconds": 3.7
+    },
+    {
+      "case": "Build110Stage8LSmoke",
+      "rc": 0,
+      "seconds": 3.7
+    },
+    {
+      "case": "Build110Stage8MSmoke",
+      "rc": 0,
+      "seconds": 8.3
+    },
+    {
+      "case": "Build110Stage8NSmoke",
+      "rc": 0,
+      "seconds": 3.7
+    },
+    {
+      "case": "Build110Stage8OSmoke",
+      "rc": 0,
+      "seconds": 4.9
+    },
+    {
+      "case": "Build110Stage8PSmoke",
+      "rc": 0,
+      "seconds": 5.4
+    },
+    {
+      "case": "Build110Stage8QSmoke",
+      "rc": 0,
+      "seconds": 2.0
+    },
+    {
+      "case": "Build110Stage8RSmoke",
+      "rc": 0,
+      "seconds": 1.8
+    }
+  ],
+  "cumulative_coverage": 82,
+  "historical_total": 121,
+  "remaining": [
+    "Build110Stage8SSmoke",
+    "Build110Stage8TSmoke",
+    "Build110Stage8WSmoke",
+    "Build110Stage8XSmoke",
+    "Build110Stage8YSmoke",
+    "Build110Stage8ZSmoke",
+    "Build110Stage9ASmoke",
+    "Build110Stage9BSmoke",
+    "Build110Stage9CSmoke",
+    "Build110Stage9DSmoke",
+    "Build110Stage9ESmoke",
+    "Build110Stage9HSmoke",
+    "Build110Stage9ISmoke",
+    "Build110Stage9LSmoke",
+    "Build110Stage9NSmoke",
+    "Build110Stage9OSmoke",
+    "Build110Stage9PSmoke",
+    "Build110Stage9QSmoke",
+    "Build110Stage9RSmoke",
+    "Build110Stage9SSmoke",
+    "Build110Stage9TSmoke",
+    "Build110Stage9USmoke",
+    "Build110Stage9VSmoke",
+    "Build110Stage9WSmoke",
+    "Build110Stage9XSmoke",
+    "Build110Stage9YSmoke",
+    "Build110Stage9ZSmoke",
+    "Feature103Smoke",
+    "PolishSmoke",
+    "Stage11VMix",
+    "UsageSmoke",
+    "run-apple-feature-bridge-smoke",
+    "run-speech-controller-smoke",
+    "run-stage9f-smoke",
+    "run-stage9g-smoke",
+    "run-stage9j-smoke",
+    "run-stage9k-smoke",
+    "run-stage9m-smoke",
+    "run-stream-transport-smoke"
+  ]
+}

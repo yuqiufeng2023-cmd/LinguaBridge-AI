@@ -1,0 +1,204 @@
+Stage 13F same-production-snapshot regression
+PASSED run-stage13f-smoke (5.74 s)
+PASSED Build110Stage10GSmoke (5.71 s)
+PASSED Build110Stage10LSmoke (5.85 s)
+PASSED run-stage13a-smoke (5.38 s)
+PASSED run-stage13b-smoke (5.8 s)
+PASSED run-stage13c-smoke (7.87 s)
+PASSED run-stage13d-smoke (6.05 s)
+PASSED run-stage13e-smoke (3.23 s)
+PASSED run-locked-controller-smoke (18.41 s)
+PASSED run-stream-transport-smoke (4.64 s)
+PASSED project-portable (11.55 s)
+PASSED Build110Stage10ESmoke (7.76 s)
+PASSED Build110Stage10FSmoke (6.35 s)
+PASSED Build110Stage10HSmoke (6.3 s)
+PASSED Build110Stage10ISmoke (6.27 s)
+PASSED Build110Stage10JSmoke (5.63 s)
+PASSED Build110Stage10KSmoke (5.65 s)
+PASSED Build110Stage10BSmoke (10.23 s)
+PASSED Build110Stage10CSmoke (6.52 s)
+PASSED Build110Stage10DSmoke (6.15 s)
+PASSED LiveSmoke (8.46 s)
+PASSED APISmoke (5.9 s)
+PASSED Build110Stage11ZSmoke (8.12 s)
+PASSED run-stage11z-replay (4.99 s)
+PASSED run-stage11u-replay (5.0 s)
+PASSED run-stage11v-replay (6.75 s)
+PASSED run-stage11w-replay (4.38 s)
+PASSED run-stage11x-replay (4.48 s)
+PASSED run-stage11y-replay (4.18 s)
+PASSED BackupSmoke (6.53 s)
+PASSED Build110Smoke (6.87 s)
+PASSED Build110Stage10ASmoke (1.64 s)
+PASSED Build110Stage11ASmoke (3.26 s)
+PASSED Build110Stage11BSmoke (4.8 s)
+PASSED Build110Stage11DSmoke (4.95 s)
+PASSED Build110Stage11ESmoke (4.71 s)
+PASSED Build110Stage11FSmoke (4.86 s)
+PASSED Build110Stage11GSmoke (5.42 s)
+PASSED Build110Stage11HSmoke (4.32 s)
+PASSED Build110Stage11ISmoke (4.3 s)
+PASSED Build110Stage11JSmoke (3.14 s)
+PASSED Build110Stage11KSmoke (3.5 s)
+PASSED Build110Stage11LSmoke (3.19 s)
+PASSED Build110Stage11MSmoke (4.39 s)
+PASSED Build110Stage11NSmoke (9.31 s)
+PASSED Build110Stage11OSmoke (3.45 s)
+PASSED Build110Stage11PSmoke (2.96 s)
+PASSED Build110Stage11QSmoke (6.52 s)
+PASSED Build110Stage11RSmoke (4.25 s)
+PASSED Build110Stage11SSmoke (6.56 s)
+PASSED Build110Stage11TSmoke (8.7 s)
+PASSED Build110Stage11USmoke (4.81 s)
+PASSED Build110Stage11VSmoke (4.01 s)
+PASSED Build110Stage11WSmoke (4.35 s)
+PASSED Build110Stage11XSmoke (4.15 s)
+PASSED Build110Stage11YSmoke (4.6 s)
+PASSED Build110Stage2Smoke (7.42 s)
+PASSED Build110Stage3Smoke (2.34 s)
+PASSED Build110Stage4Smoke (3.35 s)
+PASSED Build110Stage5Smoke (2.21 s)
+PASSED Build110Stage6BSmoke (5.4 s)
+PASSED Build110Stage6CSmoke (4.91 s)
+PASSED Build110Stage6DSmoke (5.16 s)
+PASSED Build110Stage6ESmoke (8.97 s)
+PASSED Build110Stage6FSmoke (4.6 s)
+PASSED Build110Stage6Smoke (3.26 s)
+PASSED Build110Stage7ASmoke (1.93 s)
+PASSED Build110Stage7BSmoke (2.09 s)
+PASSED Build110Stage7CSmoke (1.54 s)
+PASSED Build110Stage7DSmoke (1.79 s)
+PASSED Build110Stage8ASmoke (7.81 s)
+PASSED Build110Stage8BSmoke (3.19 s)
+PASSED Build110Stage8CSmoke (8.76 s)
+PASSED Build110Stage8DSmoke (4.01 s)
+PASSED Build110Stage8ESmoke (3.79 s)
+PASSED Build110Stage8FSmoke (5.15 s)
+PASSED Build110Stage8GSmoke (5.17 s)
+PASSED Build110Stage8HSmoke (6.76 s)
+PASSED Build110Stage8ISmoke (4.45 s)
+PASSED Build110Stage8JSmoke (3.24 s)
+PASSED Build110Stage8KSmoke (3.29 s)
+PASSED Build110Stage8LSmoke (2.94 s)
+PASSED Build110Stage8MSmoke (6.52 s)
+PASSED Build110Stage8NSmoke (2.99 s)
+PASSED Build110Stage8OSmoke (4.24 s)
+PASSED Build110Stage8PSmoke (4.45 s)
+PASSED Build110Stage8QSmoke (1.54 s)
+PASSED Build110Stage8RSmoke (1.64 s)
+PASSED Build110Stage8SSmoke (1.83 s)
+PASSED Build110Stage8TSmoke (1.84 s)
+PASSED Build110Stage8WSmoke (3.21 s)
+PASSED Build110Stage8XSmoke (1.63 s)
+PASSED Build110Stage8YSmoke (4.1 s)
+PASSED Build110Stage8ZSmoke (3.1 s)
+PASSED Build110Stage9ASmoke (5.2 s)
+PASSED Build110Stage9BSmoke (5.25 s)
+PASSED Build110Stage9CSmoke (14.66 s)
+PASSED Build110Stage9DSmoke (5.61 s)
+PASSED Build110Stage9ESmoke (3.5 s)
+PASSED Build110Stage9HSmoke (9.93 s)
+PASSED Build110Stage9ISmoke (3.45 s)
+PASSED Build110Stage9LSmoke (3.95 s)
+PASSED Build110Stage9NSmoke (8.33 s)
+PASSED Build110Stage9OSmoke (3.3 s)
+PASSED Build110Stage9PSmoke (8.07 s)
+PASSED Build110Stage9QSmoke (5.1 s)
+PASSED Build110Stage9RSmoke (4.55 s)
+PASSED Build110Stage9SSmoke (4.7 s)
+PASSED Build110Stage9TSmoke (4.51 s)
+PASSED Build110Stage9USmoke (3.54 s)
+PASSED Build110Stage9VSmoke (4.35 s)
+PASSED Build110Stage9WSmoke (5.46 s)
+PASSED Build110Stage9XSmoke (3.4 s)
+PASSED Build110Stage9YSmoke (6.01 s)
+PASSED Build110Stage9ZSmoke (4.01 s)
+PASSED Feature103Smoke (6.12 s)
+PASSED HistorySmoke (0.94 s)
+PASSED PolishSmoke (4.82 s)
+PASSED Stage11VMix (3.04 s)
+PASSED UsageSmoke (4.12 s)
+PASSED run-apple-feature-bridge-smoke (1.74 s)
+PASSED run-speech-controller-smoke (10.03 s)
+PASSED run-stage9f-smoke (1.48 s)
+PASSED run-stage9g-smoke (13.59 s)
+PASSED run-stage9j-smoke (9.27 s)
+PASSED run-stage9k-smoke (9.46 s)
+PASSED run-stage9m-smoke (2.22 s)
+PASSED run-stage12a-smoke (24.47 s)
+PASSED run-stage12b-smoke (4.99 s)
+PASSED run-stage12c-smoke (6.6 s)
+TOTAL 130/130 passed (121 historic + 9 additional). Initial 11V runner failure and 12A incomplete batch preserved separately; both retests passed.
+['bash', 'Tests/run-stage13f-smoke.sh']
+PASS 13F: 112 contrastive and equivalent comparisons, 144 unfinished/question abstentions, 32 complete punctuation checks
+
+RESULT {"name": "run-stage13f-smoke", "status": "passed", "seconds": 5.74}
+
+['bash', 'Tests/run-build110-review.sh']
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 52 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--1BA0962812E73E12.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/16] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[9/18] Emitting module SegmentQueueTests
+[10/19] /tmp/tmp.TGrdGozwPo/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[15/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.TGrdGozwPo/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (8.61s)
+Test Suite 'All tests' started at 2026-12-17 07:17:39.486
+Test Suite 'debug.xctest' started at 2026-12-17 07:17:39.488
+Test Suite 'SegmentQueueTests' started at 2026-12-17 07:17:39.488
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-17 07:17:39.488
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-17 07:17:39.489
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-17 07:17:39.489
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-17 07:17:39.489
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-17 07:17:39.490
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-17 07:17:39.490
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-17 07:17:39.490
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.012 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-17 07:17:39.502
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-17 07:17:39.502
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'debug.xctest' passed at 2026-12-17 07:17:39.502
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+Test Suite 'All tests' passed at 2026-12-17 07:17:39.502
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS portable review 
+
+RESULT {"name": "project-portable", "status": "passed", "seconds": 11.55}

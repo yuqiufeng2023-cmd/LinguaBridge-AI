@@ -1,0 +1,20 @@
+Stage 14B portable checks
+PASS Stage14B 60,000 equal-capacity callbacks: one scratch allocation, valid lengths reset, copied output independent
+PASS Stage14B 1,000 varying capacities, exact cap, oversized bypass, zero size, allocation failure and generation teardown
+
+12a exit=0
+12b exit=0
+12c exit=0
+13c exit=0
+13e exit=0
+14a exit=0
+controller exit=0
+live exit=0
+project exit=0
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 54 scripts
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.008 (0.008) seconds
+PASS portable review 

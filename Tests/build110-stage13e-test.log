@@ -1,0 +1,130 @@
+api.status: 0
+run-build110-review.status: 0
+run-locked-controller-smoke.status: 0
+run-stage13a-smoke.status: 0
+run-stage13b-smoke.status: 0
+run-stage13c-smoke.status: 0
+run-stage13d-smoke.status: 0
+run-stage13e-smoke.status: 0
+run-stream-transport-smoke.status: 0
+--- api.log
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS Stage 8V: pre-cancelled HTTP and translation fail before transport
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+--- run-build110-review.log
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 51 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--1BA0962812E73E12.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/16] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Emitting module SegmentQueueTests
+[9/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[10/19] /tmp/tmp.aXX4oS50sK/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[15/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.aXX4oS50sK/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (9.62s)
+Test Suite 'All tests' started at 2026-12-17 07:12:14.560
+Test Suite 'debug.xctest' started at 2026-12-17 07:12:14.562
+Test Suite 'SegmentQueueTests' started at 2026-12-17 07:12:14.562
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-17 07:12:14.562
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-17 07:12:14.563
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-17 07:12:14.563
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-17 07:12:14.563
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.1 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-17 07:12:14.664
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-17 07:12:14.664
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-17 07:12:14.664
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.008 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-17 07:12:14.672
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-17 07:12:14.672
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.11 (0.11) seconds
+Test Suite 'debug.xctest' passed at 2026-12-17 07:12:14.672
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.11 (0.11) seconds
+Test Suite 'All tests' passed at 2026-12-17 07:12:14.672
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.11 (0.11) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS portable review 
+--- run-locked-controller-smoke.log
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS Stage 8V: media reset cancels pending reconnect, retains captions and does not release unrelated owner (mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: first translated preview publishes immediately; repeat is ignored and later changes coalesce
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS 10E controller: marked suspect candidate, retained source and history, context reset, subsequent normal context and no additional requests
+PASS 10F controller: count/address/ID advisory, history retention, context isolation, accepted words and five calls for five segments
+PASS 10G controller: measurement, polarity and time advisory; context recovery and four calls for four segments
+PASS 10H controller: spoken decimal warning and recovery; three calls for three segments; request contains frozen glossary and scene
+PASS 10I controller: five requests for five segments, two-pair context and spoken instruction, warning breaks chain, exact fragment retained
+PASS 10J controller: incomplete target label retained with localized advisory, context reset, recovery and four calls for four segments
+PASS 10K controller: proper-name advisory, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 10L controller: semantic warning, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 13A controller: appointment reversal advisory, repeated speech retained, bad context excluded, next valid pair restored, no extra requests
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS 12D: timeout retains worker until exit; repeated expiry idempotent; stale queued segment skipped; repeated genuine speech retained; drain limit and cross-controller restart gate
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+--- run-stage13a-smoke.log
+PASS 13A: 80 contrasts, 56 equivalent, 18 abstentions, preview and guidance scope
+--- run-stage13b-smoke.log
+PASS 13B: 62 bidirectional routing checks, 3 other-pair checks, 3 guidance checks
+--- run-stage13c-smoke.log
+PASS 13C: 20 repetitions of normal/hesitant pause, reset and hard cap; 4 retained partial-stop rescues; silence, single click, separated impulses and PCM accounting
+--- run-stage13d-smoke.log
+PASS 13D: 9 explicit topic markers, 11 non-markers, both directions, complete-pair boundaries, 6 local HTTP requests, unchanged non-spoken multipart behavior
+--- run-stage13e-smoke.log
+PASS: first safe visible preview bypasses metadata/whitespace; 1000 metadata events; credential withholding and clear; request isolation; 1000 burst deltas -> 10 preview publications; complete final and revisions preserved
+--- run-stream-transport-smoke.log
+PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)
+PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure
+PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota
+PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)

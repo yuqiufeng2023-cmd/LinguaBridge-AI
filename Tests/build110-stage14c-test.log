@@ -1,0 +1,19 @@
+Stage 14C — actual checks in this environment
+
+run-stage14c-smoke (exit 0)
+PASS 6006 jitter and budget boundary checks; invalid jitter and unsafe failures rejected
+PASS controller: single marker per outage, confirmed captions, cancellation, no replay warning
+PASS delayed wake: exhausted budget stops before new audio or socket
+
+run-stage9k-smoke (exit 0)
+PASS 9K: 10000 timely and 10000 stale generation checks, exact/late expiry, no timer double count, caption retention and cancellation of last retry
+
+PASS production Swift syntax 25
+PASS shell syntax 55
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+Parallel batch timed out. No completed exit record for 9G, locked controller, stream transport, 14A; 14B and full portable review not started. No failure observed, but incomplete results are not passes.

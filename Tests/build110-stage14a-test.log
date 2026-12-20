@@ -1,0 +1,24 @@
+Stage 14A — portable checks
+PASS Stage14A native dual caption bounds: 700 mixed Unicode iterations, giant grapheme, exact cap, clear suppression
+PASS Stage14A 60,000 simulated audio callbacks, 1,000 failure/drain checks and 8,000 blocked admissions; graceful stop preserved
+
+Build110Stage10BSmoke: RESULT PASS
+Build110Stage10CSmoke: RESULT PASS
+Build110Stage10DSmoke: RESULT PASS
+Build110Stage10ISmoke: RESULT PASS
+LiveSmoke: RESULT PASS
+project-portable: RESULT PASS
+run-locked-controller-smoke: RESULT PASS
+run-stage13c-smoke: RESULT PASS
+run-stage13e-smoke: RESULT PASS
+run-stage13f-smoke: RESULT PASS
+run-stream-transport-smoke: RESULT PASS
+
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 53 scripts
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.014 (0.014) seconds
+PASS portable review 
+RESULT PASS

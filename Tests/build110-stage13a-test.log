@@ -1,0 +1,181 @@
+{
+  "stage13a": "PASS 13A: 80 contrasts, 56 equivalent, 18 abstentions, preview and guidance scope\n",
+  "controller_rc": 0,
+  "project_rc": 0,
+  "historical_results": [
+    {
+      "case": "APISmoke",
+      "rc": 0,
+      "seconds": 6.2
+    },
+    {
+      "case": "Build110Stage11ASmoke",
+      "rc": 0,
+      "seconds": 3.3
+    },
+    {
+      "case": "Build110Stage11BSmoke",
+      "rc": 0,
+      "seconds": 4.8
+    },
+    {
+      "case": "Build110Stage11DSmoke",
+      "rc": 0,
+      "seconds": 4.8
+    },
+    {
+      "case": "Build110Stage11ESmoke",
+      "rc": 0,
+      "seconds": 4.5
+    },
+    {
+      "case": "Build110Stage11FSmoke",
+      "rc": 0,
+      "seconds": 4.7
+    },
+    {
+      "case": "Build110Stage11GSmoke",
+      "rc": 0,
+      "seconds": 6.0
+    },
+    {
+      "case": "Build110Stage11HSmoke",
+      "rc": 0,
+      "seconds": 4.8
+    },
+    {
+      "case": "Build110Stage11ISmoke",
+      "rc": 0,
+      "seconds": 4.7
+    },
+    {
+      "case": "Build110Stage11KSmoke",
+      "rc": 0,
+      "seconds": 3.4
+    },
+    {
+      "case": "Build110Stage11LSmoke",
+      "rc": 0,
+      "seconds": 3.3
+    },
+    {
+      "case": "Build110Stage11MSmoke",
+      "rc": 0,
+      "seconds": 4.8
+    },
+    {
+      "case": "Build110Stage11NSmoke",
+      "rc": 0,
+      "seconds": 10.2
+    },
+    {
+      "case": "Build110Stage11OSmoke",
+      "rc": 0,
+      "seconds": 3.8
+    },
+    {
+      "case": "Build110Stage11PSmoke",
+      "rc": 0,
+      "seconds": 3.3
+    },
+    {
+      "case": "Build110Stage11QSmoke",
+      "rc": 0,
+      "seconds": 7.2
+    },
+    {
+      "case": "Build110Stage11RSmoke",
+      "rc": 0,
+      "seconds": 4.4
+    },
+    {
+      "case": "HistorySmoke",
+      "rc": 0,
+      "seconds": 0.8
+    }
+  ],
+  "batch_interrupted": true,
+  "cumulative_coverage": 42,
+  "historical_total": 121,
+  "remaining": [
+    "Build110Stage11JSmoke",
+    "Build110Stage11SSmoke",
+    "Build110Stage11TSmoke",
+    "Build110Stage11USmoke",
+    "Build110Stage11VSmoke",
+    "Build110Stage11WSmoke",
+    "Build110Stage11XSmoke",
+    "Build110Stage11YSmoke",
+    "Build110Stage2Smoke",
+    "Build110Stage3Smoke",
+    "Build110Stage4Smoke",
+    "Build110Stage5Smoke",
+    "Build110Stage6BSmoke",
+    "Build110Stage6CSmoke",
+    "Build110Stage6DSmoke",
+    "Build110Stage6ESmoke",
+    "Build110Stage6FSmoke",
+    "Build110Stage6Smoke",
+    "Build110Stage7ASmoke",
+    "Build110Stage7BSmoke",
+    "Build110Stage7CSmoke",
+    "Build110Stage7DSmoke",
+    "Build110Stage8ASmoke",
+    "Build110Stage8BSmoke",
+    "Build110Stage8CSmoke",
+    "Build110Stage8DSmoke",
+    "Build110Stage8ESmoke",
+    "Build110Stage8FSmoke",
+    "Build110Stage8GSmoke",
+    "Build110Stage8HSmoke",
+    "Build110Stage8ISmoke",
+    "Build110Stage8JSmoke",
+    "Build110Stage8KSmoke",
+    "Build110Stage8LSmoke",
+    "Build110Stage8MSmoke",
+    "Build110Stage8NSmoke",
+    "Build110Stage8OSmoke",
+    "Build110Stage8PSmoke",
+    "Build110Stage8QSmoke",
+    "Build110Stage8RSmoke",
+    "Build110Stage8SSmoke",
+    "Build110Stage8TSmoke",
+    "Build110Stage8WSmoke",
+    "Build110Stage8XSmoke",
+    "Build110Stage8YSmoke",
+    "Build110Stage8ZSmoke",
+    "Build110Stage9ASmoke",
+    "Build110Stage9BSmoke",
+    "Build110Stage9CSmoke",
+    "Build110Stage9DSmoke",
+    "Build110Stage9ESmoke",
+    "Build110Stage9HSmoke",
+    "Build110Stage9ISmoke",
+    "Build110Stage9LSmoke",
+    "Build110Stage9NSmoke",
+    "Build110Stage9OSmoke",
+    "Build110Stage9PSmoke",
+    "Build110Stage9QSmoke",
+    "Build110Stage9RSmoke",
+    "Build110Stage9SSmoke",
+    "Build110Stage9TSmoke",
+    "Build110Stage9USmoke",
+    "Build110Stage9VSmoke",
+    "Build110Stage9WSmoke",
+    "Build110Stage9XSmoke",
+    "Build110Stage9YSmoke",
+    "Build110Stage9ZSmoke",
+    "Feature103Smoke",
+    "PolishSmoke",
+    "Stage11VMix",
+    "UsageSmoke",
+    "run-apple-feature-bridge-smoke",
+    "run-speech-controller-smoke",
+    "run-stage9f-smoke",
+    "run-stage9g-smoke",
+    "run-stage9j-smoke",
+    "run-stage9k-smoke",
+    "run-stage9m-smoke",
+    "run-stream-transport-smoke"
+  ]
+}
