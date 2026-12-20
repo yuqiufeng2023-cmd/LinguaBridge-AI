@@ -12,7 +12,7 @@ checks=[
 'let effectiveOnDevice = engine.requiresOnDeviceSpeech(preference: onDevice)' in b and 'onDevice: effectiveOnDevice,' in b,
 'localSpeech: effectiveLocalSpeech, custom:' in l,
 'let effectiveLocalSpeech = engine.requiresOnDeviceSpeech(preference: localSpeech)' in l,
-'credentialDigest: Data(SHA256.hash(data: Data(key.utf8))), localSpeech: effectiveLocalSpeech' in l,
+'credentialDigest: Data(CryptoKit.SHA256.hash(data: Data(key.utf8))), localSpeech: effectiveLocalSpeech' in l,
 'if job.hasStarted ? job.usesApple : resolvedEngine == .apple' in b,
 'if resolvedEngine == .apple' in l,
 all('Apple 离线模式：仅设备端语音识别' in s for s in (b,l)),

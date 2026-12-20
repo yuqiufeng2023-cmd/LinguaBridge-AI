@@ -1100,7 +1100,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       CredentialAccess.matches(expected, current: availableKey(provider))
     }
     // In-memory only; used to validate an already translated draft before reuse.
-    static func fingerprint(_ key: String) -> Data { Data(SHA256.hash(data: Data(key.utf8))) }
+    static func fingerprint(_ key: String) -> Data { Data(CryptoKit.SHA256.hash(data: Data(key.utf8))) }
     static func matchesFingerprint(_ expected: Data?, provider: Provider) -> Bool {
       guard let expected, let current = availableKey(provider) else { return false }
       return fingerprint(current) == expected

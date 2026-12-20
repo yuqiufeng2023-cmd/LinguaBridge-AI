@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Combine
+import CoreImage
 import CryptoKit
 import SwiftUI
 import UIKit
@@ -364,7 +365,7 @@ private final class LiveVideoAccess {
     let plan = Plan(source: source, target: target, engine: engine, key: frozenKey, localSpeech: effectiveLocalSpeech, custom: boundedCustom, preferences: preferences, authorized: authorized)
     guard authorized() else { error = "翻译服务商或密钥已变化，请重新授权"; return }
     let scope = LiveMediaCacheScope(sourceID: source.id, targetID: target.id, engine: engine,
-      credentialDigest: Data(SHA256.hash(data: Data(key.utf8))), localSpeech: effectiveLocalSpeech,
+      credentialDigest: Data(CryptoKit.SHA256.hash(data: Data(key.utf8))), localSpeech: effectiveLocalSpeech,
       custom: boundedCustom, preferences: preferences)
     guard let owner = MediaWorkerGate.shared.acquire() else { error = "其他音视频任务仍在处理或清理，请稍后重试"; return }
     // A failed native item cannot be reused by an ordinary retry. Rebuild only

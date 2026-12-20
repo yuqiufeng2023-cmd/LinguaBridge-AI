@@ -138,7 +138,9 @@ struct LivePendingEnvelope: Codable, Equatable, Sendable {
 }
 // SHA-256 (FIPS 180-4) written for the pending-envelope checksum so
 // the digest is identical on Apple platforms and portable Linux
-// runners, where CryptoKit is unavailable.
+// runners, where CryptoKit is unavailable. NOTE: this module-local
+// type shadows CryptoKit.SHA256 module-wide; CryptoKit call sites
+// must write CryptoKit.SHA256 explicitly.
 enum SHA256 {
   static func hexDigest(_ data: Data) -> String {
     digest(data).map { String(format: "%02x", $0) }.joined()

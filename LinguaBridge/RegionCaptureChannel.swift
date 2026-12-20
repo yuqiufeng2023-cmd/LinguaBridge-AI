@@ -437,7 +437,7 @@ struct RegionFeedbackLease: Codable, Equatable {
     let canonical = key(text)
     guard !canonical.isEmpty else { return nil }
     #if canImport(CryptoKit)
-    return hex(SHA256.hash(data: Data((sessionID.uuidString + ":" + canonical).utf8)))
+    return hex(CryptoKit.SHA256.hash(data: Data((sessionID.uuidString + ":" + canonical).utf8)))
     #else
     return nil // No noncryptographic production fallback.
     #endif

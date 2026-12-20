@@ -1100,7 +1100,7 @@ enum MediaResumeOrchestrator {
   // resurrected as a resumable task on next launch.
   @discardableResult private func clearSelection() -> Bool {
     do { try manifestStore.deleteJob(historyID) } catch {
-      error = "旧任务文件删除失败，请检查存储空间后重试；任务已保留"
+      self.error = "旧任务文件删除失败，请检查存储空间后重试；任务已保留"
       return false
     }
     languageIDGeneration = UUID(); languageIDTask?.cancel(); languageIDTask = nil
@@ -1736,7 +1736,7 @@ enum MediaResumeOrchestrator {
     do { try manifestStore.deleteManifest(historyID); activeManifest = nil }
     catch {
       saveManifestBestEffort(stateOverride: "completed")
-      error = "任务已完成，但任务记录清理失败；下次打开应用时将自动重试清理"
+      self.error = "任务已完成，但任务记录清理失败；下次打开应用时将自动重试清理"
     }
   }
   private func verifyAuthorization(_ plan: Plan) throws {
@@ -1815,10 +1815,10 @@ enum MediaResumeOrchestrator {
       activeManifest = manifest
       applySkipState(state, window: window)
       return true
-    } catch {
+    } catch let caughtError {
       activeManifest = manifest
       applySkipState(state, window: window)
-      error = error.localizedDescription
+      error = caughtError.localizedDescription
       return false
     }
   }

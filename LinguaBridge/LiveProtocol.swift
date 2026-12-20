@@ -474,7 +474,7 @@ final class LiveEventIDs {
       key = .literal(Data(id.utf8))
     } else {
       #if canImport(CryptoKit)
-      key = .digest(Data(SHA256.hash(data: Data(id.utf8))))
+      key = .digest(Data(CryptoKit.SHA256.hash(data: Data(id.utf8))))
       #else
       // Portable hosts without CryptoKit cannot establish this identity.
       // Accept rather than compare transcript text or flush the entire cache.

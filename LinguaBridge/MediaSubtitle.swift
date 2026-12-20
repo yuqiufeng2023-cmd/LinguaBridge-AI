@@ -2096,7 +2096,10 @@ struct MediaJobFileSourceResolver: MediaJobSourceResolving {
       var stale = false
       let url: URL
       do {
-        url = try URL(resolvingBookmarkData: data, options: [.withSecurityScope, .withoutUI],
+        // iOS has no .withSecurityScope resolution option; a bookmark
+        // resolved from security-scoped data stays security-scoped and
+        // startAccessingSecurityScopedResource() applies as before.
+        url = try URL(resolvingBookmarkData: data, options: [.withoutUI],
                       relativeTo: nil, bookmarkDataIsStale: &stale)
       } catch { throw MediaJobManifestError.sourceUnavailable("安全书签无法解析") }
       var refreshed: Data?
