@@ -1,0 +1,16 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 11B baseline: all 400 manifest entries verified
+PASS Stage 9F: extracted worker closures, 8 pack/operation combinations, duplicate callbacks and stale response (mock UI/session)
+PASS Stage 11C: 6 unconfirmed postconditions, fresh probe, shared preparation/translation capacity, 2000 rejected preparations during cancelled native drain
+PASS Stage 9F: Apple job identity, no original text in install job, duplicate guard, 2000 saturation attempts with cancellation-ignoring operations, deadline checks, stale response rejection, 10000 mixed completions
+PASS Stage 11C: real probe wiring, independent same-direction postcondition does not join older probe
+PASS Stage 9M: production direction wiring, reverse and script isolation, 16 subscribers per probe, independent cancellation, no installed-state cache
+PASS Stage 9M: staggered independent deadlines, finite join window, timely second response
+PASS Stage 9M: 500 complete-cancellation, occupied-slot, late-return and same-direction replacement cycles
+PASS Stage 8S: exact production pack probe gate: timeout, cancellation, saturation, ignored cancellation, late response rejection, recovery
+PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+PASS all production Swift syntax
+PASS shell syntax
+PASS exact Stage 11B preservation: all 401 original files retained; only one production file, two test fixtures and README modified

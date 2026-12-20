@@ -1,0 +1,9 @@
+PASS Stage 11G: five independent preference keys, three language modes, isolated UserDefaults reopen/reset, unknown values, 20,001 style inputs and nonfinite numbers
+PASS Stage 11F: 20,001 cadence inputs, invalid clocks, pause/recovery/stable cadence, 20,000 two-frame and seek isolation cycles
+PASS Stage 11E: 2,001 style inputs, 20,000 seek/pause/resume and stale-translation cycles, 20,000 concurrent epoch rotations
+PASS Stage 11D: 20,000 caption cycles; display modes, read-only rendering, cache reuse, source change, stale response, playback evidence and epoch revocation
+PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles
+PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep
+PASS Stage 9S: 20000 deadline/identity cycles; 1000 stale caption sequences; expiry, invalid clock, reset and late completion
+PASS all production Swift syntax
+PASS shell syntax

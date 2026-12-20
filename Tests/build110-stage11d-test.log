@@ -1,0 +1,8 @@
+PASS Stage 11D: 20,000 caption cycles; display modes, read-only rendering, cache reuse, source change, stale response, playback evidence and epoch revocation
+PASS Stage 11B: 20,000 rapid pause/resume and stale result cycles; 20,000 concurrent epoch accesses; two fresh observations after interruption
+PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles
+PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep
+PASS Stage 9S: 20000 deadline/identity cycles; 1000 stale caption sequences; expiry, invalid clock, reset and late completion
+PASS all production Swift syntax
+PASS shell syntax
+PASS all 405 baseline files retained; exactly two production files, README and regression runner modified

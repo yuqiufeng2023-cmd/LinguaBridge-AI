@@ -1,0 +1,14 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 10L original archive integrity and SHA-256 manifest
+PASS Stage 11A: 20,000 stable-frame cache hits, exact cue identity, same-cue text change, placeholder, failed allocation retry, pause/clear and release
+PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build
+PASS Stage 9W: 20000 simulated latest-only transitions, cancellation ownership, same-cue revocation, strict stable source & target, dynamic-only real mailbox, digest lease, watchdog & cleanup
+PASS Stage 9X: 12 configured pairs, actual mailbox roundtrip and pair tampering, legacy and invalid modes, OCR capability policy, 20000 pack ticket cancellation/ABA transitions
+PASS Stage 9Z: 20000 simulated cues (18944 cache hits, 1056 misses), exact matching, new cue identity, LRU/TTL/run isolation, pause cleanup, monotonic rate admission, stale completion protection
+PASS Stage 8S: exact production pack probe gate: timeout, cancellation, saturation, ignored cancellation, late response rejection, recovery
+PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+PASS all production Swift syntax
+PASS shell syntax
+PASS baseline file preservation: exactly two production files and README changed

@@ -1,0 +1,11 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 11A baseline SHA-256 verified before edits
+PASS Stage 11B: 20,000 rapid pause/resume and stale result cycles; 20,000 concurrent epoch accesses; two fresh observations after interruption
+PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles
+PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep
+PASS Stage 9S: 20000 deadline/identity cycles; 1000 stale caption sequences; expiry, invalid clock, reset and late completion
+PASS Stage 11A: 20,000 stable-frame cache hits, exact cue identity, same-cue text change, placeholder, failed allocation retry, pause/clear and release
+PASS all production Swift syntax
+PASS shell syntax
+PASS exact Stage 11A file preservation: two production files and README changed; no files removed
