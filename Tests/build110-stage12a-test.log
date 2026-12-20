@@ -1,0 +1,32 @@
+Base 11Z manifest: 558 entries verified (sha256sum -c).
+PASS Stage 12A: 20000 modeled operations, byte/count caps, replacement, expiry, run/clock isolation, memory-warning gate and rate retention; random byte evictions 2529
+
+Current-stage historical rerun: 27/27 selected passed; 94/121 not rerun. Batch 2 interrupted after 15 completions, 3 unfinished rerun separately.
+PASS Build110Stage11JSmoke (4.3s)
+PASS Build110Stage11KSmoke (5.3s)
+PASS Build110Stage11LSmoke (7.1s)
+PASS Build110Stage11MSmoke (6.8s)
+PASS Build110Stage11NSmoke (14.3s)
+PASS Build110Stage11OSmoke (7.5s)
+PASS Build110Stage11PSmoke (6.8s)
+PASS Build110Stage11RSmoke (8.5s)
+PASS Build110Stage11SSmoke (12.4s)
+PASS Build110Stage11TSmoke (11.6s)
+PASS Build110Stage11VSmoke (6.4s)
+PASS Build110Stage11WSmoke (7.4s)
+PASS Build110Stage11XSmoke (4.6s)
+PASS Build110Stage11YSmoke (6.9s)
+PASS Build110Stage11ZSmoke (12.6s)
+PASS Build110Stage9OSmoke (6.8s)
+PASS Build110Stage9USmoke (5.1s)
+PASS Build110Stage9WSmoke (11.6s)
+PASS Build110Stage9XSmoke (6.6s)
+PASS Build110Stage9ZSmoke (5.1s)
+PASS project-portable (16.3s)
+PASS run-stage11u-replay (9.6s)
+PASS run-stage11v-replay (8.9s)
+PASS run-stage11w-replay (8.6s)
+PASS run-stage11x-replay (6.8s)
+PASS run-stage11y-replay (9.3s)
+PASS run-stage11z-replay (8.1s)
+No Xcode/iOS SDK compilation, device, memory-pressure notification, actual API, or energy test.

@@ -1,0 +1,29 @@
+Stage 11X Linux Swift verification
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+Original Stage 11W manifest: 532 entries verified
+PASS cadence 0.5 -> 0.375, 209 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+PASS cadence 1.0 -> 0.75, 105 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+PASS 11X actual handler mock replay: ordinary
+PASS 11X actual handler mock replay: dynamic
+PASS 11X actual handler mock replay: cloud
+PASS 11X actual handler mock replay: accurate
+PASS 11X actual handler mock replay: dynamicAccurate
+PASS 11X actual handler mock replay: fixture
+PASS 11X actual handler mock replay: status
+PASS 11X actual handler mock replay: frame
+PASS Stage 11T: 691200 callbacks, 20000 fresh-frame scenarios, invalid/backward PTS, pause/reset, cooldown, 50000 cache hits and LRU eviction
+PASS 11U mock ReplayKit: real handler and mailbox, 10 cases, BGRA/NV12, unknown/oversize fallback, duplicate PTS, one skip, pixel change, lock/Vision failure, pause, feedback and revocation
+PASS feedback SHA-256 Unicode vector; candidate access counts and mailbox for 0/1/40/41/1000 observations, ordinary/dynamic/fixture
+PASS 11V mock ordinary BGRA: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mock dynamic NV12: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mixed 360 NV12 frames, 12 cues confirmed at second observation: 300 locks, 240 Vision calls
+PASS 11W actual handler / mock Vision: four modes, oversized Unicode, exact/over budget, old cue revocation, two-frame recovery
+PASS 11V motion policy: 172800 admitted samples, 69123 digest-bearing samples, 0 OCR skips, hold cap, recovery and tier reset
+PASS 11V boundaries: lazy reads, exact deadline, 10 time/run discontinuities, bad digest, missing pixels, changed format
+PASS 11V memory: 567 plane layouts, exact bytes and update counts, 256 feedback digest encoding comparisons
+PASS 11W bounded text: 20,000 Unicode/line-policy comparisons, exact budget, early stop, empty and missing candidates
+PASS 11W pixel plane: 11 rejected layouts before pointer access, valid partial rows unchanged
+PASS production Swift parse: 25 files
+PASS shell syntax
+Full history / iOS SDK / real device / API: NOT RUN

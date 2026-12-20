@@ -1,0 +1,22 @@
+PASS baseline 476 SHA-256 entries in original archive
+PASS Stage 11P: 20,000 simulated monotonic deadline samples; exact cutoff, generation isolation, worker token replacement, 24-hour later request
+PASS Stage 11O: 21600 capability assertions (12 language pairs, fast/accurate/unsupported paths, source-first, ordinary mode unchanged); 201 bounded target cases; legacy and feedback guards
+PASS Stage 11N mailbox: page digest replacement, expiry, owner revoke, overlay cannot authorize a source
+PASS Stage 11N: 20,000 simulated dynamic page plans (3521 multi, 16479 whole), exact current cue/page, no Latin-only pages, marker-first/exact OCR classification, 20,000 cached page refreshes
+PASS Stage 11M: 20,000 simulated split/timing scenarios (17585 plans, 2415 conservative fallbacks); graphemes, punctuation, decimal preference, pause, no loop, no skipped page, replan and bounds
+PASS theme whiteOnBlack: contrast 21.00:1
+PASS theme yellowOnBlack: contrast 16.50:1
+PASS theme blackOnWhite: contrast 18.88:1
+PASS theme whiteOnNavy: contrast 15.53:1
+PASS Stage 11L: 20,000 preference/geometry/cache-policy cases, 20 defaults combinations, invalid defaults, reopen/reset, four contrast pairs
+PASS Stage 11K: 100 render-size hints, 20,000 bounded layout selections, UTF-8 budget, font extremes, overflow and cache image invalidation
+PASS Stage 11J: 20,000 stable raster hits, cache release/change/retry, 20,000 fault-window and spaced recovery scenarios, invalid and rollback clocks
+PASS Stage 11A: 20,000 stable-frame cache hits, exact cue identity, same-cue text change, placeholder, failed allocation retry, pause/clear and release
+PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build
+PASS Stage 9W: 20000 simulated latest-only transitions, cancellation ownership, same-cue revocation, strict stable source & target, dynamic-only real mailbox, digest lease, watchdog & cleanup
+PASS Stage 9I: 13 app languages, script isolation, probe failures, diagnostic/auto bypass, simulated 24h admissions fast=172800 accurate=86400, slow-work cooldown
+PASS Stage 9U: 20000 OCR completion heartbeats, mode isolation, actual mailbox rejects text/cue and legacy frames, no translation authorization, stale/failed/lifecycle deadline, ROI and language checks
+PASS Stage 9X: 12 configured pairs, actual mailbox roundtrip and pair tampering, legacy and invalid modes, OCR capability policy, 20000 pack ticket cancellation/ABA transitions
+PASS Stage 9Z: 20000 simulated cues (18944 cache hits, 1056 misses), exact matching, new cue identity, LRU/TTL/run isolation, pause cleanup, monotonic rate admission, stale completion protection
+NOTE: sequential regression run exceeded execution time after Stage 9W. Remaining four executables printed PASS in separate batch; batch wrapper returned nonzero, individual exit codes were not captured.
+PASS production syntax parse: 25 files (not iOS SDK typecheck)

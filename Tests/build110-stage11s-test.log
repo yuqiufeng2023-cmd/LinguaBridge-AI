@@ -1,0 +1,11 @@
+PASS Stage 11S: 240,000 timeout/generation decisions, 20,000 publication checks, exact drain cutoff, 2,000 replacement/exit scenarios
+PASS Stage 11R: 1740 complete and 660 abbreviated plans (2400 total); 240-character dynamic cue, 120-character safe page, Unicode, marker, cache and cue identity
+PASS Stage 11O: 21600 capability assertions (12 language pairs, fast/accurate/unsupported paths, source-first, ordinary mode unchanged); 201 bounded target cases; legacy and feedback guards
+PASS Stage 11N mailbox: page digest replacement, expiry, owner revoke, overlay cannot authorize a source
+PASS Stage 11N: 20,000 simulated dynamic page plans (3521 multi, 16479 whole), exact current cue/page, no Latin-only pages, marker-first/exact OCR classification, 20,000 cached page refreshes
+PASS Stage 11M: 20,000 simulated split/timing scenarios (17585 plans, 2415 conservative fallbacks); graphemes, punctuation, decimal preference, pause, no loop, no skipped page, replan and bounds
+PASS Stage 9W: 20000 simulated latest-only transitions, cancellation ownership, same-cue revocation, strict stable source & target, dynamic-only real mailbox, digest lease, watchdog & cleanup
+PASS Stage 11Q: 8 polling states, cue identity, duplicate frame rejection, A-B-A cancellation and fresh admission
+PASS Stage 11P: 20,000 simulated monotonic deadline samples; exact cutoff, generation isolation, worker token replacement, 24-hour later request
+PASS all production Swift syntax
+PASS final edited RegionCaptureView.swift frontend syntax parse

@@ -1,0 +1,82 @@
+PASS 20,000 paging comparisons: old measurements 229337, new 206354, improved cases 9900
+PASS 2,000 memory-pressure lifecycles: release pixels, retain page position/dwell, recreate same image, revoke changed/expired cue, live cache
+real 5.75
+user 5.70
+sys 0.03
+PASS source integration: purge pixels only; keep cue revocation, per-frame authorization and enqueue clock
+[
+  {
+    "case": "Build110Stage11ASmoke",
+    "rc": 0,
+    "seconds": 5.9
+  },
+  {
+    "case": "Build110Stage11JSmoke",
+    "rc": 0,
+    "seconds": 5.8
+  },
+  {
+    "case": "Build110Stage11KSmoke",
+    "rc": 0,
+    "seconds": 6.2
+  },
+  {
+    "case": "Build110Stage11LSmoke",
+    "rc": 0,
+    "seconds": 7.7
+  },
+  {
+    "case": "Build110Stage11MSmoke",
+    "rc": 0,
+    "seconds": 12.0
+  },
+  {
+    "case": "Build110Stage11NSmoke",
+    "rc": 0,
+    "seconds": 19.8
+  }
+][
+  {
+    "case": "Build110Stage11OSmoke",
+    "rc": 0,
+    "seconds": 5.9
+  },
+  {
+    "case": "Build110Stage11PSmoke",
+    "rc": 0,
+    "seconds": 8.4
+  },
+  {
+    "case": "Build110Stage11RSmoke",
+    "rc": 0,
+    "seconds": 10.0
+  },
+  {
+    "case": "Build110Stage9OSmoke",
+    "rc": 0,
+    "seconds": 6.8
+  },
+  {
+    "case": "Build110Stage9WSmoke",
+    "rc": 0,
+    "seconds": 9.3
+  },
+  {
+    "case": "Build110Stage9ZSmoke",
+    "rc": 0,
+    "seconds": 9.1
+  }
+]PASS Swift syntax: 25 production sources
+PASS shell syntax: 46 scripts
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.259 (0.259) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.259 (0.259) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.259 (0.259) seconds
+PASS portable review 
+real 7.15
+user 6.46
+sys 0.67
+PASS Stage 12A: 20000 modeled operations, byte/count caps, replacement, expiry, run/clock isolation, memory-warning gate and rate retention; random byte evictions 2529
+real 32.32
+user 32.07
+sys 0.15

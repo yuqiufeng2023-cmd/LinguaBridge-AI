@@ -1,0 +1,20 @@
+Baseline SHA-256: 565 entries verified before changes.
+PASS Stage 12B: 20,000 ordered compactMap comparisons, 20,000 cancellation boundaries, positioned indices preserved
+PASS source integration: pool before continuation, both candidate paths, idle revocation and watchdog interval
+PASS Build110Stage11BSmoke 11.0s
+PASS Build110Stage11DSmoke 10.4s
+PASS Build110Stage11ESmoke 7.5s
+PASS Build110Stage11FSmoke 7.4s
+PASS Build110Stage9QSmoke 8.8s
+PASS Build110Stage9RSmoke 8.5s
+PASS Build110Stage9SSmoke 8.1s
+PASS Build110Stage11ZSmoke 14.0s
+PASS run-stage11z-replay 9.1s
+PASS Build110Stage11GSmoke 9.1s
+PASS Build110Stage11HSmoke 7.0s
+PASS Build110Stage11ISmoke 6.9s
+PASS project-portable 15.6s
+TOTAL historical selected 13 PASS 13 FAIL 0
+Stage 12A cache rerun: terminated by 30s execution limit.
+Optimized compile/run retry: terminated by 45s execution limit. Neither counted as pass.
+Full historical regression not rerun. Native iOS tests not run.

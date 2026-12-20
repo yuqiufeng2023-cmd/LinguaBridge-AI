@@ -1,0 +1,25 @@
+PASS 11Y: 6 equivalent, 17 distinct, 20,000 generated typography cases, bounds, cue/cache lifecycle
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: ordinary
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: dynamic
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: cloud
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: accurate
+PASS cadence 0.5 -> 0.375, 209 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+PASS cadence 1.0 -> 0.75, 105 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+PASS 11X actual handler mock replay: ordinary
+PASS 11X actual handler mock replay: dynamic
+PASS 11X actual handler mock replay: cloud
+PASS 11X actual handler mock replay: accurate
+PASS 11X actual handler mock replay: dynamicAccurate
+PASS 11X actual handler mock replay: fixture
+PASS 11X actual handler mock replay: status
+PASS 11X actual handler mock replay: frame
+PASS 11W bounded text: 20,000 Unicode/line-policy comparisons, exact budget, early stop, empty and missing candidates
+PASS 11W pixel plane: 11 rejected layouts before pointer access, valid partial rows unchanged
+PASS 11W actual handler / mock Vision: four modes, oversized Unicode, exact/over budget, old cue revocation, two-frame recovery
+PASS 11V motion policy: 172800 admitted samples, 69123 digest-bearing samples, 0 OCR skips, hold cap, recovery and tier reset
+PASS 11V boundaries: lazy reads, exact deadline, 10 time/run discontinuities, bad digest, missing pixels, changed format
+PASS 11V memory: 567 plane layouts, exact bytes and update counts, 256 feedback digest encoding comparisons
+PASS 11V mixed policy sweep: 357 cases, 133722 admitted, 90504 digest-bearing samples, 106026 OCR decisions
+Terminated
+PASS syntax: 25 production Swift files
+PASS shell syntax

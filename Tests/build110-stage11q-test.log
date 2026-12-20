@@ -1,0 +1,3 @@
+PASS Stage 11Q: 8 polling states, cue identity, duplicate frame rejection, A-B-A cancellation and fresh admission
+PASS Stage 11P: 20,000 simulated monotonic deadline samples; exact cutoff, generation isolation, worker token replacement, 24-hour later request
+PASS all production Swift syntax

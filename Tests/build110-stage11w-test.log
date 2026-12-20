@@ -1,0 +1,32 @@
+Stage 11W | Swift 6.2.1 Linux | Portable and mock tests only
+Initial 11W replay rejected fixture language it-IT; corrected test to it; rerun passed.
+Full chained historical run interrupted by tool timeout; only completed checks below are considered passed.
+--- 11W standalone ---
+PASS 11W bounded text: 20,000 Unicode/line-policy comparisons, exact budget, early stop, empty and missing candidates
+PASS 11W pixel plane: 11 rejected layouts before pointer access, valid partial rows unchanged
+PASS 11W actual handler / mock Vision: four modes, oversized Unicode, exact/over budget, old cue revocation, two-frame recovery
+--- 11V completed checks from first run ---
+PASS 11V motion policy: 172800 admitted samples, 69123 digest-bearing samples, 0 OCR skips, hold cap, recovery and tier reset
+PASS 11V boundaries: lazy reads, exact deadline, 10 time/run discontinuities, bad digest, missing pixels, changed format
+PASS 11V memory: 567 plane layouts, exact bytes and update counts, 256 feedback digest encoding comparisons
+PASS 11V mixed policy sweep: 357 cases, 133722 admitted, 90504 digest-bearing samples, 106026 OCR decisions
+PASS feedback SHA-256 Unicode vector; candidate access counts and mailbox for 0/1/40/41/1000 observations, ordinary/dynamic/fixture
+PASS 11V mock ordinary BGRA: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mock dynamic NV12: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mixed 360 NV12 frames, 12 cues confirmed at second observation: 300 locks, 240 Vision calls
+--- 11U replay and final syntax ---
+PASS 11U mock ReplayKit: real handler and mailbox, 10 cases, BGRA/NV12, unknown/oversize fallback, duplicate PTS, one skip, pixel change, lock/Vision failure, pause, feedback and revocation
+PASS 25 production Swift syntax and 37 shell scripts
+--- project and queue checks (production files unchanged afterward) ---
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 35 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
