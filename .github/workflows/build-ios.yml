@@ -1,0 +1,181 @@
+name: Build focused repair (240 groups)
+on:
+  workflow_dispatch:
+  push:
+    branches: [build110-ead7d94-focused]
+    paths: [linguabridge-focused-fix.bundle, .github/workflows/build-ios.yml]
+permissions:
+  contents: read
+jobs:
+  # Validate inventory before starting any expensive Swift regression shard.
+  regression-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and checkout exact repaired source
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
+      - name: Validate release gates and derive regression matrix
+        id: plan
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Scripts/check-build-dependencies.py
+          matrix=$(python3 Scripts/regression-plan-matrix.py Tests/stage16h-regression-plan.json)
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+  # Portable regressions run separately from the macOS compilation queue.
+  # A single failed shard blocks the build and retains its own diagnostics.
+  regression:
+    needs: regression-plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.regression-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and checkout exact repaired source
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
+      - name: Run unified portable regression shard
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: |
+          swift --version
+          python3 Tests/run-stage13f-regression.py --plan Tests/stage16h-regression-plan.json --offset ${{ matrix.offset }} --limit ${{ matrix.limit }} --jobs 2 --compile-timeout 240 --run-timeout 240 --script-timeout 360 --out "$RUNNER_TEMP/lingua-regression"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        if: always()
+        with:
+          name: LinguaBridge-regression-${{ matrix.offset }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lingua-regression
+          if-no-files-found: warn
+  build:
+    needs: regression
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8 # v5.0.0 (Node 24)
+        with:
+          persist-credentials: false
+      - name: Verify and checkout exact repaired source
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
+      # Build evidence (R2 CI): bind the artifact to the exact source
+      # tree, regression plan and toolchain that produced it. Generated
+      # before any gate runs; existing gate order and failure blocking
+      # are unchanged.
+      - name: Generate build evidence
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: |
+          mkdir -p "$RUNNER_TEMP/lingua-build"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          def run(*args):
+              try:
+                  return subprocess.run(args, capture_output=True, text=True, timeout=60).stdout.strip()
+              except Exception:
+                  return ""
+          root = pathlib.Path(".")
+          plan = root / "Tests/stage16h-regression-plan.json"
+          manifest_lines = []
+          for path in sorted(run("git", "ls-files").splitlines()):
+              target = root / path
+              data = target.read_bytes() if target.is_file() else b""
+              manifest_lines.append(f"{hashlib.sha256(data).hexdigest()}  {path}")
+          status = run("git", "status", "--porcelain")
+          evidence = {
+              "git_head": run("git", "rev-parse", "HEAD"),
+              "git_dirty": bool(status),
+              "git_status_porcelain": status,
+              "plan_sha256": hashlib.sha256(plan.read_bytes()).hexdigest(),
+              "source_manifest_sha256": hashlib.sha256("\n".join(manifest_lines).encode()).hexdigest(),
+              "source_file_count": len(manifest_lines),
+              "swift_version": run("swift", "--version"),
+              "xcode_version": run("xcodebuild", "-version"),
+              "runner_os": os.environ.get("RUNNER_OS", ""),
+              "runner_arch": os.environ.get("RUNNER_ARCH", ""),
+              "runner_name": os.environ.get("RUNNER_NAME", ""),
+              "github_sha": os.environ.get("GITHUB_SHA", ""),
+              "github_ref": os.environ.get("GITHUB_REF", ""),
+              "github_run_id": os.environ.get("GITHUB_RUN_ID", ""),
+              "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+          }
+          out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "lingua-build" / "build-evidence.json"
+          out.write_text(json.dumps(evidence, indent=2, sort_keys=True) + "\n")
+          print(out.read_text())
+          PY
+      - name: Run portable XCTest queue tests
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: swift test
+      - name: Verify release package policy and extension wiring
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-regression-runner.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-release-bundle.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-ios-sdk-preflight.py
+          PYTHONDONTWRITEBYTECODE=1 python3 Tests/test-build-dependencies.py
+      - name: Run native iOS XCTest on an available simulator
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: bash Scripts/test-ios.sh "$RUNNER_TEMP/lingua-native-tests"
+      - name: Compile experimental ScreenCaptureKit separately (no IPA)
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: bash Tests/check-stage16e7-native-sdk.sh "$RUNNER_TEMP/lingua-sck-check"
+      - name: Build simulator and iPhone independently
+        working-directory: ${{ runner.temp }}/lingua-source
+        run: bash Scripts/build-ios.sh "$RUNNER_TEMP/lingua-build"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-unsigned-IPA-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lingua-build/LinguaBridge_unsigned.ipa
+            ${{ runner.temp }}/lingua-build/build-evidence.json
+          if-no-files-found: error
+      - name: Save Xcode diagnostics
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
+        with:
+          name: LinguaBridge-Xcode-diagnostics-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/lingua-native-tests/*.log
+            ${{ runner.temp }}/lingua-native-tests/*.txt
+            ${{ runner.temp }}/lingua-native-tests/*.json
+            ${{ runner.temp }}/lingua-native-tests/native-tests.xcresult
+            ${{ runner.temp }}/lingua-sck-check/*.log
+            ${{ runner.temp }}/lingua-sck-check/*.txt
+            ${{ runner.temp }}/lingua-sck-check/*.xcresult
+            ${{ runner.temp }}/lingua-build/build-evidence.json
+            ${{ runner.temp }}/lingua-build/build-mode.txt
+            ${{ runner.temp }}/lingua-build/xcode-version.txt
+            ${{ runner.temp }}/lingua-build/sdk-preflight.log
+            ${{ runner.temp }}/lingua-build/dependency-preflight.log
+            ${{ runner.temp }}/lingua-build/package-resolution.log
+            ${{ runner.temp }}/lingua-build/ipa-isolation.log
+            ${{ runner.temp }}/lingua-build/simulator-architecture.txt
+            ${{ runner.temp }}/lingua-build/build-status.txt
+            ${{ runner.temp }}/lingua-build/lingua-simulator.log
+            ${{ runner.temp }}/lingua-build/lingua-device.log
+            ${{ runner.temp }}/lingua-build/simulator-bundle-check.log
+            ${{ runner.temp }}/lingua-build/device-bundle-check.log
+            ${{ runner.temp }}/lingua-build/simulator.xcresult
+            ${{ runner.temp }}/lingua-build/device.xcresult
+          if-no-files-found: ignore
