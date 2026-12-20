@@ -1,0 +1,114 @@
+=== b2 ===
+PASS Stage16B2: 51 direct production API / fixture assertions
+=== b1 ===
+PASS Stage16B: 66 production API policy, mock HTTP and stream assertions
+=== api ===
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS Stage 8V: pre-cancelled HTTP and translation fail before transport
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+=== stream ===
+PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)
+PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure
+PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota
+PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)
+=== 9g ===
+PASS 9G: 10000 rollback/suspension budget cases, 30000 retry boundary checks and invalid time
+PASS 9G: 96 DNS cases, only the remaining slot of an opted-in reconnect before ready
+PASS 9G live controller with mocks: schedule/cancel, delayed restart denied, caption retention and owner release
+PASS 9G JSON + SSE fixtures: exact body limits, overflow sentinel, no partial replay, cancel, TLS, preflight offline and strict Retry-After
+=== test-build-dependencies.py.log ===
+test_app_vad_required (__main__.DependencyTests.test_app_vad_required) ... ok
+test_baseline (__main__.DependencyTests.test_baseline) ... ok
+test_checkout_dirty (__main__.DependencyTests.test_checkout_dirty) ... ok
+test_checkout_matches (__main__.DependencyTests.test_checkout_matches) ... ok
+test_checkout_unexpected (__main__.DependencyTests.test_checkout_unexpected) ... ok
+test_checkout_wrong_commit (__main__.DependencyTests.test_checkout_wrong_commit) ... ok
+test_extension_unsafe (__main__.DependencyTests.test_extension_unsafe) ... ok
+test_extra_pin (__main__.DependencyTests.test_extra_pin) ... ok
+test_framework_removed (__main__.DependencyTests.test_framework_removed) ... ok
+test_lock_missing (__main__.DependencyTests.test_lock_missing) ... ok
+test_lock_revision (__main__.DependencyTests.test_lock_revision) ... ok
+test_pipeline_wiring (__main__.DependencyTests.test_pipeline_wiring) ... ok
+test_project_revision (__main__.DependencyTests.test_project_revision) ... ok
+test_source_missing (__main__.DependencyTests.test_source_missing) ... ok
+test_swift_mode (__main__.DependencyTests.test_swift_mode) ... ok
+test_unwired_source (__main__.DependencyTests.test_unwired_source) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.096s
+
+OK
+Dependency pin, target membership and build settings verified (static only)
+Dependency pin, target membership and build settings verified; checkout verified
+=== test-ios-sdk-preflight.py.log ===
+
+
+
+
+..SDK contract typecheck passed for both targets; full project build and device checks still required.
+
+
+
+
+....SDK contract typecheck passed for both targets; full project build and device checks still required.
+
+
+
+.
+..
+----------------------------------------------------------------------
+Ran 9 tests in 0.004s
+
+OK
+=== test-regression-runner.py.log ===
+test_partial_and_hidden_output_rejected (__main__.BuildFreshnessTests.test_partial_and_hidden_output_rejected) ... ok
+test_complete (__main__.RunnerTests.test_complete) ... ok
+test_empty_range (__main__.RunnerTests.test_empty_range) ... ok
+test_failure_is_not_success (__main__.RunnerTests.test_failure_is_not_success) ... ok
+test_range (__main__.RunnerTests.test_range) ... ok
+test_refuse_path_traversal (__main__.RunnerTests.test_refuse_path_traversal) ... ok
+test_refuse_reserved_name (__main__.RunnerTests.test_refuse_reserved_name) ... ok
+test_refuse_stale_result (__main__.RunnerTests.test_refuse_stale_result) ... ok
+test_pins (__main__.WorkflowTests.test_pins) ... ok
+test_release_gate (__main__.WorkflowTests.test_release_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 13.116s
+
+OK
+=== test-release-bundle.py.log ===
+test_empty_executable (__main__.BundleTests.test_empty_executable) ... ok
+test_extension_mode (__main__.BundleTests.test_extension_mode) ... ok
+test_group (__main__.BundleTests.test_group) ... ok
+test_identifier (__main__.BundleTests.test_identifier) ... ok
+test_invalid_manifest (__main__.BundleTests.test_invalid_manifest) ... ok
+test_mismatch_manifest (__main__.BundleTests.test_mismatch_manifest) ... ok
+test_missing_executable (__main__.BundleTests.test_missing_executable) ... ok
+test_missing_extension (__main__.BundleTests.test_missing_extension) ... ok
+test_missing_extension_manifest (__main__.BundleTests.test_missing_extension_manifest) ... ok
+test_missing_host_manifest (__main__.BundleTests.test_missing_host_manifest) ... ok
+test_path_executable (__main__.BundleTests.test_path_executable) ... ok
+test_unresolved_group (__main__.BundleTests.test_unresolved_group) ... ok
+test_unresolved_principal (__main__.BundleTests.test_unresolved_principal) ... ok
+test_valid (__main__.BundleTests.test_valid) ... ok
+test_version (__main__.BundleTests.test_version) ... ok
+test_entitlements_and_versions (__main__.WiringTests.test_entitlements_and_versions) ... ok
+test_extension_reasons (__main__.WiringTests.test_extension_reasons) ... ok
+test_regression_plan_preserves_history (__main__.WiringTests.test_regression_plan_preserves_history) ... ok
+test_source_target_wiring (__main__.WiringTests.test_source_target_wiring) ... ok
+test_workflow_shards_and_build_gate (__main__.WiringTests.test_workflow_shards_and_build_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.053s
+
+OK
+Production Swift parse: 25 files passed

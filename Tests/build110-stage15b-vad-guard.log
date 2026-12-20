@@ -1,0 +1,7 @@
+LinguaBridge/LiveProtocol.swift:5:8: error: The iOS application target must link the pinned VoiceActivityDetector package.
+   3 | import VoiceActivityDetector
+   4 | #elseif LINGUABRIDGE_REQUIRE_VAD
+   5 | #error("The iOS application target must link the pinned VoiceActivityDetector package.")
+     |        `- error: The iOS application target must link the pinned VoiceActivityDetector package.
+   6 | #endif
+   7 | 
