@@ -323,4 +323,26 @@ class BuildFreshnessTests(unittest.TestCase):
                     r=subprocess.run(['bash',str(ROOT/'Scripts/build-ios.sh'),str(out)],env=env,capture_output=True,text=True,timeout=60)
                     self.assertEqual(r.returncode,2); self.assertIn('fresh output directory',r.stderr)
                     self.assertNotIn('UNEXPECTED_TOOL_CALL',r.stdout+r.stderr); self.assertTrue((out/relative).exists())
+    def test_build_evidence_only_output_claimed(self):
+        # CI pre-seeds build-evidence.json into the output directory before
+        # build-ios.sh runs. That single file must pass the fresh-directory
+        # claim (the script then proceeds to the fake xcodebuild, which exits
+        # 99) and must survive byte-for-byte; any additional stale content
+        # alongside it still rejects the directory with exit 2.
+        with tempfile.TemporaryDirectory() as tmp:
+            base=pathlib.Path(tmp); bindir=base/'bin'; bindir.mkdir()
+            for name in ['xcodebuild','xcrun']:
+                fake=bindir/name; fake.write_text('#!/bin/sh\necho UNEXPECTED_TOOL_CALL\nexit 99\n'); fake.chmod(0o755)
+            env=dict(os.environ,PATH=str(bindir)+os.pathsep+os.environ.get('PATH',''))
+            evidence='{"git_head": "fixture", "git_dirty": false}\n'
+            out=base/'evidence-only'; out.mkdir(); (out/'build-evidence.json').write_text(evidence)
+            r=subprocess.run(['bash',str(ROOT/'Scripts/build-ios.sh'),str(out)],env=env,capture_output=True,text=True,timeout=60)
+            self.assertEqual(r.returncode,99); self.assertIn('UNEXPECTED_TOOL_CALL',r.stdout+r.stderr)
+            self.assertNotIn('fresh output directory',r.stderr); self.assertTrue((out/'.build-claimed').exists())
+            self.assertEqual((out/'build-evidence.json').read_text(),evidence)
+            mixed=base/'evidence-plus-stale'; mixed.mkdir(); (mixed/'build-evidence.json').write_text(evidence); (mixed/'derived-device').mkdir()
+            r=subprocess.run(['bash',str(ROOT/'Scripts/build-ios.sh'),str(mixed)],env=env,capture_output=True,text=True,timeout=60)
+            self.assertEqual(r.returncode,2); self.assertIn('fresh output directory',r.stderr)
+            self.assertNotIn('UNEXPECTED_TOOL_CALL',r.stdout+r.stderr)
+            self.assertEqual((mixed/'build-evidence.json').read_text(),evidence)
 if __name__=='__main__': unittest.main(verbosity=2)

@@ -14,9 +14,18 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 # Reject any existing content, including partial package/Payload, derived data,
 # hidden files and aborted prior builds. Claim the empty directory exclusively.
+# Single exception: CI pre-seeds build-evidence.json into the output directory
+# before invoking this script, binding the artifacts to the exact source tree
+# that produced them. That one regular file is part of this run's inputs, not
+# a stale artifact, so it does not count as mixing old and new output; it is
+# preserved untouched (this script never writes or deletes it). Anything else
+# alongside it still rejects the directory.
 shopt -s nullglob dotglob
 entries=("$out"/*)
 shopt -u nullglob dotglob
+if (( ${#entries[@]} == 1 )) && [[ "${entries[0]}" == "$out/build-evidence.json" && -f "${entries[0]}" && ! -L "${entries[0]}" ]]; then
+  entries=()
+fi
 if (( ${#entries[@]} > 0 )) || ! (set -o noclobber; : > "$out/.build-claimed"); then
   echo 'ERROR: Choose a fresh output directory to avoid mixing old and new artifacts.' >&2
   exit 2
