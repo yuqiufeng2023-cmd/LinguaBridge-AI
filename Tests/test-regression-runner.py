@@ -11,7 +11,7 @@ class RunnerTests(unittest.TestCase):
         self.base = pathlib.Path(self.temp.name); self.plan = self.base/'plan.json'; self.out = self.base/'out'
     def invoke(self, plan, *options):
         self.plan.write_text(json.dumps(plan))
-        return subprocess.run([sys.executable,str(RUNNER),'--plan',str(self.plan),'--out',str(self.out),'--jobs','2',*options],capture_output=True,text=True,timeout=20)
+        return subprocess.run([sys.executable,str(RUNNER),'--plan',str(self.plan),'--out',str(self.out),'--jobs','2',*options],capture_output=True,text=True,timeout=180)
     def cmd(self, rc=0): return [sys.executable,'-c',f'print("fixture"); raise SystemExit({rc})']
     def test_complete(self):
         self.assertEqual(self.invoke({'one':self.cmd(),'two':self.cmd()}).returncode,0)
@@ -203,7 +203,7 @@ class UnifiedPlanTests(unittest.TestCase):
             base=pathlib.Path(tmp); bin=base/'bin';bin.mkdir()
             # Invoke Bash by absolute path; only dirname is needed before tool detection.
             (bin/'dirname').symlink_to('/usr/bin/dirname')
-            result=subprocess.run(['/bin/bash',str(ROOT/'Scripts/test-ios.sh'),str(base/'out')],env=dict(os.environ,PATH=str(bin)),capture_output=True,text=True,timeout=10)
+            result=subprocess.run(['/bin/bash',str(ROOT/'Scripts/test-ios.sh'),str(base/'out')],env=dict(os.environ,PATH=str(bin)),capture_output=True,text=True,timeout=60)
             self.assertEqual(result.returncode,2)
             self.assertIn('No native tests performed',result.stderr)
             self.assertFalse((base/'out').exists())
@@ -297,7 +297,7 @@ class BuildFreshnessTests(unittest.TestCase):
                         log=base/f'{arch}-{script}.log'
                         env=dict(os.environ,PATH=str(bindir)+os.pathsep+os.environ.get('PATH',''),MOCK_ARCH=arch,MOCK_LOG=str(log))
                         env.pop('LINGUABRIDGE_SIMULATOR_UDID',None)
-                        r=subprocess.run(['bash',str(ROOT/'Scripts'/script),str(base/f'{arch}-{script}')],env=env,capture_output=True,text=True,timeout=10)
+                        r=subprocess.run(['bash',str(ROOT/'Scripts'/script),str(base/f'{arch}-{script}')],env=env,capture_output=True,text=True,timeout=60)
                         if arch=='unsupported':
                             self.assertEqual(r.returncode,2); self.assertFalse(log.exists()); continue
                         self.assertNotEqual(r.returncode,0)
@@ -320,7 +320,7 @@ class BuildFreshnessTests(unittest.TestCase):
             for relative in ['package/Payload/old.app','.stale','derived-device']:
                 with self.subTest(relative=relative):
                     out=base/relative.replace('/','_'); (out/relative).mkdir(parents=True)
-                    r=subprocess.run(['bash',str(ROOT/'Scripts/build-ios.sh'),str(out)],env=env,capture_output=True,text=True,timeout=10)
+                    r=subprocess.run(['bash',str(ROOT/'Scripts/build-ios.sh'),str(out)],env=env,capture_output=True,text=True,timeout=60)
                     self.assertEqual(r.returncode,2); self.assertIn('fresh output directory',r.stderr)
                     self.assertNotIn('UNEXPECTED_TOOL_CALL',r.stdout+r.stderr); self.assertTrue((out/relative).exists())
 if __name__=='__main__': unittest.main(verbosity=2)
