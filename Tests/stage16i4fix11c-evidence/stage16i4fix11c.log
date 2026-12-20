@@ -1,0 +1,2 @@
+PASS 23 assertions: independent media import admission, cancellation/timeout, real private copy lifetime, audio ownership, late result
+PASS 10 source integration checks (not native runtime)

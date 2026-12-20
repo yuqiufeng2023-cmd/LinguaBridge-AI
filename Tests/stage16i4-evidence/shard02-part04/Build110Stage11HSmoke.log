@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage11HSmoke.swift']
+PASS Stage 11H: 360 eligibility combinations, 20,001 timestamp inputs, nonfinite guards, 20,000 miss/seek/fresh/fallback/evidence cycles, irreversible fallback
+
+RESULT {"name": "Build110Stage11HSmoke", "status": "passed", "seconds": 6.22}

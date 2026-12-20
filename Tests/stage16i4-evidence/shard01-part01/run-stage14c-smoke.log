@@ -1,0 +1,6 @@
+['bash', 'Tests/run-stage14c-smoke.sh']
+PASS 6006 jitter and budget boundary checks; invalid jitter and unsafe failures rejected
+PASS controller: single marker per outage, confirmed captions, cancellation, no replay warning
+PASS delayed wake: exhausted budget stops before new audio or socket
+
+RESULT {"name": "run-stage14c-smoke", "status": "passed", "seconds": 17.61}

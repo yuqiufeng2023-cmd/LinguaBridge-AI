@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9LSmoke.swift']
+PASS 9L: 10000 one-shot transitions, real mailbox overwrite after long suspension, orientation, conflicts, clear, dual clocks, segment and permission
+
+RESULT {"name": "Build110Stage9LSmoke", "status": "passed", "seconds": 4.75}

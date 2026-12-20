@@ -1,0 +1,1 @@
+Baseline Fix11B: both file/photo import paths acquire the process-wide MediaWorkerGate and release only when their original task returns. Neither has a separate bounded reply wait. A native provider that does not return can keep the gate occupied. This is a source finding; not a native iOS hang reproduction.

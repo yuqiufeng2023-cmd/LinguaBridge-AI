@@ -1,0 +1,6 @@
+rejected: dataCorrupted(Swift.DecodingError.Context(codingPath: [], debugDescription: "The given data was not valid JSON.", underlyingError: nil))
+PASS malformed canonical does not fall back or destroy legacy
+rejected: AppError(message: "备份模型收藏无效", recovery: config_recovery_16i4e.TranslationRecovery.singleFailure)
+PASS semantically invalid canonical is preserved
+PASS valid canonical preferred without legacy mutation
+PASS invalid new configuration rejected before credential callback

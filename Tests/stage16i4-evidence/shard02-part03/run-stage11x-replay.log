@@ -1,0 +1,11 @@
+['bash', 'Tests/run-stage11x-replay.sh']
+PASS 11X actual handler mock replay: ordinary
+PASS 11X actual handler mock replay: dynamic
+PASS 11X actual handler mock replay: cloud
+PASS 11X actual handler mock replay: accurate
+PASS 11X actual handler mock replay: dynamicAccurate
+PASS 11X actual handler mock replay: fixture
+PASS 11X actual handler mock replay: status
+PASS 11X actual handler mock replay: frame
+
+RESULT {"name": "run-stage11x-replay", "status": "passed", "seconds": 5.99}

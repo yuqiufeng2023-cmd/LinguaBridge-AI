@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage11ISmoke.swift']
+PASS Stage 11I: 20,000 bounded exact-raster skip/force-OCR/change/epoch/freshness cycles, invalid dimensions, byte count and clock boundaries
+
+RESULT {"name": "Build110Stage11ISmoke", "status": "passed", "seconds": 6.46}

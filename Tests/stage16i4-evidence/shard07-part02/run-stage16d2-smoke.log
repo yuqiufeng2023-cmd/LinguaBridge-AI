@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16d2-smoke.sh']
+Stage16D2 heartbeat policy: 4023 assertions passed (synthetic monotonic time; no network)
+
+RESULT {"name": "run-stage16d2-smoke", "status": "passed", "seconds": 8.56}

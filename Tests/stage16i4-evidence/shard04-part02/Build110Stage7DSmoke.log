@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage7DSmoke.swift']
+Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS
+
+RESULT {"name": "Build110Stage7DSmoke", "status": "passed", "seconds": 2.44}

@@ -1,0 +1,3 @@
+rejected: AppError(message: "备份模型收藏无效", recovery: main.TranslationRecovery.singleFailure)
+rejected=true, legacyRemoved=true, intermediateFilesCreated=true, canonicalAbsent=true, orphanRetained=true
+CONFIRMED: all legacy defaults are migrated before aggregate semantic validation; original values remain in intermediate JSON files, not a canonical snapshot.

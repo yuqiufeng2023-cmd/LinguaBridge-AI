@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9VSmoke.swift']
+PASS Stage 9V: 20000 fixture transitions, duplicate and feedback rejection, mode isolation, actual mailbox enum only, blank/stale/expired cue clearing
+
+RESULT {"name": "Build110Stage9VSmoke", "status": "passed", "seconds": 5.15}

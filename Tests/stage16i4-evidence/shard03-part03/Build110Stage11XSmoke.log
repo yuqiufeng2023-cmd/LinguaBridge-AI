@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', '-warnings-as-errors', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11XSmoke.swift']
+PASS cadence 0.5 -> 0.375, 209 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+PASS cadence 1.0 -> 0.75, 105 attempts / 10000 callbacks, cooldown, blank/error/reset, duplicate/invalid/paused
+
+RESULT {"name": "Build110Stage11XSmoke", "status": "passed", "seconds": 4.31}

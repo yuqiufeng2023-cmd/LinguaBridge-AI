@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8QSmoke.swift']
+PASS Stage 8Q: exact automatic resume context, scope/seek invalidation, played-only bounded anchor, cache reuse, 7201 simulated 24h windows with native completion vs manual pause boundaries
+
+RESULT {"name": "Build110Stage8QSmoke", "status": "passed", "seconds": 2.79}

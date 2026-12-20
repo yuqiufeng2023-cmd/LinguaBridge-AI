@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage4Smoke.swift']
+PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs
+
+RESULT {"name": "Build110Stage4Smoke", "status": "passed", "seconds": 2.95}

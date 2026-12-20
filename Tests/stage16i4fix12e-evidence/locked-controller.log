@@ -1,0 +1,27 @@
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS Stage 8V: media reset cancels pending reconnect, retains captions and does not release unrelated owner (mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: first translated preview publishes immediately; repeat is ignored and later changes coalesce
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS 10E controller: marked suspect candidate, retained source and history, context reset, subsequent normal context and no additional requests
+PASS 10F controller: count/address/ID advisory, history retention, context isolation, accepted words and five calls for five segments
+PASS 10G controller: measurement, polarity and time advisory; context recovery and four calls for four segments
+PASS 10H controller: spoken decimal warning and recovery; three calls for three segments; request contains frozen glossary and scene
+PASS 10I controller: five requests for five segments, two-pair context and spoken instruction, warning breaks chain, exact fragment retained
+PASS 10J controller: incomplete target label retained with localized advisory, context reset, recovery and four calls for four segments
+PASS 10K controller: proper-name advisory, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 10L controller: semantic warning, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 13A controller: appointment reversal advisory, repeated speech retained, bad context excluded, next valid pair restored, no extra requests
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS 12D: timeout retains worker until exit; repeated expiry idempotent; stale queued segment skipped; repeated genuine speech retained; drain limit and cross-controller restart gate
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow

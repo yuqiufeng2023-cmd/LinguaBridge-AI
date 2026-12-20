@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage9RSmoke.swift']
+PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep
+
+RESULT {"name": "Build110Stage9RSmoke", "status": "passed", "seconds": 6.36}

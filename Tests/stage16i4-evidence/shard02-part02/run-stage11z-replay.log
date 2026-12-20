@@ -1,0 +1,7 @@
+['bash', 'Tests/run-stage11z-replay.sh']
+PASS 11Z handler/mock Vision: line reflow, expansion rejection, recovery, semantic change: ordinary
+PASS 11Z handler/mock Vision: line reflow, expansion rejection, recovery, semantic change: dynamic
+PASS 11Z handler/mock Vision: line reflow, expansion rejection, recovery, semantic change: cloud
+PASS 11Z handler/mock Vision: line reflow, expansion rejection, recovery, semantic change: accurate
+
+RESULT {"name": "run-stage11z-replay", "status": "passed", "seconds": 6.14}

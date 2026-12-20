@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9ZSmoke.swift']
+PASS Stage 9Z: 20000 simulated cues (18944 cache hits, 1056 misses), exact matching, new cue identity, LRU/TTL/run isolation, pause cleanup, monotonic rate admission, stale completion protection
+
+RESULT {"name": "Build110Stage9ZSmoke", "status": "passed", "seconds": 4.65}

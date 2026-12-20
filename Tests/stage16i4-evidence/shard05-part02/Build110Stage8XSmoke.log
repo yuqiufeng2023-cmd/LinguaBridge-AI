@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8XSmoke.swift']
+PASS Stage 8X: cancellation drain across root/child, stale/duplicate releases, 10000 mixed release cycles
+
+RESULT {"name": "Build110Stage8XSmoke", "status": "passed", "seconds": 3.26}

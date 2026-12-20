@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e3-smoke.sh']
+PASS Stage 16E3: 12000 style transition and raster invalidation assertions
+PASS 10 source integration checks (not native runtime)
+
+RESULT {"name": "run-stage16e3-smoke", "status": "passed", "seconds": 5.75}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage8NSmoke.swift']
+PASS Stage 8N: 64 start predicate combinations, 16 callback combinations, deadline boundaries, invalid clocks and four background policies
+
+RESULT {"name": "Build110Stage8NSmoke", "status": "passed", "seconds": 4.92}

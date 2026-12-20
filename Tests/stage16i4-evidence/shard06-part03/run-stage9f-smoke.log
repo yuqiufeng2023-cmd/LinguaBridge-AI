@@ -1,0 +1,6 @@
+['bash', 'Tests/run-stage9f-smoke.sh']
+PASS Stage 9F: extracted worker closures, 8 pack/operation combinations, duplicate callbacks and stale response (mock UI/session)
+PASS Stage 11C: 6 unconfirmed postconditions, fresh probe, shared preparation/translation capacity, 2000 rejected preparations during cancelled native drain
+PASS Stage 9F: Apple job identity, no original text in install job, duplicate guard, 2000 saturation attempts with cancellation-ignoring operations, deadline checks, stale response rejection, 10000 mixed completions
+
+RESULT {"name": "run-stage9f-smoke", "status": "passed", "seconds": 1.93}

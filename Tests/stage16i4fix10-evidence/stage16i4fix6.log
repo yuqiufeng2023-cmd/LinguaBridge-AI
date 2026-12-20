@@ -1,0 +1,2 @@
+PASS Fix6 261 assertions (portable callbacks and simulated native ownership)
+PASS 12 source integration checks (not native runtime)

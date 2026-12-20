@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage11u-replay.sh']
+PASS 11U mock ReplayKit: real handler and mailbox, 10 cases, BGRA/NV12, unknown/oversize fallback, duplicate PTS, one skip, pixel change, lock/Vision failure, pause, feedback and revocation
+
+RESULT {"name": "run-stage11u-replay", "status": "passed", "seconds": 6.5}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage8ISmoke.swift']
+PASS: Stage 8I explicit one-shot native authorization, pending capture stop, fixed deadline, foreground/capture/clock revocation, 10000 repeated close cycles
+
+RESULT {"name": "Build110Stage8ISmoke", "status": "passed", "seconds": 6.32}

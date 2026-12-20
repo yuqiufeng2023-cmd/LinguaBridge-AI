@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e7-smoke.sh']
+PASS 3600 native probe lifecycle assertions (portable)
+PASS 12 integration checks (not native runtime)
+
+RESULT {"name": "run-stage16e7-smoke", "status": "passed", "seconds": 10.49}

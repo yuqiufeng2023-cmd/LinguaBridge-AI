@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage14b-smoke.sh']
+PASS Stage14B 60,000 equal-capacity callbacks: one scratch allocation, valid lengths reset, copied output independent
+PASS Stage14B 1,000 varying capacities, exact cap, oversized bypass, zero size, allocation failure and generation teardown
+
+RESULT {"name": "run-stage14b-smoke", "status": "passed", "seconds": 10.98}

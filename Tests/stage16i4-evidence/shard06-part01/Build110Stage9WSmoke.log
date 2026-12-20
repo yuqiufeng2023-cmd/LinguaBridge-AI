@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9WSmoke.swift']
+PASS Stage 9W: 20000 simulated latest-only transitions, cancellation ownership, same-cue revocation, strict stable source & target, dynamic-only real mailbox, digest lease, watchdog & cleanup
+
+RESULT {"name": "Build110Stage9WSmoke", "status": "passed", "seconds": 6.21}

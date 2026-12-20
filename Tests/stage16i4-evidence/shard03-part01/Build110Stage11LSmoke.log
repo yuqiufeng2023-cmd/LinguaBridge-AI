@@ -1,0 +1,8 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11LSmoke.swift']
+PASS theme whiteOnBlack: contrast 21.00:1
+PASS theme yellowOnBlack: contrast 16.50:1
+PASS theme blackOnWhite: contrast 18.88:1
+PASS theme whiteOnNavy: contrast 15.53:1
+PASS Stage 11L: 20,000 preference/geometry/cache-policy cases, 20 defaults combinations, invalid defaults, reopen/reset, four contrast pairs
+
+RESULT {"name": "Build110Stage11LSmoke", "status": "passed", "seconds": 4.56}

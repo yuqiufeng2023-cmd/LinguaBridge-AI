@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage9DSmoke.swift']
+PASS Stage 9D: 10000 dual-child ownership cycles, 20000 live caption authorization/freshness cases
+
+RESULT {"name": "Build110Stage9DSmoke", "status": "passed", "seconds": 8.27}

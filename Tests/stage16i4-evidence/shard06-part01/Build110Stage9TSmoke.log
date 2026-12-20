@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage9TSmoke.swift']
+PASS Stage 9T: 20000 lifecycle/selection cycles; memory/background revocation, dismissal, inactive callback, single-use acceptance
+
+RESULT {"name": "Build110Stage9TSmoke", "status": "passed", "seconds": 6.17}

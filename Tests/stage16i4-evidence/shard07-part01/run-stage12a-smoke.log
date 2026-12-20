@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage12a-smoke.sh']
+PASS Stage 12A: 20000 modeled operations, byte/count caps, replacement, expiry, run/clock isolation, memory-warning gate and rate retention; random byte evictions 2529
+
+RESULT {"name": "run-stage12a-smoke", "status": "passed", "seconds": 30.09}

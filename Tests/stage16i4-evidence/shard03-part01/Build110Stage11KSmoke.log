@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11KSmoke.swift']
+PASS Stage 11K: 100 render-size hints, 20,000 bounded layout selections, UTF-8 budget, font extremes, overflow and cache image invalidation
+
+RESULT {"name": "Build110Stage11KSmoke", "status": "passed", "seconds": 4.71}

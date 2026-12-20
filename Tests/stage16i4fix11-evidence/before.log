@@ -1,0 +1,56 @@
+smoke/Build110Stage16I4Fix11Smoke.swift:20: Fatal error: unexpected success: symlink to valid file
+
+*** Signal 4: Backtracing from 0x7f08f6886788... done ***
+
+*** Program crashed: Illegal instruction at 0x00007f08f6886788 ***
+
+Platform: x86_64 Linux (Debian GNU/Linux 13 (trixie))
+
+Thread 0 "smoke" crashed:
+
+  0      0x00007f08f6886788 _assertionFailure(_:_:file:line:flags:) + 264 in libswiftCore.so
+  1 [ra] 0x00005638a529c4b8 rejects #1 (_:_:) in static Build110Stage16I4Fix11Smoke.main() + 439 in smoke
+  2 [ra] 0x00005638a529e3af static Build110Stage16I4Fix11Smoke.main() + 2590 in smoke
+  3 [ra] 0x00005638a529d76f static Build110Stage16I4Fix11Smoke.$main() + 14 in smoke
+  4 [ra] 0x00005638a52a1aa6 main + 21 in smoke
+...
+
+
+Registers:
+
+rax 0x0000000200000003  8589934595
+rdx 0x0000000000000002  2
+rcx 0xfffffffe00000000  18446744065119617024
+rbx 0x0000000000000003  3
+rsi 0x00005638d7784f78  03 00 00 00 00 00 00 00 40 00 00 00 00 00 00 00  ········@·······
+rdi 0x0000000000000001  1
+rbp 0x00007fffc164a440  40 a5 64 c1 ff 7f 00 00 b8 c4 29 a5 38 56 00 00  @¥dÁÿ···¸Ä)¥8V··
+rsp 0x00007fffc164a3d0  d0 41 78 d7 38 56 00 00 00 00 00 00 00 00 00 00  ÐAx×8V··········
+ r8 0x0000000000000040  64
+ r9 0x0000000000000029  41
+r10 0x0000000000000000  0
+r11 0x0000000000000000  0
+r12 0x0000000000000000  0
+r13 0x00007fffc164a4d0  29 00 00 00 00 00 00 f0 70 4f 78 d7 38 56 00 00  )······ðpOx×8V··
+r14 0x00007f08f6d1b037  00 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ················
+r15 0x00005638a52bc7a3  a5 38 56 00 00 00 00 00 00 00 00 00 00 00 04 00  ¥8V·············
+rip 0x00007f08f6886788  0f 0b 48 8d 35 7f 0c fb ff 48 8d 55 a0 45 31 e4  ··H·5··ûÿH·U E1ä
+
+rflags 0x0000000000010202  
+
+cs 0x0033  fs 0x0000  gs 0x0000
+
+
+Images (50 omitted):
+
+0x00005638a51d0000–0x00005638a52a1ad1 4619a85114ddecadb0ee050fa7a83291a47e06e7 smoke           /tmp/tmp.ioWsaThy8I/smoke
+0x00007f08f65a4000–0x00007f08f6b551e8 fd1782c519b557fc55329e9a457a811e94945645 libswiftCore.so /usr/local/swift/usr/lib/swift/linux/libswiftCore.so
+
+Backtrace took 0.03s
+
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+  File "/usr/lib/python3.13/subprocess.py", line 577, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/tmp/tmp.ioWsaThy8I/smoke']' died with <Signals.SIGILL: 4>.

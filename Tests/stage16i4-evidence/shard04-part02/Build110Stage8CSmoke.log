@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage8CSmoke.swift']
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+
+RESULT {"name": "Build110Stage8CSmoke", "status": "passed", "seconds": 11.39}

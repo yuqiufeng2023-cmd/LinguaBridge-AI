@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16g3-smoke.sh']
+PASS Stage16G3: 93 production media offline policy assertions
+PASS 14 source integration checks (not native UI execution)
+
+RESULT {"name": "run-stage16g3-smoke", "status": "passed", "seconds": 4.71}

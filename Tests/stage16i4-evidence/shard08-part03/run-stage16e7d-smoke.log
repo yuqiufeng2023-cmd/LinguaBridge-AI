@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e7d-smoke.sh']
+PASS 2416 continuous translation assertions
+PASS 13 source integration checks (not native runtime)
+
+RESULT {"name": "run-stage16e7d-smoke", "status": "passed", "seconds": 9.61}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage11GSmoke.swift']
+PASS Stage 11G: five independent preference keys, three language modes, isolated UserDefaults reopen/reset, unknown values, 20,001 style inputs and nonfinite numbers
+
+RESULT {"name": "Build110Stage11GSmoke", "status": "passed", "seconds": 7.91}

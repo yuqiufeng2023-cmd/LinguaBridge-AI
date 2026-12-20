@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11RSmoke.swift']
+PASS Stage 11R: 1740 complete and 660 abbreviated plans (2400 total); 240-character dynamic cue, 120-character safe page, Unicode, marker, cache and cue identity
+
+RESULT {"name": "Build110Stage11RSmoke", "status": "passed", "seconds": 5.55}

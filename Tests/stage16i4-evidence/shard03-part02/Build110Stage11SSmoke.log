@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11SSmoke.swift']
+PASS Stage 11S: 240,000 timeout/generation decisions, 20,000 publication checks, exact drain cutoff, 2,000 replacement/exit scenarios
+
+RESULT {"name": "Build110Stage11SSmoke", "status": "passed", "seconds": 9.93}

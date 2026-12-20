@@ -1,0 +1,6 @@
+['bash', 'Tests/run-apple-feature-bridge-smoke.sh']
+PASS Stage 8S: exact production pack probe gate: timeout, cancellation, saturation, ignored cancellation, late response rejection, recovery
+PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+
+RESULT {"name": "run-apple-feature-bridge-smoke", "status": "passed", "seconds": 2.18}

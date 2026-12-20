@@ -1,0 +1,7 @@
+['bash', 'Tests/run-stage11y-replay.sh']
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: ordinary
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: dynamic
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: cloud
+PASS 11Y handler/mock Vision: apostrophe alternation, question boundary, feedback, two-frame recovery: accurate
+
+RESULT {"name": "run-stage11y-replay", "status": "passed", "seconds": 6.24}

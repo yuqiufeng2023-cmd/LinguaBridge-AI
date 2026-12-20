@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16c2-smoke.sh']
+Stage16C2: 36 assertions passed (real file I/O, simulated Keychain outcomes, history capacity and invalid migration)
+
+RESULT {"name": "run-stage16c2-smoke", "status": "passed", "seconds": 7.0}

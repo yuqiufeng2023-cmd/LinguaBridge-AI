@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e7f-smoke.sh']
+PASS 8405 background policy and live gate assertions
+PASS 27 source and plist integration checks (not native runtime)
+
+RESULT {"name": "run-stage16e7f-smoke", "status": "passed", "seconds": 8.9}

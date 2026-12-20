@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage11FSmoke.swift']
+PASS Stage 11F: 20,001 cadence inputs, invalid clocks, pause/recovery/stable cadence, 20,000 two-frame and seek isolation cycles
+
+RESULT {"name": "Build110Stage11FSmoke", "status": "passed", "seconds": 7.78}

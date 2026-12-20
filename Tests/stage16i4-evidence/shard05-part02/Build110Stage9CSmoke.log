@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9CSmoke.swift']
+PASS Stage 9C: 2000 lease/refresh/revoke cycles, owner isolation, expiry, malformed digests, session cleanup, diagnostic rejection, canonical key parity
+
+RESULT {"name": "Build110Stage9CSmoke", "status": "passed", "seconds": 15.34}

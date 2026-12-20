@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage8JSmoke.swift']
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+
+RESULT {"name": "Build110Stage8JSmoke", "status": "passed", "seconds": 4.6}

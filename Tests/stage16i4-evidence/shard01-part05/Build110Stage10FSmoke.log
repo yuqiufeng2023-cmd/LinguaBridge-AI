@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10FSmoke.swift']
+PASS 10F: 47 fixture pairs / 188 bidirectional simplified/traditional checks; preview, bounds and abstention
+
+RESULT {"name": "Build110Stage10FSmoke", "status": "passed", "seconds": 8.93}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9OSmoke.swift']
+PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build
+
+RESULT {"name": "Build110Stage9OSmoke", "status": "passed", "seconds": 4.51}

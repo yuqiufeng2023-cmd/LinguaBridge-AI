@@ -1,0 +1,54 @@
+diff --git a/mnt/data/stage16i4fix12d_work/LinguaBridge/API.swift b/LinguaBridge/API.swift
+index 2876c6a..7cd02e2 100644
+--- a/mnt/data/stage16i4fix12d_work/LinguaBridge/API.swift
++++ b/LinguaBridge/API.swift
+@@ -569,7 +569,8 @@ enum TranslationRecovery: Equatable {
+     let host = provider.flatMap { TranslationAPI.endpoint($0)?.host?.lowercased() }
+     let claude = provider?.mode == .claude && host == "api.anthropic.com"
+     let gemini = provider?.mode == .gemini && host == "generativelanguage.googleapis.com"
+-    let shouldRetry = response?.value(forHTTPHeaderField: "x-should-retry")?.lowercased()
++    let shouldRetry = response?.value(forHTTPHeaderField: "x-should-retry")?
++      .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+     let explicitRate = code == "rate_limit_exceeded" || code == "slow_down" ||
+       (claude && type == "rate_limit_error" && details == "ramp_limit_exceeded")
+     var recovery = http(status, rateLimited: explicitRate)
+@@ -578,14 +579,34 @@ enum TranslationRecovery: Equatable {
+     if status == 429 && ((gemini && state == "resource_exhausted") || (claude && type == "rate_limit_error")) && !explicitRate {
+       recovery = .pause
+     }
+-    if recovery == .retry, shouldRetry == "false" { return .pause }
+-    // The existing first retry waits one second. A larger/ambiguous server delay
+-    // must pause rather than retry early or exceed the live segment deadline.
+-    if recovery == .retry, let header = response?.value(forHTTPHeaderField: "Retry-After") {
+-      guard let seconds = retryAfterSeconds(header, now: now), seconds <= 1 else { return .pause }
++    if recovery == .retry {
++      // A server veto (or malformed/conflicting veto) cannot authorize replay.
++      if let shouldRetry, shouldRetry != "true" { return .pause }
++      // The first retry waits one second. Honor BOTH delay hints when supplied;
++      // a short hint must never override a longer or ambiguous one.
++      if let header = response?.value(forHTTPHeaderField: "Retry-After") {
++        guard let seconds = retryAfterSeconds(header, now: now), seconds <= 1 else { return .pause }
++      }
++      if let header = response?.value(forHTTPHeaderField: "retry-after-ms") {
++        guard let milliseconds = retryAfterMilliseconds(header), milliseconds <= 1000 else { return .pause }
++      }
++      // HTTP status alone does not establish that a billable POST was rejected
++      // before processing. In particular a gateway may return an HTML 503
++      // after forwarding a request. Require a completed structured error with
++      // a nonempty machine-readable signal for our existing overload policy.
++      if status == 503 && !signals.contains(where: {
++        !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
++      }) { return .singleFailure }
+     }
+     return recovery
+   }
++  static func retryAfterMilliseconds(_ header: String) -> Int? {
++    let value = header.trimmingCharacters(in: .whitespacesAndNewlines)
++    // This nonstandard header is accepted conservatively as unsigned decimal
++    // milliseconds. Ambiguous values, fractions and overflow forbid replay.
++    guard !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
++    return Int(value)
++  }
+   static func retryAfterSeconds(_ header: String, now: Date) -> Double? {
+     let value = header.trimmingCharacters(in: .whitespacesAndNewlines)
+     if !value.isEmpty, value.utf8.allSatisfy({ (48...57).contains($0) }), let seconds = Int(value) {

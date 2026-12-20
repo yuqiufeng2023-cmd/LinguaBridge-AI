@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8TSmoke.swift']
+PASS Stage 8T: cancellation-retained gate, stale release, 10000 ownership cycles, UTF-8/item budgets and 7201 simulated window resets
+
+RESULT {"name": "Build110Stage8TSmoke", "status": "passed", "seconds": 2.69}

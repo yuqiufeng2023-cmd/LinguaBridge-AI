@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11TSmoke.swift']
+PASS Stage 11T: 691200 callbacks, 20000 fresh-frame scenarios, invalid/backward PTS, pause/reset, cooldown, 50000 cache hits and LRU eviction
+
+RESULT {"name": "Build110Stage11TSmoke", "status": "passed", "seconds": 10.18}

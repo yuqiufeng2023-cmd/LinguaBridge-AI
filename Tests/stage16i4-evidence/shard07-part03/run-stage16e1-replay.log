@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16e1-replay.sh']
+PASS Stage16E1 handler/mock Vision: 19 assertions (late frame and long pause)
+
+RESULT {"name": "run-stage16e1-replay", "status": "passed", "seconds": 4.68}

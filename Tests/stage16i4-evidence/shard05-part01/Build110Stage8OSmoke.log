@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8OSmoke.swift']
+PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback
+
+RESULT {"name": "Build110Stage8OSmoke", "status": "passed", "seconds": 6.78}

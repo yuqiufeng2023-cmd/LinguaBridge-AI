@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16f2-smoke.sh']
+PASS 123 Stage16F2 bounded photo file and raster assertions
+PASS 14 source integration checks (not native runtime)
+
+RESULT {"name": "run-stage16f2-smoke", "status": "passed", "seconds": 8.87}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage7CSmoke.swift']
+Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS
+
+RESULT {"name": "Build110Stage7CSmoke", "status": "passed", "seconds": 2.15}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage8MSmoke.swift']
+PASS Stage 8M: single-use ticket identity, full engine identity, missing provider, foreground and live approval, all six capture states
+
+RESULT {"name": "Build110Stage8MSmoke", "status": "passed", "seconds": 9.09}

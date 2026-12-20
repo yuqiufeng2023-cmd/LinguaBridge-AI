@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage9ASmoke.swift']
+PASS Stage 9A: 20000 updates, 1000 duplicate polls, CJK reflow, full-key/clipped matches, exact boundaries, expiry, reset and generation isolation
+
+RESULT {"name": "Build110Stage9ASmoke", "status": "passed", "seconds": 8.04}

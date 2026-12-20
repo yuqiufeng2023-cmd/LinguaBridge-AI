@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Stage11VMix.swift']
+PASS 11V mixed policy sweep: 357 cases, 133722 admitted, 90504 digest-bearing samples, 106026 OCR decisions
+
+RESULT {"name": "Stage11VMix", "status": "passed", "seconds": 3.91}

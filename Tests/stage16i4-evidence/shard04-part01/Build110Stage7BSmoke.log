@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage7BSmoke.swift']
+PASS: Stage 7B 3601 padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation
+
+RESULT {"name": "Build110Stage7BSmoke", "status": "passed", "seconds": 2.69}

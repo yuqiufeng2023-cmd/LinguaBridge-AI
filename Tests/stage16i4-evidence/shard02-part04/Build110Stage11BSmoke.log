@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage11BSmoke.swift']
+PASS Stage 11B: 20,000 rapid pause/resume and stale result cycles; 20,000 concurrent epoch accesses; two fresh observations after interruption
+
+RESULT {"name": "Build110Stage11BSmoke", "status": "passed", "seconds": 7.69}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage8ZSmoke.swift']
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+
+RESULT {"name": "Build110Stage8ZSmoke", "status": "passed", "seconds": 4.32}

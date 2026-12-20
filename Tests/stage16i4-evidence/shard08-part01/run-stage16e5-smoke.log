@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e5-smoke.sh']
+PASS 1093 scene capture policy assertions (portable; not UIKit runtime)
+PASS 13 source integration checks (not SwiftUI runtime)
+
+RESULT {"name": "run-stage16e5-smoke", "status": "passed", "seconds": 10.28}

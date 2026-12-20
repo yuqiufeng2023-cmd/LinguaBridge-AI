@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8SSmoke.swift']
+PASS Stage 8S: recognition scratch ownership, 500 create/cleanup cycles, stale root cleanup, sibling isolation and symlink rejection
+
+RESULT {"name": "Build110Stage8SSmoke", "status": "passed", "seconds": 3.1}

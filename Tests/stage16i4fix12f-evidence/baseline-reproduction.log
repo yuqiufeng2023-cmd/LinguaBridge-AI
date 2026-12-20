@@ -1,0 +1,4 @@
+Claude reported input: 50; expected 170
+Malformed text delta accepted; final result: Ciao
+Finite individual estimates can sum to 1.2000000000000582e+307
+PASS: overflow reproduced with two valid receipts

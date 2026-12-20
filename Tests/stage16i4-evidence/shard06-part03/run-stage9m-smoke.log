@@ -1,0 +1,7 @@
+['bash', 'Tests/run-stage9m-smoke.sh']
+PASS Stage 11C: real probe wiring, independent same-direction postcondition does not join older probe
+PASS Stage 9M: production direction wiring, reverse and script isolation, 16 subscribers per probe, independent cancellation, no installed-state cache
+PASS Stage 9M: staggered independent deadlines, finite join window, timely second response
+PASS Stage 9M: 500 complete-cancellation, occupied-slot, late-return and same-direction replacement cycles
+
+RESULT {"name": "run-stage9m-smoke", "status": "passed", "seconds": 2.32}

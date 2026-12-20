@@ -1,0 +1,2 @@
+PASS 95 assertions: real file journal recovery + bounded async provider fixture
+PASS 14 source integration checks (not native runtime)

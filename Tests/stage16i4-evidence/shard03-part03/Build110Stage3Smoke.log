@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage3Smoke.swift']
+PASS: private copy, byte equality, retained lifetime, cleanup, invalid input, 32 unique copies, original preservation
+
+RESULT {"name": "Build110Stage3Smoke", "status": "passed", "seconds": 2.2}

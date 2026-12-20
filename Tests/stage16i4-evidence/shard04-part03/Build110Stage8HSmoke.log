@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage8HSmoke.swift']
+PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates
+
+RESULT {"name": "Build110Stage8HSmoke", "status": "passed", "seconds": 9.49}

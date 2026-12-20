@@ -1,0 +1,36 @@
+Changed existing files:
+.github/workflows/build-ios.yml
+LinguaBridge/API.swift
+LinguaBridge/Backup.swift
+LinguaBridge/LinguaBridgeApp.swift
+LinguaBridge/PositionedTranslation.swift
+LinguaBridge/ScreenshotTools.swift
+LinguaBridge/Settings.swift
+NativeTests/ProductionModuleTests.swift
+README.md
+New files before manifest:
+Tests/Build110Stage16I4Fix10Smoke.swift
+Tests/review-build110-stage16i4fix10.md
+Tests/run-stage16i4fix10-smoke.sh
+Tests/stage16i4fix10-evidence/base-sha256.log
+Tests/stage16i4fix10-evidence/fix10.final.log
+Tests/stage16i4fix10-evidence/fix10.log
+Tests/stage16i4fix10-evidence/native-test-parse.log
+Tests/stage16i4fix10-evidence/parse.log
+Tests/stage16i4fix10-evidence/stage16f2.exit
+Tests/stage16i4fix10-evidence/stage16f2.log
+Tests/stage16i4fix10-evidence/stage16h2.exit
+Tests/stage16i4fix10-evidence/stage16h2.log
+Tests/stage16i4fix10-evidence/stage16i3.exit
+Tests/stage16i4fix10-evidence/stage16i3.log
+Tests/stage16i4fix10-evidence/stage16i4fix1.exit
+Tests/stage16i4fix10-evidence/stage16i4fix1.log
+Tests/stage16i4fix10-evidence/stage16i4fix3.exit
+Tests/stage16i4fix10-evidence/stage16i4fix3.log
+Tests/stage16i4fix10-evidence/stage16i4fix6.exit
+Tests/stage16i4fix10-evidence/stage16i4fix6.log
+Tests/stage16i4fix10-evidence/stage16i4fix8.exit
+Tests/stage16i4fix10-evidence/stage16i4fix8.log
+Tests/stage16i4fix10-evidence/stage16i4fix9.exit
+Tests/stage16i4fix10-evidence/stage16i4fix9.log
+Removed: none

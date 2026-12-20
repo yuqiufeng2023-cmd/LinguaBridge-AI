@@ -1,0 +1,2 @@
+error=true, empty=true, legacyRemoved=true, invalidFileCreated=true
+CONFIRMED: invalid legacy data is migrated before semantic validation; no receipt is displayed.

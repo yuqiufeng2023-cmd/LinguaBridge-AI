@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage6ESmoke.swift']
+PASS: marker variants, 1000 blocked overlay snapshots, normal OCR, late response rejection, raw mailbox marker defense, stop and late-write rejection
+
+RESULT {"name": "Build110Stage6ESmoke", "status": "passed", "seconds": 11.55}

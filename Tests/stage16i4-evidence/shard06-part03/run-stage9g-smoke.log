@@ -1,0 +1,7 @@
+['bash', 'Tests/run-stage9g-smoke.sh']
+PASS 9G: 10000 rollback/suspension budget cases, 30000 retry boundary checks and invalid time
+PASS 9G: 96 DNS cases, only the remaining slot of an opted-in reconnect before ready
+PASS 9G live controller with mocks: schedule/cancel, delayed restart denied, caption retention and owner release
+PASS 9G JSON + SSE fixtures: exact body limits, overflow sentinel, no partial replay, cancel, TLS, preflight offline and strict Retry-After
+
+RESULT {"name": "run-stage9g-smoke", "status": "passed", "seconds": 18.25}

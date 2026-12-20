@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10BSmoke.swift']
+PASS 10B: 100 consecutive short replies in one session, normal gate wins on resumed speech
+PASS 10B: 1000 short-reply sessions, 9000 frames; alignment, exact PCM/accounting, silence, click, nonadjacent windows, normal admission, manual stop and energy fallback
+
+RESULT {"name": "Build110Stage10BSmoke", "status": "passed", "seconds": 13.05}

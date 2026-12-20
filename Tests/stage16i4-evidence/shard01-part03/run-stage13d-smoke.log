@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage13d-smoke.sh']
+PASS 13D: 9 explicit topic markers, 11 non-markers, both directions, complete-pair boundaries, 6 local HTTP requests, unchanged non-spoken multipart behavior
+
+RESULT {"name": "run-stage13d-smoke", "status": "passed", "seconds": 8.25}

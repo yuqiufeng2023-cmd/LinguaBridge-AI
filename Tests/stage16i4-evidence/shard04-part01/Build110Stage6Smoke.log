@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'Tests/Build110Stage6Smoke.swift']
+PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed
+
+RESULT {"name": "Build110Stage6Smoke", "status": "passed", "seconds": 4.38}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', '-warnings-as-errors', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11YSmoke.swift']
+PASS 11Y: 6 equivalent, 17 distinct, 20,000 generated typography cases, bounds, cue/cache lifecycle
+
+RESULT {"name": "Build110Stage11YSmoke", "status": "passed", "seconds": 4.55}

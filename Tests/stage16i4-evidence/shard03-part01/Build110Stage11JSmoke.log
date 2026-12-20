@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11JSmoke.swift']
+PASS Stage 11J: 20,000 stable raster hits, cache release/change/retry, 20,000 fault-window and spaced recovery scenarios, invalid and rollback clocks
+
+RESULT {"name": "Build110Stage11JSmoke", "status": "passed", "seconds": 4.61}

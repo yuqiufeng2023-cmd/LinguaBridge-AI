@@ -1,0 +1,4 @@
+PASS stable file
+PASS truncation detected
+PASS growth detected
+REPRODUCED R03: same-length in-place rewrite between read chunks accepted as mixed snapshot

@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11NSmoke.swift']
+PASS Stage 11N mailbox: page digest replacement, expiry, owner revoke, overlay cannot authorize a source
+PASS Stage 11N: 20,000 simulated dynamic page plans (3521 multi, 16479 whole), exact current cue/page, no Latin-only pages, marker-first/exact OCR classification, 20,000 cached page refreshes
+
+RESULT {"name": "Build110Stage11NSmoke", "status": "passed", "seconds": 10.18}

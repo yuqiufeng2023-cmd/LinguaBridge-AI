@@ -1,0 +1,2 @@
+PASS 34 assertions: shared metadata admission, cancellation, recovery, confirmed playback checkpoints
+PASS 11 source integration checks (not native runtime)

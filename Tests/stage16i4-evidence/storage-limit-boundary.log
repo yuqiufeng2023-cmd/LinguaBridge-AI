@@ -1,0 +1,9 @@
+rejected: AppError(message: "旧版本配置超过大小限制", recovery: storage_limit_16i4d.TranslationRecovery.singleFailure)
+PASS oversized legacy preserved without canonical file
+PASS exact-limit migration
+rejected: AppError(message: "本地配置文件超过大小限制", recovery: storage_limit_16i4d.TranslationRecovery.singleFailure)
+PASS oversized canonical blocks legacy fallback
+rejected: AppError(message: "本地配置超过大小限制", recovery: storage_limit_16i4d.TranslationRecovery.singleFailure)
+PASS rejected write retains both copies
+rejected: Error Domain=NSCocoaErrorDomain Code=516 "A file with the same name already exists."UserInfo={NSFilePath=/tmp/76F8972C-7F03-4ABC-B0F5-D9590F34122D/blocked, NSUnderlyingError=Error Domain=NSPOSIXErrorDomain Code=17 "File exists", NSURL=file:///tmp/76F8972C-7F03-4ABC-B0F5-D9590F34122D/blocked}
+PASS directory creation failure preserves legacy

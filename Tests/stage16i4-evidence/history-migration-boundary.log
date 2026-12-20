@@ -1,0 +1,5 @@
+rejected: HistoryValidationError(message: "历史记录数量、标识或字段超过安全限制。")
+PASS invalid legacy retained, no canonical file created
+PASS valid migration preserves ID and star; removes legacy after write
+rejected: dataCorrupted(Swift.DecodingError.Context(codingPath: [], debugDescription: "The given data was not valid JSON.", underlyingError: nil))
+PASS corrupt canonical blocks fallback and preserves both copies

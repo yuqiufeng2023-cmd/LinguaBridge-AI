@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16b2-smoke.sh']
+PASS Stage16B2: 51 direct production API / fixture assertions
+
+RESULT {"name": "run-stage16b2-smoke", "status": "passed", "seconds": 4.54}

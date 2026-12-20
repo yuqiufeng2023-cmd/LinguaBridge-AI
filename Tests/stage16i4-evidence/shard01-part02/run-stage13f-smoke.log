@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage13f-smoke.sh']
+PASS 13F: 112 contrastive and equivalent comparisons, 144 unfinished/question abstentions, 32 complete punctuation checks
+
+RESULT {"name": "run-stage13f-smoke", "status": "passed", "seconds": 8.87}

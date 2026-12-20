@@ -1,0 +1,90 @@
+Swift/ErrorType.swift:254: Fatal error: Error raised at top level: smoke.AppError(message: "FAIL: completed native error is not abandonment", recovery: smoke.TranslationRecovery.singleFailure)
+
+*** Signal 4: Backtracing from 0x7f23e2916788... done ***
+
+*** Program crashed: Illegal instruction at 0x00007f23e2916788 ***
+
+Platform: x86_64 Linux (Debian GNU/Linux 13 (trixie))
+
+Thread 0 "smoke":
+
+  0      0x00007f23e10f8687 <unknown> in libc.so.6
+  1 [ra] 0x00007f23e237da39 _dispatch_sig_thread + 8 in libdispatch.so
+...
+
+Thread 1:
+
+  0  0x00007f23e11039ee <unknown> in libc.so.6
+...
+
+Thread 2:
+
+  0      0x00007f23e11039ee <unknown> in libc.so.6
+  1 [ra] 0x00007f23e237ce02 _dispatch_mgr_invoke + 129 in libdispatch.so
+  2 [ra] 0x00007f23e237cd6d _dispatch_mgr_thread + 108 in libdispatch.so
+  3 [ra] 0x00007f23e237fee5 _dispatch_worker_thread + 436 in libdispatch.so
+  4 [ra] 0x00007f23e10fbb7b <unknown> in libc.so.6
+...
+
+Thread 3:
+
+  0  0x00007f23e11039ee <unknown> in libc.so.6
+...
+
+Thread 4:
+
+  0  0x00007f23e11039ee <unknown> in libc.so.6
+...
+
+Thread 5 crashed:
+
+  0                  0x00007f23e2916788 _assertionFailure(_:_:file:line:flags:) + 264 in libswiftCore.so
+  1 [ra]             0x00007f23e2961c41 swift_errorInMain + 768 in libswiftCore.so
+  2 [ra] [system]    0x0000556b19f7d49e async_MainTQ0_ + 77 in smoke
+  3 [async] [thunk]  0x0000556b19f7d510 thunk for @escaping @convention(thin) @async () -> () in smoke
+  4 [async] [thunk]  0x0000556b19f7d610 partial apply for thunk for @escaping @convention(thin) @async () -> () in smoke
+  5 [async] [system] 0x00007f23e26045e0 completeTaskWithClosure(swift::AsyncContext*, swift::SwiftError*) in libswift_Concurrency.so
+...
+
+
+Registers:
+
+rax 0x0000000200000003  8589934595
+rdx 0x0000000000000002  2
+rcx 0xfffffffe00000000  18446744065119617024
+rbx 0x0000000000000003  3
+rsi 0x00007f23cc003588  03 00 00 00 00 00 00 00 b0 00 00 00 00 00 00 80  ········°·······
+rdi 0x0000000000000000  0
+rbp 0x00007f23d6ffc870  00 c9 ff d6 23 7f 00 00 41 1c 96 e2 23 7f 00 00  ·ÉÿÖ#···A··â#···
+rsp 0x00007f23d6ffc800  10 c8 ff d6 23 7f 00 00 5b d6 83 e2 23 7f 00 00  ·ÈÿÖ#···[Ö·â#···
+ r8 0x00000000000000b0  176
+ r9 0x0000000000000098  152
+r10 0x0000000000000000  0
+r11 0x0000000000000000  0
+r12 0x0000000000000098  152
+r13 0x00007f23d6ffc8c8  98 00 00 00 00 00 00 f0 80 35 00 cc 23 7f 00 00  ·······ð·5·Ì#···
+r14 0xf000000000000098  17293822569102704792
+r15 0x0000000000000000  0
+rip 0x00007f23e2916788  0f 0b 48 8d 35 7f 0c fb ff 48 8d 55 a0 45 31 e4  ··H·5··ûÿH·U E1ä
+
+rflags 0x0000000000010206  PF
+
+cs 0x0033  fs 0x0000  gs 0x0000
+
+
+Images (47 omitted):
+
+0x0000556b19ecb000–0x0000556b19f7e341 f7ca6da6e5ee663043665a1bc3745a948b2f76f1 smoke                   /tmp/tmp.yAPYxU1jCI/smoke
+0x00007f23e1069000–0x00007f23e11f38fd c495b62edadd6c356265942ec1282d98058a7b41 libc.so.6               /usr/lib/x86_64-linux-gnu/libc.so.6
+0x00007f23e234b000–0x00007f23e2393240 c6fa65ca766b6c0742ff462bbd97f5f9937651df libdispatch.so          /usr/local/swift/usr/lib/swift/linux/libdispatch.so
+0x00007f23e2591000–0x00007f23e2621080 493a5257250e4963477b8a6d418481e8db54e2c4 libswift_Concurrency.so /usr/local/swift/usr/lib/swift/linux/libswift_Concurrency.so
+0x00007f23e2634000–0x00007f23e2be51e8 fd1782c519b557fc55329e9a457a811e94945645 libswiftCore.so         /usr/local/swift/usr/lib/swift/linux/libswiftCore.so
+
+Backtrace took 0.03s
+
+Traceback (most recent call last):
+  File "<stdin>", line 2, in <module>
+  File "/usr/lib/python3.13/subprocess.py", line 577, in run
+    raise CalledProcessError(retcode, process.args,
+                             output=stdout, stderr=stderr)
+subprocess.CalledProcessError: Command '['/tmp/tmp.yAPYxU1jCI/smoke']' died with <Signals.SIGILL: 4>.

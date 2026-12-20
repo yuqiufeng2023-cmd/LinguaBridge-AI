@@ -1,0 +1,6 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/HistoryTools.swift', 'Tests/HistorySmoke.swift']
+PASS: failed deletion retains published records; successful deletion clears them
+PASS: batch order, stable ID retry deduplication and favorites preservation
+PASS: 12 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+
+RESULT {"name": "HistorySmoke", "status": "passed", "seconds": 1.09}

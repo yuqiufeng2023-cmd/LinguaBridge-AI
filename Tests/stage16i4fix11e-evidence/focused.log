@@ -1,0 +1,2 @@
+PASS 20000 assertions (1000 cycles of production subtitle gate)
+PASS 12 source integration checks (not native runtime)

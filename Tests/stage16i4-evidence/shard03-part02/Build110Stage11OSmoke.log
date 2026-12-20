@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11OSmoke.swift']
+PASS Stage 11O: 21600 capability assertions (12 language pairs, fast/accurate/unsupported paths, source-first, ordinary mode unchanged); 201 bounded target cases; legacy and feedback guards
+
+RESULT {"name": "Build110Stage11OSmoke", "status": "passed", "seconds": 4.5}

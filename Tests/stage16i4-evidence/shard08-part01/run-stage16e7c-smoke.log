@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e7c-smoke.sh']
+PASS 3615 native one-shot handoff assertions (portable)
+PASS 16 source integration checks (not native runtime)
+
+RESULT {"name": "run-stage16e7c-smoke", "status": "passed", "seconds": 9.89}

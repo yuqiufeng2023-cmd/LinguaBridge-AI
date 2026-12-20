@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11PSmoke.swift']
+PASS Stage 11P: 20,000 simulated monotonic deadline samples; exact cutoff, generation isolation, worker token replacement, 24-hour later request
+
+RESULT {"name": "Build110Stage11PSmoke", "status": "passed", "seconds": 4.01}

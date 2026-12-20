@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', '-warnings-as-errors', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11WSmoke.swift']
+PASS 11W bounded text: 20,000 Unicode/line-policy comparisons, exact budget, early stop, empty and missing candidates
+PASS 11W pixel plane: 11 rejected layouts before pointer access, valid partial rows unchanged
+
+RESULT {"name": "Build110Stage11WSmoke", "status": "passed", "seconds": 5.15}

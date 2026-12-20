@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage14a-smoke.sh']
+PASS Stage14A native dual caption bounds: 700 mixed Unicode iterations, giant grapheme, exact cap, clear suppression
+PASS Stage14A 60,000 simulated audio callbacks, 1,000 failure/drain checks and 8,000 blocked admissions; graceful stop preserved
+
+RESULT {"name": "run-stage14a-smoke", "status": "passed", "seconds": 12.63}

@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16e2-smoke.sh']
+PASS Stage16E2: 13617 retirement policy and media ownership assertions (native callbacks simulated)
+PASS 10 PiP integration source checks (not native runtime)
+
+RESULT {"name": "run-stage16e2-smoke", "status": "passed", "seconds": 5.55}

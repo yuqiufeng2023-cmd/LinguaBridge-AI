@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9XSmoke.swift']
+PASS Stage 9X: 12 configured pairs, actual mailbox roundtrip and pair tampering, legacy and invalid modes, OCR capability policy, 20000 pack ticket cancellation/ABA transitions
+
+RESULT {"name": "Build110Stage9XSmoke", "status": "passed", "seconds": 3.99}

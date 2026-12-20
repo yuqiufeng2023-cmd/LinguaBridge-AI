@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11USmoke.swift']
+PASS 11U geometry: 233280 pixel decisions, 8 EXIF orientations, fractional edges, odd chroma, padded rows, invalid layouts
+PASS 11U simulated static fast stream: 172800 admitted samples, 86401 OCR decisions, 86399 single skips, no synthetic stability
+
+RESULT {"name": "Build110Stage11USmoke", "status": "passed", "seconds": 5.06}

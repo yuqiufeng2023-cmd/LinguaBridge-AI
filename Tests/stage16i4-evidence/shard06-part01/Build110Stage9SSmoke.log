@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage9SSmoke.swift']
+PASS Stage 9S: 20000 deadline/identity cycles; 1000 stale caption sequences; expiry, invalid clock, reset and late completion
+
+RESULT {"name": "Build110Stage9SSmoke", "status": "passed", "seconds": 6.51}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage10ASmoke.swift']
+Stage 10A PASS: video/audio model labels; played-only, sorted, exact replay dedup, language selection, escaping, long timestamps, conflict and mixed-language rejection; 20,000 bounded append attempts
+
+RESULT {"name": "Build110Stage10ASmoke", "status": "passed", "seconds": 2.69}

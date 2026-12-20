@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9YSmoke.swift']
+PASS Stage 9Y: OpenAI Responses, Gemini native, DeepSeek Chat mock responses
+PASS Stage 9Y: 20000 consent identity rounds, HTTPS and redaction, real mailbox mode isolation, mock HTTP preflight/late revocation and stale result rejection
+
+RESULT {"name": "Build110Stage9YSmoke", "status": "passed", "seconds": 8.42}

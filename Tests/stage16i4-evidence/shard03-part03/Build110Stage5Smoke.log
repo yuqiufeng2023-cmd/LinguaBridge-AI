@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage5Smoke.swift']
+PASS: Stage 5 portable policy, 484 size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints
+
+RESULT {"name": "Build110Stage5Smoke", "status": "passed", "seconds": 1.99}

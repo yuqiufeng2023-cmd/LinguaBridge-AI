@@ -1,0 +1,7 @@
+['bash', 'Tests/run-stage11v-replay.sh']
+PASS feedback SHA-256 Unicode vector; candidate access counts and mailbox for 0/1/40/41/1000 observations, ordinary/dynamic/fixture
+PASS 11V mock ordinary BGRA: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mock dynamic NV12: 256 motion frames, 256 Vision calls, 105 pixel locks, first static skip after 2.5 s; change, pause, gap and feedback
+PASS 11V mixed 360 NV12 frames, 12 cues confirmed at second observation: 300 locks, 240 Vision calls
+
+RESULT {"name": "run-stage11v-replay", "status": "passed", "seconds": 7.11}

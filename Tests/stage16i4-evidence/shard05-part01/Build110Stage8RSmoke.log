@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/MediaSubtitle.swift', 'Tests/Build110Stage8RSmoke.swift']
+PASS Stage 8R: 4,000 concurrent terminal attempts, one result per request, error/success ordering, cancellation and new-request isolation
+
+RESULT {"name": "Build110Stage8RSmoke", "status": "passed", "seconds": 2.85}

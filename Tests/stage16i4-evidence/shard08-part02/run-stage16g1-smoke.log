@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16g1-smoke.sh']
+PASS Stage16G1: 515 portable production policy assertions
+PASS 17 source integration checks (not native UI execution)
+
+RESULT {"name": "run-stage16g1-smoke", "status": "passed", "seconds": 5.87}

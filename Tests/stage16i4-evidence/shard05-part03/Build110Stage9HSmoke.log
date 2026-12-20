@@ -1,0 +1,5 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage9HSmoke.swift']
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+
+RESULT {"name": "Build110Stage9HSmoke", "status": "passed", "seconds": 11.65}

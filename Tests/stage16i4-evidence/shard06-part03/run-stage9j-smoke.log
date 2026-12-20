@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage9j-smoke.sh']
+PASS 9J: 10000 one-use handoffs, stable frame bounds, source, target, Apple opt-in, segment and two-clock rejection
+PASS 9J host: one Apple call despite duplicate polls; missing pack, cancelled or superseded worker, media ownership drain; actual mailbox and mock session
+
+RESULT {"name": "run-stage9j-smoke", "status": "passed", "seconds": 12.43}

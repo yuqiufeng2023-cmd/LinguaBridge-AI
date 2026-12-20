@@ -1,0 +1,9 @@
+Baseline Fix12A: no files missing; only expected files changed:
+.github/workflows/build-ios.yml
+LinguaBridge/LinguaBridgeApp.swift
+LinguaBridge/PositionedTranslation.swift
+LinguaBridge/ScreenshotTools.swift
+LinguaBridge/Settings.swift
+LinguaBridge/Speech.swift
+README.md
+Original audit tracker byte-identical.

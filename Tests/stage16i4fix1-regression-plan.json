@@ -1,0 +1,71 @@
+{
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "HistorySmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/HistoryTools.swift",
+    "Tests/HistorySmoke.swift"
+  ],
+  "PolishSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "Tests/PolishSmoke.swift"
+  ],
+  "UsageSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/UsageSmoke.swift"
+  ],
+  "run-stage16c1-smoke": [
+    "bash",
+    "Tests/run-stage16c1-smoke.sh"
+  ],
+  "run-stage16c2-smoke": [
+    "bash",
+    "Tests/run-stage16c2-smoke.sh"
+  ],
+  "run-stage16c3-smoke": [
+    "bash",
+    "Tests/run-stage16c3-smoke.sh"
+  ],
+  "run-stage16e6-smoke": [
+    "bash",
+    "Tests/run-stage16e6-smoke.sh"
+  ],
+  "run-stage16f2-smoke": [
+    "bash",
+    "Tests/run-stage16f2-smoke.sh"
+  ],
+  "run-stage16g4-smoke": [
+    "bash",
+    "Tests/run-stage16g4-smoke.sh"
+  ],
+  "run-stage16h2-smoke": [
+    "bash",
+    "Tests/run-stage16h2-smoke.sh"
+  ],
+  "run-stage16i3-smoke": [
+    "bash",
+    "Tests/run-stage16i3-smoke.sh"
+  ],
+  "run-stage16i4fix1-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix1-smoke.sh"
+  ]
+}

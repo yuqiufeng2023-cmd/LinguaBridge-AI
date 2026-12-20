@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16d3b-smoke.sh']
+PASS Stage16D3B: 215 assertions (budget + production controller / platform mocks)
+
+RESULT {"name": "run-stage16d3b-smoke", "status": "passed", "seconds": 13.76}

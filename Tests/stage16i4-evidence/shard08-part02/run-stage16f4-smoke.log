@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16f4-smoke.sh']
+PASS Stage16F4 16029 assertions (production portable authorization and subtitle clock)
+PASS 17 source integration checks (not native runtime)
+
+RESULT {"name": "run-stage16f4-smoke", "status": "passed", "seconds": 7.82}

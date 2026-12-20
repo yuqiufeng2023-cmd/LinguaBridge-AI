@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'Tests/Build110Stage8WSmoke.swift']
+PASS: frozen credential/provider/preferences, invalid credentials, stale global configuration, explicit/Apple isolation, redacted descriptions
+
+RESULT {"name": "Build110Stage8WSmoke", "status": "passed", "seconds": 3.86}

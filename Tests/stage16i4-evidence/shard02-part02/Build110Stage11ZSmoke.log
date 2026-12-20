@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', '-warnings-as-errors', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/RegionCaptureChannel.swift', 'Tests/Build110Stage11ZSmoke.swift']
+PASS 11Z: layout equivalence, semantic distinctions, 2101 Unicode expansion cases, exact budget and cue invalidation
+
+RESULT {"name": "Build110Stage11ZSmoke", "status": "passed", "seconds": 11.09}

@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'Tests/Build110Stage8DSmoke.swift']
+PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery
+
+RESULT {"name": "Build110Stage8DSmoke", "status": "passed", "seconds": 5.77}

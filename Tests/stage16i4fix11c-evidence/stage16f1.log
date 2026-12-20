@@ -1,0 +1,2 @@
+PASS Stage16F1 90 assertions (real temporary-file I/O; injected capacity and cancellation)
+PASS 8 source integration checks (not native runtime)
