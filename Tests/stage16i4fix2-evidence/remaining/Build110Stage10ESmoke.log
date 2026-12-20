@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10ESmoke.swift']
+PASS 10E: 6800 bidirectional fixture comparisons; bounds, preview admission and abstention
+
+RESULT {"name": "Build110Stage10ESmoke", "status": "passed", "seconds": 9.92}

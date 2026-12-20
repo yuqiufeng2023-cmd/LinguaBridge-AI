@@ -1,0 +1,6 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'LinguaBridge/PhraseTools.swift', 'LinguaBridge/Backup.swift', 'Tests/BackupSmoke.swift']
+PASS: missing preference defaults and invalid preference rejection
+PASS: 2 DeepSeek backup migration checks.
+Backup round-trip, merge, validation and retry policy: passed (18 assertion groups)
+
+RESULT {"name": "BackupSmoke", "status": "passed", "seconds": 10.28}

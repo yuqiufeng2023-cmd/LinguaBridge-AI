@@ -1,0 +1,8 @@
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+PASS: 15 realtime protocol fixture cases (no network).
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+PASS: 8 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+15 positioned translation / phrase checks passed
+Backup round-trip, merge, validation and retry policy: passed (15 assertion groups)

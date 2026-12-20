@@ -1,0 +1,133 @@
+{
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ],
+  "run-stage16i4fix2-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix2-smoke.sh"
+  ]
+}

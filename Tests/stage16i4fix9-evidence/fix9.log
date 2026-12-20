@@ -1,0 +1,2 @@
+PASS Fix9 3519 assertions (bounded isolation, real dispatch lanes, speech recovery policy, local retry)
+PASS 12 source integration checks (not native runtime)

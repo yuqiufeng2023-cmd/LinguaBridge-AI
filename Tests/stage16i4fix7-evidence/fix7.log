@@ -1,0 +1,2 @@
+PASS 1011 portable PiP lifecycle assertions
+PASS 13 PiP source integration checks (not native runtime)

@@ -1,0 +1,5 @@
+2026-12-14 — Linux Swift 6.2.1; no Apple SDK/Xcode.
+Actual commands: swiftc -frontend -parse LinguaBridge/*.swift (pass, rerun after final edits).
+Tests/run-linux-smoke.sh: API (including 5 new migration/parameter assertions), Live 15, Usage 8, History 10, Polish 15 passed. Process timed out before final backup suite; backup suite separately built and passed, rerun after retry-policy edits: 18 assertion groups passed (including 3 new reconnect checks).
+plutil -lint Info.plist and project.pbxproj: passed.
+Not tested: SwiftUI macro/iOS SDK type checking, actual build, keychain, microphone permission, audio playback/route changes, picker/OCR, actual network or translation quality. No IPA generated.

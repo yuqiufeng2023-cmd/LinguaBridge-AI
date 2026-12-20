@@ -1,0 +1,17 @@
+PASS 20 exhaustive offline route assertions
+PASS 20 source integration checks (not native UI execution)
+/tmp/tmp.Ce9WRMmmyK/SpeechController.swift:460:20: error: cannot find 'SafeNumericPreference' in scope
+458 |     let u = AVSpeechUtterance(string: text)
+459 |     u.voice = SpeechVoices.selected(locale: locale)
+460 |     u.rate = Float(SafeNumericPreference.bounded(UserDefaults.standard.object(forKey: "speechRate") as? Double ?? 0.5, in: 0.35...0.65, fallback: 0.5))
+    |                    `- error: cannot find 'SafeNumericPreference' in scope
+461 |     u.pitchMultiplier = Float(SafeNumericPreference.bounded(UserDefaults.standard.object(forKey: "speechPitch") as? Double ?? 1.0, in: 0.8...1.2, fallback: 1.0))
+462 |     playing = u
+
+/tmp/tmp.Ce9WRMmmyK/SpeechController.swift:461:31: error: cannot find 'SafeNumericPreference' in scope
+459 |     u.voice = SpeechVoices.selected(locale: locale)
+460 |     u.rate = Float(SafeNumericPreference.bounded(UserDefaults.standard.object(forKey: "speechRate") as? Double ?? 0.5, in: 0.35...0.65, fallback: 0.5))
+461 |     u.pitchMultiplier = Float(SafeNumericPreference.bounded(UserDefaults.standard.object(forKey: "speechPitch") as? Double ?? 1.0, in: 0.8...1.2, fallback: 1.0))
+    |                               `- error: cannot find 'SafeNumericPreference' in scope
+462 |     playing = u
+463 |     speaker.speak(u)

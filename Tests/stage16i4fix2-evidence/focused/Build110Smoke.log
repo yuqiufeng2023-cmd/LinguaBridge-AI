@@ -1,0 +1,6 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/MediaSubtitle.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Smoke.swift']
+PASS: Google official endpoint/header, source auto detection, positioned ID mapping, response row count, entity decoding, credential rejection (mock HTTP)
+PASS: SRT/VTT/ASS/TXT, bilingual ordering, timestamp accuracy, text sanitation, duplicate ID/overlap/bounds/incomplete export rejection
+PASS: dual-language session payload and strict server acknowledgement; same-language variants rejected, invalid keywords omitted
+
+RESULT {"name": "Build110Smoke", "status": "passed", "seconds": 9.69}

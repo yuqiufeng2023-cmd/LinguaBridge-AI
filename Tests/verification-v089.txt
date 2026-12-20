@@ -1,0 +1,75 @@
+v0.8.9 verification — Linux Swift 6.2.1
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--1BA0962812E73E12.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/16] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[9/18] Emitting module SegmentQueueTests
+[10/19] /mnt/data/LinguaBridge_v089/.build/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[15/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[16/22] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[17/23] /mnt/data/LinguaBridge_v089/.build/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (14.19s)
+Test Suite 'All tests' started at 2026-12-14 00:58:55.561
+Test Suite 'debug.xctest' started at 2026-12-14 00:58:55.563
+Test Suite 'SegmentQueueTests' started at 2026-12-14 00:58:55.563
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-14 00:58:55.563
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.002 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-14 00:58:55.566
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-14 00:58:55.567
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-14 00:58:55.568
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-14 00:58:55.569
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-14 00:58:55.569
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-14 00:58:55.570
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.009 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-14 00:58:55.578
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.101 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-14 00:58:55.680
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.116 (0.116) seconds
+Test Suite 'debug.xctest' passed at 2026-12-14 00:58:55.680
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.116 (0.116) seconds
+Test Suite 'All tests' passed at 2026-12-14 00:58:55.680
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.116 (0.116) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+PASS: 12 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+15 positioned translation / phrase checks passed
+PASS: missing preference defaults and invalid preference rejection
+PASS: 2 DeepSeek backup migration checks.
+Backup round-trip, merge, validation and retry policy: passed (18 assertion groups)
+Swift syntax parse: PASS
+
+plist/project format and YAML syntax: PASS
+Not tested: Xcode/iOS SDK compilation, true API calls, device behavior, app signing, IPA.

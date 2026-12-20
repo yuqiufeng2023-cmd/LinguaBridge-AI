@@ -1,0 +1,8 @@
+Fix1 archive CRC verified; prior files: 1427
+Changed: .github/workflows/build-ios.yml
+LinguaBridge/Live.swift
+LinguaBridge/LiveProtocol.swift
+Tests/Build110Stage16I2ASmoke.swift
+Tests/LiveSmoke.swift
+Missing: 0
+Original 135-item tracker byte-identical.

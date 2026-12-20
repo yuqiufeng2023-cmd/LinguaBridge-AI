@@ -1,0 +1,65 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 26 production sources
+PASS shell syntax: 103 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+BroadcastOCR/PrivacyInfo.xcprivacy: OK
+PASS project source names, 108 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--1BA0962812E73E12.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/16] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Emitting module SegmentQueueTests
+[9/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[10/19] /tmp/tmp.nCRWpPnZ4o/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[15/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.nCRWpPnZ4o/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[22/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (10.35s)
+Test Suite 'All tests' started at 2026-12-17 18:47:45.235
+Test Suite 'debug.xctest' started at 2026-12-17 18:47:45.237
+Test Suite 'SegmentQueueTests' started at 2026-12-17 18:47:45.237
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-17 18:47:45.237
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-17 18:47:45.238
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.101 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-17 18:47:45.339
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-17 18:47:45.340
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-17 18:47:45.340
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-17 18:47:45.340
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-17 18:47:45.341
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.007 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-17 18:47:45.348
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-17 18:47:45.348
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.111 (0.111) seconds
+Test Suite 'debug.xctest' passed at 2026-12-17 18:47:45.348
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.111 (0.111) seconds
+Test Suite 'All tests' passed at 2026-12-17 18:47:45.348
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.111 (0.111) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.2.1 (c9d57c83568b06d)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests in 0 suites passed after 0.001 seconds.
+Terminated

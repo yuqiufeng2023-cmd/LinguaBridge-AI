@@ -1,0 +1,7 @@
+LinguaBridge AI v0.9.4 — static package verification only
+PASS: original archive CRC and APISmoke.swift exact byte match (538 lines).
+PASS: project.pbxproj and CI YAML unchanged; Info.plist version 0.9.4 / build 94 and bundle identifier retained.
+PASS: Info.plist, PrivacyInfo.xcprivacy, asset JSON and workflow YAML parse.
+PASS: 15 production Swift files decode as UTF-8 and are named in the unchanged project configuration.
+PASS: only 7 expected existing files changed; two review records added.
+NOT RUN: Swift parser/compiler, swift test, smoke tests, Xcode, actual API, simulator, device, GitHub upload, cloud workflow, IPA build.

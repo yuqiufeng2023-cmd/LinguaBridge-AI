@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16i2a-smoke.sh']
+PASS: 83 Stage16I2A inbound protocol assertions
+PASS: 3 source wiring checks (not native execution)
+
+RESULT {"name": "run-stage16i2a-smoke", "status": "passed", "seconds": 8.32}

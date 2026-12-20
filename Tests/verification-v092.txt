@@ -1,0 +1,6 @@
+v0.9.2 review-only status
+Base: LinguaBridge_AI_v0.9.1_Xcode.zip SHA-256 d56469ae467e9b8c161e33c78e276fedf8fa940d5a7ff4b43c3aedac4a8e8232
+Cloud build #2 for v0.9.1 previously succeeded; both fixes have been integrated into the source of v0.9.2.
+Current version: file-level static checks only. Info.plist and PrivacyInfo.xcprivacy parsed successfully; deployment target and Swift project file references checked; source files checked for NUL bytes; requested features and prior fixes checked by text assertions; ZIP CRC verified after packaging.
+NOT RUN: swiftc, swift test, XCTest, smoke test binaries, Xcode, GitHub Actions, live API calls, simulator, iPhone, signing or IPA export. No repository write/upload was made for v0.9.2.
+New test assertions are present but UNEXECUTED. Do not treat old test logs as results for this version.

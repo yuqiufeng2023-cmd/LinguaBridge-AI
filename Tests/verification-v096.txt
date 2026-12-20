@@ -1,0 +1,29 @@
+v0.9.6 verification
+PASS: all production Swift frontend parse
+PASS: six offline smoke binaries, exit 0
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+PASS: 5 nullable/error event fixture cases
+PASS: 12 Gemini PCM MIME/data cases
+PASS: caption clear, retention, credential boundary and both screen directions
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+PASS: batch order, stable ID retry deduplication and favorites preservation
+PASS: 12 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+15 positioned translation / phrase checks passed
+PASS: missing preference defaults and invalid preference rejection
+PASS: 2 DeepSeek backup migration checks.
+Backup round-trip, merge, validation and retry policy: passed (18 assertion groups)
+PASS: swift test 8 tests, 0 failures
+NOT RUN: iOS SDK typecheck, Xcode build, simulator, device, real API

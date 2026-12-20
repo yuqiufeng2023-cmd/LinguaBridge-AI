@@ -1,0 +1,5 @@
+['bash', 'Tests/run-stage16i3-smoke.sh']
+PASS 69 independent backup import and usage metadata/ledger assertions
+PASS: 4 source wiring checks (not native execution)
+
+RESULT {"name": "run-stage16i3-smoke", "status": "passed", "seconds": 9.25}

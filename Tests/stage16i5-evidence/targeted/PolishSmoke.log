@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/PositionedTranslation.swift', 'LinguaBridge/PhraseTools.swift', 'Tests/PolishSmoke.swift']
+15 positioned translation / phrase checks passed
+
+RESULT {"name": "PolishSmoke", "status": "passed", "seconds": 7.53}

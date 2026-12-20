@@ -1,0 +1,3 @@
+PASS Fix12G: 22 history assertions using real files and shared transaction lock
+PASS Fix12G: 13 comparison snapshot and elapsed time assertions (production declarations, no native UI)
+PASS 13 source integration checks (not native UI execution)

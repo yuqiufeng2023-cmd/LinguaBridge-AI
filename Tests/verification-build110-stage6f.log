@@ -1,0 +1,8 @@
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: orientation and normalized ROI, invalid config, 120s arming window (not session duration), 1000 atomic latest-value replacements, stale generation and timestamp rejection, bounded text, pause and stop cleanup
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS: marker variants, 1000 blocked overlay snapshots, normal OCR, late response rejection, legacy mailbox defense, stop and late-write rejection
+PASS: Stage 6F real caption handoff, source match, timestamp boundaries, foreground and capture gates, length bounds, 1000 independent handoffs
+PASS: all production Swift files parsed
+
+PASS: final PiP Swift syntax recheck; main/extension Info.plist and entitlements; project.pbxproj lint

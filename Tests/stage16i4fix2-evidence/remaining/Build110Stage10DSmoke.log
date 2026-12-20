@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10DSmoke.swift']
+PASS 10D: 24,000 context admission cases, JSON separation, timing, adjacency, direction, complete pair and UTF-8 bounds, invalidation
+
+RESULT {"name": "Build110Stage10DSmoke", "status": "passed", "seconds": 8.48}

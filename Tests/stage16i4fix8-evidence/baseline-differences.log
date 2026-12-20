@@ -1,0 +1,5 @@
+./.github/workflows/build-ios.yml: FAILED
+./LinguaBridge/Backup.swift: FAILED
+./LinguaBridge/BackupView.swift: FAILED
+./LinguaBridge/LinguaBridgeApp.swift: FAILED
+./LinguaBridge/Settings.swift: FAILED

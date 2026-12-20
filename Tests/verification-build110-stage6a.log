@@ -1,0 +1,27 @@
+PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+PASS: 19 Swift source files parsed
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+--- Existing API regression ---
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+--- Existing media regressions ---
+PASS: Google official endpoint/header, source auto detection, positioned ID mapping, response row count, entity decoding, credential rejection (mock HTTP)
+PASS: SRT/VTT/ASS/TXT, bilingual ordering, timestamp accuracy, text sanitation, duplicate ID/overlap/bounds/incomplete export rejection
+PASS: dual-language session payload and strict server acknowledgement; same-language variants rejected, invalid keywords omitted
+PASS: 6048 crop geometry combinations, landscape/portrait, clamping and non-finite inputs
+PASS: subtitle timeline lookup, half-open boundaries, gaps, seeking in either direction, 4000 cues, three language modes
+PASS: private copy, byte equality, retained lifetime, cleanup, invalid input, 32 unique copies, original preservation
+PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs
+PASS: Stage 5 portable policy, 484 size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints
+PASS: targeted existing regressions
+PASS: final 19 Swift source files parsed

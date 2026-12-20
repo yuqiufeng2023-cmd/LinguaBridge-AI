@@ -1,0 +1,98 @@
+{
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ]
+}

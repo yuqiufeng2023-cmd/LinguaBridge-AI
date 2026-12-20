@@ -1,0 +1,7 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Feature103Smoke.swift']
+PASS: Gemini nonterminal enum and empty reason accepted without prematurely confirming, genuine failure reasons rejected
+PASS: all four SSE protocol terminal conditions, incomplete streams, CRLF/multiline events, credential splitting, tool/refusal and abnormal finishes
+PASS: bounded glossary, bidirectional term matching, scene instructions, normalized Gemini ID
+PASS: WebRTC analysis-frame conversion, injected VAD decisions, loud-background energy fallback and PCM byte accounting (native engine not run)
+
+RESULT {"name": "Feature103Smoke", "status": "passed", "seconds": 7.82}

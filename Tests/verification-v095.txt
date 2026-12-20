@@ -1,0 +1,6 @@
+LinguaBridge AI v0.9.5 verification
+PASS: Swift frontend syntax parse of all production Swift files and updated LiveSmoke.swift (no type checking).
+PASS: original ZIP CRC, original file list retained, six expected files modified, review added.
+PASS: plist version 0.9.5 / build 95, privacy plist, asset JSON, CI YAML, UTF-8 Swift sources.
+PASS: existing project/scheme, API.swift, main view, history/backup, build scripts and workflow unchanged.
+NOT RUN: Swift type checking or compilation, swift test, smoke test binaries, Xcode, real APIs, simulator/device, GitHub upload, IPA build.

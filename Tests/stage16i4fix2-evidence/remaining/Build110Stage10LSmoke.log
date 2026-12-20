@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10LSmoke.swift']
+PASS 10L: 40 bidirectional contrast checks, 44 equivalence/abstention checks, preview, scope and localization
+
+RESULT {"name": "Build110Stage10LSmoke", "status": "passed", "seconds": 8.36}

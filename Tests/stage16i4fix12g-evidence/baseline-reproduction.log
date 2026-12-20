@@ -1,0 +1,2 @@
+REPRODUCED: old production history load/write pattern treated wrong-type legacy as empty and removed it
+REPRODUCED: old production commit pattern overwrote a newer favorite

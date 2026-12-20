@@ -1,0 +1,2 @@
+PASS Stage 12B: 20,000 ordered compactMap comparisons, 20,000 cancellation boundaries, positioned indices preserved
+PASS source integration: pool before continuation, both candidate paths, idle revocation and watchdog interval

@@ -1,0 +1,8 @@
+run-stage16c1-smoke 0
+run-stage16c2-smoke 0
+run-stage16i4fix3-smoke 0
+run-stage16c3-smoke 0
+run-stage16i4fix1-smoke 0
+run-stage16i4fix2-smoke 0
+run-stage16i3-smoke 0
+run-stage16h2-smoke 0

@@ -1,0 +1,6 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'Tests/UsageSmoke.swift']
+PASS: asynchronous ledger concurrent writes, persisted order, failed-write rollback, sticky failure, explicit clear, corrupt-file protection and retention cap
+PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+
+RESULT {"name": "UsageSmoke", "status": "passed", "seconds": 5.62}

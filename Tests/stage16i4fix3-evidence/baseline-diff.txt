@@ -1,0 +1,10 @@
+Unchanged original files: 1467
+Changed original files:
+.github/workflows/build-ios.yml
+LinguaBridge/API.swift
+LinguaBridge/Backup.swift
+LinguaBridge/HistoryTools.swift
+LinguaBridge/LinguaBridgeApp.swift
+LinguaBridge/Settings.swift
+NativeTests/ProductionModuleTests.swift
+Missing: 0

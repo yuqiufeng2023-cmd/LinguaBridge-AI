@@ -1,0 +1,12 @@
+1585 original manifest entries
+Modified existing files before report and README:
+./.github/workflows/build-ios.yml
+./LinguaBridge/LiveProtocol.swift
+./LinguaBridge/LiveVideoAudio.swift
+./LinguaBridge/MediaSubtitle.swift
+./LinguaBridge/MediaTranslationView.swift
+./LinguaBridge/PositionedTranslation.swift
+./LinguaBridge/Speech.swift
+./Tests/Build110Stage16D6Smoke.swift
+./Tests/Build110Stage16E6Smoke.swift
+./Tests/Build110Stage16I4Fix6Smoke.swift

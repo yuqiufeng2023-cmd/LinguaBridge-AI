@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10JSmoke.swift']
+PASS 10J: 16 directional omission pairs, reversed abstention, final-preview guards, 14 abstention cases and localized warning
+
+RESULT {"name": "Build110Stage10JSmoke", "status": "passed", "seconds": 7.41}

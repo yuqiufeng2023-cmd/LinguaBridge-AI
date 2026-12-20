@@ -1,0 +1,7 @@
+PASS: 20 production Swift files parsed
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: 6048 crop geometry combinations, landscape/portrait, clamping and non-finite inputs
+PASS: subtitle timeline lookup, half-open boundaries, gaps, seeking in either direction, 4000 cues, three language modes
+PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+15 positioned translation / phrase checks passed

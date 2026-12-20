@@ -1,0 +1,13 @@
+LinguaBridge AI v0.9.3 — static package verification only
+Base: LinguaBridge AI v0.9.2 Xcode REVIEW.
+PASS: Info.plist and PrivacyInfo.xcprivacy parse with Python plistlib.
+PASS: asset JSON parses.
+PASS: all 15 production Swift filenames resolved through PBXFileReference -> PBXBuildFile -> PBXSourcesBuildPhase; exact set match.
+PASS: project.pbxproj byte-identical to v0.9.2 (iOS 18.0, Swift 5.0, same product bundle ID).
+PASS: Info.plist version 0.9.3 / build 93, CFBundleIdentifier unchanged.
+PASS: workflow YAML parses with PyYAML.
+PASS: all production Swift files decode as UTF-8.
+PASS: git diff --no-index --check found no whitespace errors.
+NOT RUN: Swift parser/compiler, swift test, offline smoke scripts, Xcode, actual API, simulator, device, GitHub upload, cloud workflow, IPA build.
+New test assertions are included, but not executed.
+See review-v093.md for deferred issues and limitations.

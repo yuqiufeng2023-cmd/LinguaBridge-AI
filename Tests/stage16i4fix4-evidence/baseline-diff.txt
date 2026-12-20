@@ -1,0 +1,6 @@
+1492 baseline files; 1487 unchanged; no missing; intentional changes:
+.github/workflows/build-ios.yml
+LinguaBridge/Live.swift
+LinguaBridge/LiveProtocol.swift
+README.md
+Tests/Build110Stage16D4BSmoke.swift

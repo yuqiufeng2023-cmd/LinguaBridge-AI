@@ -1,0 +1,73 @@
+{
+  "planned": 13,
+  "passed": 13,
+  "failed": 0,
+  "results": {
+    "run-stage16f2-smoke": {
+      "name": "run-stage16f2-smoke",
+      "status": "passed",
+      "seconds": 9.31
+    },
+    "run-stage16i3-smoke": {
+      "name": "run-stage16i3-smoke",
+      "status": "passed",
+      "seconds": 9.25
+    },
+    "run-stage16i4fix1-smoke": {
+      "name": "run-stage16i4fix1-smoke",
+      "status": "passed",
+      "seconds": 8.34
+    },
+    "run-stage16e6-smoke": {
+      "name": "run-stage16e6-smoke",
+      "status": "passed",
+      "seconds": 11.69
+    },
+    "run-stage16g4-smoke": {
+      "name": "run-stage16g4-smoke",
+      "status": "passed",
+      "seconds": 8.19
+    },
+    "BackupSmoke": {
+      "name": "BackupSmoke",
+      "status": "passed",
+      "seconds": 10.28
+    },
+    "HistorySmoke": {
+      "name": "HistorySmoke",
+      "status": "passed",
+      "seconds": 1.31
+    },
+    "PolishSmoke": {
+      "name": "PolishSmoke",
+      "status": "passed",
+      "seconds": 7.53
+    },
+    "run-stage16c3-smoke": {
+      "name": "run-stage16c3-smoke",
+      "status": "passed",
+      "seconds": 6.25
+    },
+    "run-stage16c1-smoke": {
+      "name": "run-stage16c1-smoke",
+      "status": "passed",
+      "seconds": 5.3
+    },
+    "UsageSmoke": {
+      "name": "UsageSmoke",
+      "status": "passed",
+      "seconds": 5.62
+    },
+    "run-stage16c2-smoke": {
+      "name": "run-stage16c2-smoke",
+      "status": "passed",
+      "seconds": 6.61
+    },
+    "run-stage16h2-smoke": {
+      "name": "run-stage16h2-smoke",
+      "status": "passed",
+      "seconds": 11.47
+    }
+  },
+  "note": "Initial batch interrupted before strict test result was committed; single-group retry completed. No reconstructed runner summary."
+}

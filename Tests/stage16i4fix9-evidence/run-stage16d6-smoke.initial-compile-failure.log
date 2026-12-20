@@ -1,0 +1,7 @@
+/tmp/tmp.pSSRrrMpjf/SpeechController.swift:245:29: error: value of type 'SpeechCaptureActivity' has no member 'resetSignal'
+243 |               self.textProgressAt = ProcessInfo.processInfo.systemUptime
+244 |               self.stallRecoveryUsed = false
+245 |               self.activity.resetSignal()
+    |                             `- error: value of type 'SpeechCaptureActivity' has no member 'resetSignal'
+246 |               if self.warning == Self.recognitionStallWarning { self.warning = "" }
+247 |             }

@@ -1,0 +1,7 @@
+run-stage16i4fix4-smoke.sh 0
+run-stage16d7-smoke.sh 0
+run-stage16d3b-smoke.sh 0
+run-stage16d4b-smoke.sh 0
+production swift parse 0
+run-stage16i4fix2-smoke.sh 0
+run-stage16h2-smoke.sh 0

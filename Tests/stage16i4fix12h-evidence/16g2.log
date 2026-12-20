@@ -1,0 +1,8 @@
+PASS 20 exhaustive offline route assertions
+PASS 20 source integration checks (not native UI execution)
+PASS Stage16G2: 6 production request assertions (platform mocks)
+PASS Stage 8U: ordinary speech/voice vs media gate, handoff and stale playback completion (production controller, platform mocks)
+PASS Stage 8V: media reset preserves partial speech, rebuilds native objects, ignores stale speech/playback callbacks (mocks)
+PASS: stop during rotation with empty tail, final before in-flight append, no-audio drain, cancellation during drain and stale callbacks (platform mocks)
+PASS: request handoff preserves engine and ordered buffers, stale callback rejected, user stop during rotation drains tail, bounded overflow/cancel (platform mocks)
+PASS: exact ordinary SpeechController callbacks, normal-stop error salvage, empty final salvage, timeout path, unexpected interruption preservation, empty failure, one completion, stale callbacks and request drain

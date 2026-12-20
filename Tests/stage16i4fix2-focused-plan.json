@@ -1,0 +1,33 @@
+{
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ]
+}

@@ -1,0 +1,33 @@
+['bash', 'Tests/run-stage16i4fix1-smoke.sh']
+PASS R01 invalid legacy usage rejected
+PASS R01 rejected migration preserves exact legacy bytes and creates no file
+PASS R01 recording cannot overwrite rejected legacy usage
+PASS wrong legacy defaults type is not treated as absence
+PASS R01 valid migration
+PASS R01 cleanup only after successful write
+PASS R01 invalid canonical rejects fallback
+PASS R01 invalid canonical and legacy preserved
+PASS R01 failed write retains original defaults
+PASS R02 orphan favorite rejected
+PASS R02 all invalid legacy bytes retained, no partial migration
+PASS R02 wrong legacy type rejected
+PASS R02 wrong legacy type retained
+PASS R02 canonical write failure
+PASS R02 failed canonical write preserves all legacy defaults
+PASS R02 successful canonical migration
+PASS R02 successful canonical migration retains recovery originals without extra intermediate files
+PASS R02 canonical always preferred without touching legacy data
+PASS R02 invalid intermediate refuses fallback to valid old default
+PASS R02 invalid intermediate and defaults both preserved
+PASS R02 mixed intermediate/default migration
+PASS R02 intermediate recovery file remains unchanged
+PASS R03 stable file read
+PASS R03 same-length in-place mutation rejected
+PASS R03 same-length mutation with restored mtime rejected by ctime
+PASS R03 final cancellation-check callback mutation rejected
+PASS R03 same-length atomic path replacement rejected
+PASS R03 truncation rejected
+PASS R03 growth rejected
+PASS 29 real file/defaults regression cases
+
+RESULT {"name": "run-stage16i4fix1-smoke", "status": "passed", "seconds": 8.34}

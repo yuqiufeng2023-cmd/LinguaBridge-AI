@@ -1,0 +1,4 @@
+['swiftc', '-swift-version', '5', 'LinguaBridge/API.swift', 'LinguaBridge/LiveProtocol.swift', 'Tests/Build110Stage10ISmoke.swift']
+PASS 10I: two complete consecutive pairs, absolute window, direction, gaps, resets, byte bounds, structured source separation and fragment preservation
+
+RESULT {"name": "Build110Stage10ISmoke", "status": "passed", "seconds": 7.43}
