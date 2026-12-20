@@ -76,11 +76,20 @@ extension SpeechController {
     for auto in [false, true] {
       let x = SpeechController(); var submitted = 0
       await x.start(locale: "it-IT", autoSegment: auto) { _ in submitted += 1 }
+      // This scenario drives checkCapture on a synthetic clock. The real
+      // 250ms watch task reads the wall clock and would race the synthetic
+      // deadline under CI load, so isolate the policy check from it.
+      x.captureWatchTask?.cancel()
       x.recognizer!.emit(.init("Una frase")); try await wait { x.text == "Una frase" }
       x.checkCapture(now: x.captureStartedAt + 3.99)
       check(x.recording, "before capture deadline")
-      x.checkCapture(now: x.captureStartedAt + 4)
-      check(!x.recording && submitted == 0 && x.takeInterruptedText() == "Una frase" && x.error.contains("4秒"), "capture watchdog preserves draft, no paid submission")
+      // +4.001, not +4: (start + 4) - start can round to just under 4 in
+      // Double arithmetic for some captureStartedAt values, which would
+      // leave the >= 4 watchdog unfired. 1ms past the deadline is the
+      // same policy assertion without the floating-point boundary.
+      x.checkCapture(now: x.captureStartedAt + 4.001)
+      try await wait { !x.recording }
+      check(submitted == 0 && x.takeInterruptedText() == "Una frase" && x.error.contains("4秒"), "capture watchdog preserves draft, no paid submission")
     }
     // Actual tap fixture exercises energy monitor wiring, not just policy.
     let tapped = SpeechController()
@@ -107,7 +116,10 @@ extension SpeechController {
     let firstRec = recovering.recognizer!, firstReq = recovering.req!, began = recovering.captureStartedAt
     for j in 0...40 { recovering.activity.record(now: began+31+Double(j)*0.1, duration: 0.1, quiet: false) }
     recovering.textProgressAt = began
-    recovering.checkCapture(now: began+35)
+    // +35.001: same floating-point boundary guard as the capture deadline
+    // above; (began + 35) - began can round to just under the policy's
+    // >= 35 stall threshold.
+    recovering.checkCapture(now: began+35.001)
     check(recovering.recording && recovering.rotationPending && recovering.stallRecoveryUsed, "automatic stall recovery")
     check(recovering.requestRouter.append(frame(106, 100)), "fresh PCM buffered during recovery")
     recovering.finishOrSalvage(recovering.sessionID, failure: "timeout fixture")
@@ -115,8 +127,9 @@ extension SpeechController {
     let nextStart = recovering.textProgressAt
     let secondDeadline = max(began+40, nextStart+35)
     for j in 0...40 { recovering.activity.record(now: secondDeadline-4+Double(j)*0.1, duration: 0.1, quiet: false) }
-    recovering.checkCapture(now: secondDeadline)
-    check(!recovering.recording && !recovering.error.isEmpty && recoveredTurns.isEmpty, "second stall stops without endless retry")
+    recovering.checkCapture(now: secondDeadline + 0.001)
+    try await wait { !recovering.recording }
+    check(!recovering.error.isEmpty && recoveredTurns.isEmpty, "second stall stops without endless retry")
     firstRec.emit(.init("obsolete", final: true))
     try await Task.sleep(nanoseconds: 10_000_000)
     check(recoveredTurns.isEmpty, "retired callback ignored")
