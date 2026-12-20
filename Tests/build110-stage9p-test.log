@@ -1,0 +1,10 @@
+PASS Stage 9P: 20000 strict revision cycles, cache and stale cleanup, capture identity, cooperative cancellation and drain
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS Stage 9N: real mailbox invisible A-B-A, render identity, stale cache rejection, legacy/clock resets, 10000 cue transitions and bounded cache
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+PASS Stage 8X: cancellation drain across root/child, stale/duplicate releases, 10000 mixed release cycles
+PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build
+PASS production Swift syntax
+PASS shell syntax

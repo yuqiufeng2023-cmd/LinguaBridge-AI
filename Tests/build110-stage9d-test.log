@@ -1,0 +1,14 @@
+PASS Stage 9D: 10000 dual-child ownership cycles, 20000 live caption authorization/freshness cases
+PASS Stage 8X: cancellation drain across root/child, stale/duplicate releases, 10000 mixed release cycles
+PASS Stage 8Y: 16000 policy/ownership cases; asynchronous retirement simulation
+PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input
+PASS Stage 9C: 2000 lease/refresh/revoke cycles, owner isolation, expiry, malformed digests, session cleanup, diagnostic rejection, canonical key parity
+PASS 25 production Swift syntax checks
+PASS 6 shell syntax checks
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS final native source syntax recheck (digest readback and status wording)

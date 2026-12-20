@@ -1,0 +1,36 @@
+stage8a-smoke EXIT=0
+PASS: distinct PTS, normalized stable evidence, reset, invalid/gapped frames, mailbox freshness, legacy fallback, stale callback, duplicate polling, 172800 frames / 24h simulated
+
+stage8b-smoke EXIT=0
+PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup
+
+stage8c-smoke EXIT=0
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+
+stage8d-smoke EXIT=0
+PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery
+
+stage8e-smoke EXIT=0
+PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated
+
+stage8f-smoke EXIT=0
+PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input
+
+stage8g-smoke EXIT=0
+PASS: Stage 8G foreground renderer ownership, stale callbacks, clear, expiry, authorization and 24h simulated updates
+
+stage8h-smoke EXIT=0
+PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates
+
+stage8i-smoke EXIT=0
+PASS: Stage 8I explicit one-shot native authorization, pending capture stop, fixed deadline, foreground/capture/clock revocation, 10000 repeated close cycles
+
+stage8j-smoke EXIT=0
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+
+stage8k-smoke EXIT=0
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+
+stage8l-smoke EXIT=0
+PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup
+

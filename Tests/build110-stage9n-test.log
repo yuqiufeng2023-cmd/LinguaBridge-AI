@@ -1,0 +1,12 @@
+PASS Stage 9N: real mailbox invisible A-B-A, render identity, stale cache rejection, legacy/clock resets, 10000 cue transitions and bounded cache
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+PASS 9L: 10000 one-shot transitions, real mailbox overwrite after long suspension, orientation, conflicts, clear, dual clocks, segment and permission
+PASS production Swift syntax
+PASS shell syntax
+PASS Stage 9M: production direction wiring, reverse and script isolation, 16 subscribers per probe, independent cancellation, no installed-state cache
+PASS Stage 9M: staggered independent deadlines, finite join window, timely second response
+PASS Stage 9M: 500 complete-cancellation, occupied-slot, late-return and same-direction replacement cycles
+PASS final host Swift syntax (cue-revocation branch)

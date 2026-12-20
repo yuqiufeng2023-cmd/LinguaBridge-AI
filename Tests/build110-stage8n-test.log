@@ -1,0 +1,9 @@
+PASS Stage 8N: 64 start predicate combinations, 16 callback combinations, deadline boundaries, invalid clocks and four background policies
+PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup
+PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup
+PASS Stage 8M: single-use ticket identity, full engine identity, missing provider, foreground and live approval, all six capture states
+25 production Swift files parsed
+Shell syntax passed

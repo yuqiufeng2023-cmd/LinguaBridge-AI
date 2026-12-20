@@ -1,0 +1,26 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 8U: ordinary speech/voice vs media gate, handoff and stale playback completion (production controller, platform mocks)
+PASS: stop during rotation with empty tail, final before in-flight append, no-audio drain, cancellation during drain and stale callbacks (platform mocks)
+PASS: request handoff preserves engine and ordered buffers, stale callback rejected, user stop during rotation drains tail, bounded overflow/cancel (platform mocks)
+PASS: exact ordinary SpeechController callbacks, normal-stop error salvage, empty final salvage, timeout path, unexpected interruption preservation, empty failure, one completion, stale callbacks and request drain
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+PASS Stage 8R: 4,000 concurrent terminal attempts, one result per request, error/success ordering, cancellation and new-request isolation
+PASS Stage 8S: recognition scratch ownership, 500 create/cleanup cycles, stale root cleanup, sibling isolation and symlink rejection
+PASS Stage 8T: cancellation-retained gate, stale release, 10000 ownership cycles, UTF-8/item budgets and 7201 simulated window resets
+PASS production Swift syntax: 25 files
+PASS shell syntax: 6 scripts

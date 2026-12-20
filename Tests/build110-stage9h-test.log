@@ -1,0 +1,90 @@
+Swift version 6.1.2 (swift-6.1.2-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 9 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+warning: /home/agent/.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /home/agent/.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--25EC9959D07B537.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/18] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Emitting module SegmentQueueTests
+[9/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[10/19] /tmp/tmp.RRFJg50T7b/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[15/22] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.RRFJg50T7b/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (12.85s)
+Test Suite 'All tests' started at 2026-12-16 20:36:37.115
+Test Suite 'debug.xctest' started at 2026-12-16 20:36:37.118
+Test Suite 'SegmentQueueTests' started at 2026-12-16 20:36:37.118
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-16 20:36:37.118
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.002 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-16 20:36:37.121
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-16 20:36:37.121
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-16 20:36:37.121
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-16 20:36:37.121
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-16 20:36:37.122
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-16 20:36:37.122
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.019 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-16 20:36:37.141
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-16 20:36:37.141
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.023 (0.023) seconds
+Test Suite 'debug.xctest' passed at 2026-12-16 20:36:37.142
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.023 (0.023) seconds
+Test Suite 'All tests' passed at 2026-12-16 20:36:37.142
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.023 (0.023) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.1.2 (d6b70f9ef9eb207)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests passed after 0.001 seconds.
+RUN Stage 9H
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+RUN Stage 9E
+PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry
+RUN Stage 8J
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+RUN Stage 8M
+PASS Stage 8M: single-use ticket identity, full engine identity, missing provider, foreground and live approval, all six capture states
+RUN Stage 8O
+PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback
+RUN Stage 8W
+PASS: frozen credential/provider/preferences, invalid credentials, stale global configuration, explicit/Apple isolation, redacted descriptions
+RUN Stage 6E
+PASS: marker variants, 1000 blocked overlay snapshots, normal OCR, late response rejection, raw mailbox marker defense, stop and late-write rejection
+PASS portable review 9H 9E 8J 8M 8O 8W 6E
+PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)
+PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure
+PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota
+PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)
+PASS 9G: 10000 rollback/suspension budget cases, 30000 retry boundary checks and invalid time
+PASS 9G: 96 DNS cases, only the remaining slot of an opted-in reconnect before ready
+PASS 9G live controller with mocks: schedule/cancel, delayed restart denied, caption retention and owner release
+PASS 9G JSON + SSE fixtures: exact body limits, overflow sentinel, no partial replay, cancel, TLS, preflight offline and strict Retry-After
+PASS Stage 9H combined

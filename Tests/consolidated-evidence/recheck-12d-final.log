@@ -1,0 +1,2 @@
+PASS Fix12D: 3044 assertions (checked capture counters, word ranges, orientation metadata)
+PASS 4 source integration checks (not native runtime)

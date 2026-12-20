@@ -1,0 +1,14 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 8T: cancellation-retained gate, stale release, 10000 ownership cycles, UTF-8/item budgets and 7201 simulated window resets
+PASS Stage 8S: recognition scratch ownership, 500 create/cleanup cycles, stale root cleanup, sibling isolation and symlink rejection
+PASS Stage 8Q: exact automatic resume context, scope/seek invalidation, played-only bounded anchor, cache reuse, 7201 simulated 24h windows with native completion vs manual pause boundaries
+PASS Stage 8R: 4,000 concurrent terminal attempts, one result per request, error/success ordering, cancellation and new-request isolation
+PASS: Stage 7A 3601 contiguous playback windows over 12h, long clock, seek and terminal bounds, caption boundaries, overlap/empty/size rejection
+PASS: Stage 7B 3601 padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation
+Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS
+Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS
+PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs
+PASS: Stage 5 portable policy, 484 size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints
+PASS production Swift syntax: 25 files
+PASS shell syntax: 6 scripts

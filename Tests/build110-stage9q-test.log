@@ -1,0 +1,7 @@
+PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS Stage 9P: 20000 strict revision cycles, cache and stale cleanup, capture identity, cooperative cancellation and drain
+PASS production Swift syntax
+PASS shell syntax
+PASS Stage 9P baseline manifest verified before changes

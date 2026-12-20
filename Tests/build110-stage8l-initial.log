@@ -1,0 +1,58 @@
+smoke EXIT=0
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+
+live-smoke EXIT=0
+PASS: fixed-language endpoint, exact single-language settings, all noise profiles, fail-closed echo and PCM protocol
+PASS: transcription event fixtures, duplicates, empty/failure events, invalid item/index
+PASS: ordered acknowledgements/finals, out-of-order completion, genuine repeats, stale events, predecessor mismatch, backlog bounds
+PASS: explicit-stop short candidate rescue, no silence/single-click/stale rescue, no duplicate send, PCM accounting
+PASS: VAD silence hangover, sparse impulse rejection, 26s continuous audio no loss, retry classification and attempt bounds
+PASS: Build 106 simulated 600-second silence, speech onset, single commit, PCM accounting and Italian caption
+PASS: adaptive 20-ms energy analysis, 100-ms frames, short/long pauses, low-volume input, 12-second cap and PCM conservation
+PASS: stable segment labels, pause markers, cancellation epoch and bounded adjacent translation context
+PASS: graceful input drain/cancel, timestamp-gap detection and capture/convert/send/commit accounting
+PASS: conservative Chinese/Italian wrong-language rejection and names/numbers preservation
+PASS: tiered timestamp budgets, mild drift warning, missing timestamps, repeated gaps, overlap and long-session accumulation
+PASS: audit regressions: cumulative timestamp gaps/overlaps, weak DC/quantization noise, quiet AC signal, ordered timeout recovery, retired events and unknown ack protection
+PASS: scoped failures before acknowledgement, ordered release, duplicate/late events, final-first precedence and bounded orphan failures
+PASS: all 1680 acknowledgement/terminal interleavings preserve ordered source, failure and silent segment identity
+PASS: overflow latch and bufferingNewest dropped-element semantics
+PASS: microphone handoff and bounded event ID de-duplication
+PASS: live credential candidates: case-insensitive official hosts, strict scheme/port/path/mode
+PASS: empty OpenAI audio ignored, malformed audio rejected, intentional speech partial salvage policy
+PASS: 5 nullable/error event fixture cases
+PASS: 12 Gemini PCM MIME/data cases
+PASS: clear during capture suppresses late visible captions without erasing history
+PASS: caption clear, retention, credential boundary, both screen directions, swap and script diagnostic
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+
+usage-smoke EXIT=0
+PASS: asynchronous ledger concurrent writes, persisted order, failed-write rollback, sticky failure, explicit clear, corrupt-file protection and retention cap
+PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+
+history-smoke EXIT=0
+PASS: failed deletion retains published records; successful deletion clears them
+PASS: batch order, stable ID retry deduplication and favorites preservation
+PASS: 12 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+
+polish-smoke EXIT=0
+15 positioned translation / phrase checks passed
+
+backup-smoke EXIT=0
+PASS: missing preference defaults and invalid preference rejection
+PASS: 2 DeepSeek backup migration checks.
+Backup round-trip, merge, validation and retry policy: passed (18 assertion groups)
+

@@ -1,0 +1,42 @@
+{
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "run-stage16d3-smoke": [
+    "bash",
+    "Tests/run-stage16d3-smoke.sh"
+  ],
+  "run-stage16d4b-smoke": [
+    "bash",
+    "Tests/run-stage16d4b-smoke.sh"
+  ],
+  "run-stage16d5-smoke": [
+    "bash",
+    "Tests/run-stage16d5-smoke.sh"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ],
+  "run-stage16i4fix2-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix2-smoke.sh"
+  ],
+  "run-stage16i4fix12i-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12i-smoke.sh"
+  ],
+  "run-stage16i4fix5-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix5-smoke.sh"
+  ],
+  "run-stage16i4fix12d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12d-smoke.sh"
+  ]
+}

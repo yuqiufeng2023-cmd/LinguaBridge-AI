@@ -1,0 +1,6 @@
+PASS Stage 9O: real mailbox replacement/revocation at enqueue, same-text cue identity, blank/owner/run/generation isolation; 20000 cue changes with one raster build
+PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry
+PASS 9L: 10000 one-shot transitions, real mailbox overwrite after long suspension, orientation, conflicts, clear, dual clocks, segment and permission
+PASS Stage 9N: real mailbox invisible A-B-A, render identity, stale cache rejection, legacy/clock resets, 10000 cue transitions and bounded cache
+PASS all production Swift syntax
+PASS all Shell syntax

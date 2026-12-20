@@ -1,0 +1,11 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS baseline SHA256
+PASS Stage 9U: 20000 OCR completion heartbeats, mode isolation, actual mailbox rejects text/cue and legacy frames, no translation authorization, stale/failed/lifecycle deadline, ROI and language checks
+PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+PASS Stage 9B: 2000 atomic replacements, 2000 duplicate writes, 4000 conflicting/late writes, terminal stickiness, malformed/oversize/empty/FIFO/directory/symlink rejection, generation isolation
+PASS 25 production Swift syntax
+PASS shell syntax
+PASS: orientation and normalized ROI, invalid config, 120s arming window (not session duration), 1000 atomic latest-value replacements, stale generation and timestamp rejection, bounded text, pause and stop cleanup
+PASS Stage 9N: real mailbox invisible A-B-A, render identity, stale cache rejection, legacy/clock resets, 10000 cue transitions and bounded cache

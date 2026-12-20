@@ -1,0 +1,38 @@
+Initial 8A test invocation omitted API/PositionedTranslation dependencies; corrected below.
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+PASS: orientation and normalized ROI, invalid config, 120s arming window (not session duration), 1000 atomic latest-value replacements, stale generation and timestamp rejection, bounded text, pause and stop cleanup
+PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup
+PASS: distinct PTS, normalized stable evidence, reset, invalid/gapped frames, mailbox freshness, legacy fallback, stale callback, duplicate polling, 172800 frames / 24h simulated
+PASS syntax LinguaBridge/API.swift
+PASS syntax LinguaBridge/Backup.swift
+PASS syntax LinguaBridge/BackupView.swift
+PASS syntax LinguaBridge/Extras.swift
+PASS syntax LinguaBridge/HistoryTools.swift
+PASS syntax LinguaBridge/LinguaBridgeApp.swift
+PASS syntax LinguaBridge/Live.swift
+PASS syntax LinguaBridge/LiveCameraScanner.swift
+PASS syntax LinguaBridge/LiveProtocol.swift
+PASS syntax LinguaBridge/LiveVideoAudio.swift
+PASS syntax LinguaBridge/MediaSubtitle.swift
+PASS syntax LinguaBridge/MediaTranslationView.swift
+PASS syntax LinguaBridge/OfflineTranslation.swift
+PASS syntax LinguaBridge/PhraseTools.swift
+PASS syntax LinguaBridge/PolishViews.swift
+PASS syntax LinguaBridge/PositionedTranslation.swift
+PASS syntax LinguaBridge/RegionCaptureChannel.swift
+PASS syntax LinguaBridge/RegionCaptureView.swift
+PASS syntax LinguaBridge/RegionLiveVideo.swift
+PASS syntax LinguaBridge/RegionPiPPreview.swift
+PASS syntax LinguaBridge/ScreenshotTools.swift
+PASS syntax LinguaBridge/SegmentQueue.swift
+PASS syntax LinguaBridge/Settings.swift
+PASS syntax LinguaBridge/Speech.swift
+PASS syntax BroadcastOCR/SampleHandler.swift
+PASS shell Scripts/build-ios.sh
+PASS shell Tests/run-apple-feature-bridge-smoke.sh
+PASS shell Tests/run-linux-smoke.sh
+PASS shell Tests/run-locked-controller-smoke.sh
+PASS shell Tests/run-speech-controller-smoke.sh
+PASS shell Tests/run-stream-transport-smoke.sh

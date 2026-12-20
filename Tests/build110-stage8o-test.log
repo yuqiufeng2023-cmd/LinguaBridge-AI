@@ -1,0 +1,25 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback
+Stage 7A exit 0
+PASS: Stage 7A 3601 contiguous playback windows over 12h, long clock, seek and terminal bounds, caption boundaries, overlap/empty/size rejection
+Stage 7B exit 0
+PASS: Stage 7B 3601 padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation
+Stage 7C exit 0
+Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS
+Stage 7D exit 0
+Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS
+Stage 8B exit 0
+PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup
+Stage 8E exit 0
+PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated
+Stage 8J exit 0
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+Stage 8K exit 0
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+Stage 8L exit 0
+PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup
+Stage 8N exit 0
+PASS Stage 8N: 64 start predicate combinations, 16 callback combinations, deadline boundaries, invalid clocks and four background policies
+Production Swift parse: 25 files passed
+Shell syntax passed

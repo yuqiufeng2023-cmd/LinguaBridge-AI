@@ -1,0 +1,12 @@
+PASS Stage 8M: full engine identity, missing provider, foreground and live approval, all six capture states
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+PASS Stage 8L: legacy migration, incompatible filename isolation, mixed-generation fail-closed read, explicit orphan cleanup, corrupt v2 cleanup
+PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input
+PASS: Stage 8G foreground renderer ownership, stale callbacks, clear, expiry, authorization and 24h simulated updates
+PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates
+PASS: Stage 8I explicit one-shot native authorization, pending capture stop, fixed deadline, foreground/capture/clock revocation, 10000 repeated close cycles
+PASS production syntax parse
+PASS shell syntax
+PASS Stage 8M: single-use ticket identity, full engine identity, missing provider, foreground and live approval, all six capture states
+PASS final production syntax parse (25 files)

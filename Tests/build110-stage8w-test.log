@@ -1,0 +1,50 @@
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS Stage 8V: pre-cancelled HTTP and translation fail before transport
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed
+PASS: frozen credential/provider/preferences, invalid credentials, stale global configuration, explicit/Apple isolation, redacted descriptions
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)
+PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure
+PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota
+PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)
+PASS syntax LinguaBridge/API.swift
+PASS syntax LinguaBridge/Backup.swift
+PASS syntax LinguaBridge/BackupView.swift
+PASS syntax LinguaBridge/Extras.swift
+PASS syntax LinguaBridge/HistoryTools.swift
+PASS syntax LinguaBridge/LinguaBridgeApp.swift
+PASS syntax LinguaBridge/Live.swift
+PASS syntax LinguaBridge/LiveCameraScanner.swift
+PASS syntax LinguaBridge/LiveProtocol.swift
+PASS syntax LinguaBridge/LiveVideoAudio.swift
+PASS syntax LinguaBridge/MediaSubtitle.swift
+PASS syntax LinguaBridge/MediaTranslationView.swift
+PASS syntax LinguaBridge/OfflineTranslation.swift
+PASS syntax LinguaBridge/PhraseTools.swift
+PASS syntax LinguaBridge/PolishViews.swift
+PASS syntax LinguaBridge/PositionedTranslation.swift
+PASS syntax LinguaBridge/RegionCaptureChannel.swift
+PASS syntax LinguaBridge/RegionCaptureView.swift
+PASS syntax LinguaBridge/RegionLiveVideo.swift
+PASS syntax LinguaBridge/RegionPiPPreview.swift
+PASS syntax LinguaBridge/ScreenshotTools.swift
+PASS syntax LinguaBridge/SegmentQueue.swift
+PASS syntax LinguaBridge/Settings.swift
+PASS syntax LinguaBridge/Speech.swift
+PASS syntax BroadcastOCR/SampleHandler.swift
+PASS shell Scripts/build-ios.sh
+PASS shell Tests/run-apple-feature-bridge-smoke.sh
+PASS shell Tests/run-linux-smoke.sh
+PASS shell Tests/run-locked-controller-smoke.sh
+PASS shell Tests/run-speech-controller-smoke.sh
+PASS shell Tests/run-stream-transport-smoke.sh

@@ -1,0 +1,101 @@
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+PASS: fixed-language endpoint, exact single-language settings, all noise profiles, fail-closed echo and PCM protocol
+PASS: transcription event fixtures, duplicates, empty/failure events, invalid item/index
+PASS: ordered acknowledgements/finals, out-of-order completion, genuine repeats, stale events, predecessor mismatch, backlog bounds
+PASS: explicit-stop short candidate rescue, no silence/single-click/stale rescue, no duplicate send, PCM accounting
+PASS: VAD silence hangover, sparse impulse rejection, 26s continuous audio no loss, retry classification and attempt bounds
+PASS: Build 106 simulated 600-second silence, speech onset, single commit, PCM accounting and Italian caption
+PASS: adaptive 20-ms energy analysis, 100-ms frames, short/long pauses, low-volume input, 12-second cap and PCM conservation
+PASS: stable segment labels, pause markers, cancellation epoch and bounded adjacent translation context
+PASS: graceful input drain/cancel, timestamp-gap detection and capture/convert/send/commit accounting
+PASS: conservative Chinese/Italian wrong-language rejection and names/numbers preservation
+PASS: tiered timestamp budgets, mild drift warning, missing timestamps, repeated gaps, overlap and long-session accumulation
+PASS: audit regressions: cumulative timestamp gaps/overlaps, weak DC/quantization noise, quiet AC signal, ordered timeout recovery, retired events and unknown ack protection
+PASS: scoped failures before acknowledgement, ordered release, duplicate/late events, final-first precedence and bounded orphan failures
+PASS: all 1680 acknowledgement/terminal interleavings preserve ordered source, failure and silent segment identity
+PASS: overflow latch and bufferingNewest dropped-element semantics
+PASS: microphone handoff and bounded event ID de-duplication
+PASS: live credential candidates: case-insensitive official hosts, strict scheme/port/path/mode
+PASS: empty OpenAI audio ignored, malformed audio rejected, intentional speech partial salvage policy
+PASS: 5 nullable/error event fixture cases
+PASS: 12 Gemini PCM MIME/data cases
+PASS: clear during capture suppresses late visible captions without erasing history
+PASS: caption clear, retention, credential boundary, both screen directions, swap and script diagnostic
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+PASS: asynchronous ledger concurrent writes, persisted order, failed-write rollback, sticky failure, explicit clear, corrupt-file protection and retention cap
+PASS: file migration, atomic replacement, corruption rejection, failed migration retains defaults
+PASS: 8 usage metadata, estimation, invalid values and serialization cases.
+PASS: failed deletion retains published records; successful deletion clears them
+PASS: batch order, stable ID retry deduplication and favorites preservation
+PASS: 12 history migration, serialization, multilingual search, favorites, retention and deletion cases.
+15 positioned translation / phrase checks passed
+PASS: missing preference defaults and invalid preference rejection
+PASS: 2 DeepSeek backup migration checks.
+Backup round-trip, merge, validation and retry policy: passed (18 assertion groups)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+PASS: stop during rotation with empty tail, final before in-flight append, no-audio drain, cancellation during drain and stale callbacks (platform mocks)
+PASS: request handoff preserves engine and ordered buffers, stale callback rejected, user stop during rotation drains tail, bounded overflow/cancel (platform mocks)
+PASS: exact ordinary SpeechController callbacks, normal-stop error salvage, empty final salvage, timeout path, unexpected interruption preservation, empty failure, one completion, stale callbacks and request drain
+PASS: Gemini nonterminal enum and empty reason accepted without prematurely confirming, genuine failure reasons rejected
+PASS: all four SSE protocol terminal conditions, incomplete streams, CRLF/multiline events, credential splitting, tool/refusal and abnormal finishes
+PASS: bounded glossary, bidirectional term matching, scene instructions, normalized Gemini ID
+PASS: WebRTC analysis-frame conversion, injected VAD decisions, loud-background energy fallback and PCM byte accounting (native engine not run)
+PASS: mixed-case official OpenAI host sends streaming usage request (fixture only)
+PASS: multipart streaming/non-streaming permanent recovery survives wrapper; transient errors remain singleFailure
+PASS: streaming/non-streaming 429 explicit rate limit, quota, ambiguous header, long Retry-After, oversized body, mislabeled/missing MIME, HTML and mislabeled quota
+PASS: four production SSE request routes, preview callbacks, explicit terminal result and MIME/truncation rejection (fixture transport; not native Apple bytes or live network)
+PASS: Google official endpoint/header, source auto detection, positioned ID mapping, response row count, entity decoding, credential rejection (mock HTTP)
+PASS: SRT/VTT/ASS/TXT, bilingual ordering, timestamp accuracy, text sanitation, duplicate ID/overlap/bounds/incomplete export rejection
+PASS: dual-language session payload and strict server acknowledgement; same-language variants rejected, invalid keywords omitted
+PASS: 6048 crop geometry combinations, landscape/portrait, clamping and non-finite inputs
+PASS: subtitle timeline lookup, half-open boundaries, gaps, seeking in either direction, 4000 cues, three language modes
+PASS: private copy, byte equality, retained lifetime, cleanup, invalid input, 32 unique copies, original preservation
+PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs
+PASS: Stage 5 portable policy, 484 size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints
+PASS: Apple without providers, independent explicit provider, legacy global option, deleted or invalid selection fails closed
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: orientation and normalized ROI, invalid config, 120s arming window (not session duration), 1000 atomic latest-value replacements, stale generation and timestamp rejection, bounded text, pause and stop cleanup
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS: marker variants, 1000 blocked overlay snapshots, normal OCR, late response rejection, legacy mailbox defense, stop and late-write rejection
+PASS: Stage 6F real caption handoff, source match, timestamp boundaries, foreground and capture gates, length bounds, 1000 independent handoffs
+PASS: Stage 7A 3601 contiguous playback windows over 12h, long clock, seek and terminal bounds, caption boundaries, overlap/empty/size rejection
+PASS: Stage 7B 3601 padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation
+Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS
+Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS
+PASS: distinct PTS, normalized stable evidence, reset, invalid/gapped frames, mailbox freshness, legacy fallback, stale callback, duplicate polling, 172800 frames / 24h simulated
+PASS: diagnostic-only config, frame vs lifecycle, stale/paused/stopped, no text, wrong mode rejection, 10000 simulated frames, replacement-safe cleanup
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery
+PASS: Stage 8E diagnostic watchdog, start expiry, stale lease, duplicate and lifecycle heartbeat rejection, stop/revoke, clock rollback, 172800 video callbacks / 24h simulated
+PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input
+PASS: Stage 8G foreground renderer ownership, stale callbacks, clear, expiry, authorization and 24h simulated updates
+
+Swift syntax: 25/25 production files passed.
+Plist/entitlement/privacy: 5/5 parsed.
+Full portable regression reached final PASS under set -e; numeric process exit code not captured.

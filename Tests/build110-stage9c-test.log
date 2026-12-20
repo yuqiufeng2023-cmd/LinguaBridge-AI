@@ -1,0 +1,14 @@
+PASS Stage 9C: 2000 lease/refresh/revoke cycles, owner isolation, expiry, malformed digests, session cleanup, diagnostic rejection, canonical key parity
+PASS: distinct PTS, normalized stable evidence, reset, invalid/gapped frames, mailbox freshness, legacy fallback, stale callback, duplicate polling, 172800 frames / 24h simulated
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+PASS Stage 9B: 2000 atomic replacements, 2000 duplicate writes, 4000 conflicting/late writes, terminal stickiness, malformed/oversize/empty/FIFO/directory/symlink rejection, generation isolation
+PASS 25 production Swift syntax checks
+PASS 6 shell syntax checks
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+Native CryptoKit SHA-256 branch, iOS SDK type-check, device OCR/PiP and full history suite not run.

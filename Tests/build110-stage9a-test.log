@@ -1,0 +1,13 @@
+PASS Stage 9A: 20000 updates, 1000 duplicate polls, CJK reflow, full-key/clipped matches, exact boundaries, expiry, reset and generation isolation
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery
+PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+PASS production Swift syntax: 25 files
+PASS shell syntax: 6 files
+LinguaBridge.xcodeproj/project.pbxproj: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+BroadcastOCR/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+LinguaBridge/Info.plist: OK

@@ -1,0 +1,8 @@
+PASS Stage 9R: capped backoff, permanent errors, fresh-frame recovery, 20000 recovery cycles, 1000 stale reply sequences, cancelled sleep
+PASS Stage 9Q: 1000 duplicate frames, pause/freshness/time jumps/rollback, exact cue isolation, 20000 sequence cycles
+PASS Stage 9P: 20000 strict revision cycles, cache and stale cleanup, capture identity, cooperative cancellation and drain
+PASS: production region OCR gate, 1000 duplicate observations, stale/empty/invalid callbacks, canonical Unicode, reset/cache isolation, 5000 unique subtitles, bounded 128-entry cache
+PASS: 1000 duplicate mailbox reads, out-of-order frames, stale responses, pause/expiry, reset isolation, invalid timestamps, 5000 unique subtitles, bounded cache
+PASS 25 production Swift syntax checks
+PASS 12 shell syntax checks
+PASS Stage 9Q baseline manifest before editing

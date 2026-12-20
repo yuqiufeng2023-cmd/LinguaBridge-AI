@@ -1,0 +1,12 @@
+PASS: Stage 8I explicit one-shot native authorization, pending capture stop, fixed deadline, foreground/capture/clock revocation, 10000 repeated close cycles
+PASS: Stage 6F real caption handoff, source match, timestamp boundaries, foreground and capture gates, length bounds, 1000 independent handoffs
+PASS: Stage 8C host-only caption relay, generation isolation, dual-clock freshness, 1000 duplicate polls, feedback equality, invalid input, 172800 updates / 24h simulated
+PASS: Stage 8D no stale frame resurrection, residual monotonic lease, duplicate mutation rejection, reset recovery
+PASS: Stage 8F bounded foreground caption consumer, no stale replay/lease renewal, session isolation, authorization and 24h simulated continuous input
+PASS: Stage 8G foreground renderer ownership, stale callbacks, clear, expiry, authorization and 24h simulated updates
+PASS: Stage 8H exact recent full/clipped output feedback, bounded LRU, clear/reset and identity isolation, 86400 simulated updates
+
+Verified regression binary exit status: 6F=0 8C=0 8D=0 8F=0 8G=0 8H=0
+Production Swift parse: PASS (25 files)
+Property lists: PASS (5 files)
+Smoke script syntax: PASS

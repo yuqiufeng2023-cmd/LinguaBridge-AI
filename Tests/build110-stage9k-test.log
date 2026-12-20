@@ -1,0 +1,128 @@
+Swift version 6.1.2 (swift-6.1.2-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 11 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+warning: /home/agent/.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /home/agent/.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--25EC9959D07B537.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/18] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Emitting module SegmentQueueTests
+[9/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[10/19] /tmp/tmp.RVStN6MoCY/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[15/22] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.RVStN6MoCY/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/25] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (11.68s)
+Test Suite 'All tests' started at 2026-12-16 20:43:12.292
+Test Suite 'debug.xctest' started at 2026-12-16 20:43:12.296
+Test Suite 'SegmentQueueTests' started at 2026-12-16 20:43:12.296
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-16 20:43:12.296
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-16 20:43:12.298
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-16 20:43:12.298
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-16 20:43:12.298
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-16 20:43:12.298
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-16 20:43:12.299
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-16 20:43:12.299
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.008 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-16 20:43:12.308
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-16 20:43:12.308
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.012 (0.012) seconds
+Test Suite 'debug.xctest' passed at 2026-12-16 20:43:12.308
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.012 (0.012) seconds
+Test Suite 'All tests' passed at 2026-12-16 20:43:12.308
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.012 (0.012) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.1.2 (d6b70f9ef9eb207)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests passed after 0.001 seconds.
+RUN Stage 9K
+PASS 9K: 10000 timely and 10000 stale generation checks, exact/late expiry, no timer double count, caption retention and cancellation of last retry
+RUN Stage 9G
+PASS 9G: 10000 rollback/suspension budget cases, 30000 retry boundary checks and invalid time
+PASS 9G: 96 DNS cases, only the remaining slot of an opted-in reconnect before ready
+PASS 9G live controller with mocks: schedule/cancel, delayed restart denied, caption retention and owner release
+PASS 9G JSON + SSE fixtures: exact body limits, overflow sentinel, no partial replay, cancel, TLS, preflight offline and strict Retry-After
+RUN Stage 9J
+PASS 9J: 10000 one-use handoffs, stable frame bounds, source, target, Apple opt-in, segment and two-clock rejection
+PASS 9J host: one Apple call despite duplicate polls; missing pack, cancelled or superseded worker, media ownership drain; actual mailbox and mock session
+RUN Stage 9I
+PASS Stage 9I: 13 app languages, script isolation, probe failures, diagnostic/auto bypass, simulated 24h admissions fast=172800 accurate=86400, slow-work cooldown
+RUN Stage 9H
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+RUN Stage 9F
+PASS Stage 9F: extracted worker closures, 8 pack/operation combinations, duplicate callbacks and stale response (mock UI/session)
+PASS Stage 9F: Apple job identity, no original text in install job, duplicate guard, 2000 saturation attempts with cancellation-ignoring operations, deadline checks, stale response rejection, 10000 mixed completions
+RUN Stage 9E
+PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry
+PASS portable review 9K 9G 9J 9I 9H 9F 9E
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS Stage 8V: media reset cancels pending reconnect, retains captions and does not release unrelated owner (mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+PASS: fixed-language endpoint, exact single-language settings, all noise profiles, fail-closed echo and PCM protocol
+PASS: transcription event fixtures, duplicates, empty/failure events, invalid item/index
+PASS: ordered acknowledgements/finals, out-of-order completion, genuine repeats, stale events, predecessor mismatch, backlog bounds
+PASS: explicit-stop short candidate rescue, no silence/single-click/stale rescue, no duplicate send, PCM accounting
+PASS: VAD silence hangover, sparse impulse rejection, 26s continuous audio no loss, retry classification and attempt bounds
+PASS: Build 106 simulated 600-second silence, speech onset, single commit, PCM accounting and Italian caption
+PASS: adaptive 20-ms energy analysis, 100-ms frames, short/long pauses, low-volume input, 12-second cap and PCM conservation
+PASS: stable segment labels, pause markers, cancellation epoch and bounded adjacent translation context
+PASS: graceful input drain/cancel, timestamp-gap detection and capture/convert/send/commit accounting
+PASS: conservative Chinese/Italian wrong-language rejection and names/numbers preservation
+PASS: tiered timestamp budgets, mild drift warning, missing timestamps, repeated gaps, overlap and long-session accumulation
+PASS: audit regressions: cumulative timestamp gaps/overlaps, weak DC/quantization noise, quiet AC signal, ordered timeout recovery, retired events and unknown ack protection
+PASS: scoped failures before acknowledgement, ordered release, duplicate/late events, final-first precedence and bounded orphan failures
+PASS: all 1680 acknowledgement/terminal interleavings preserve ordered source, failure and silent segment identity
+PASS: overflow latch and bufferingNewest dropped-element semantics
+PASS: microphone handoff and bounded event ID de-duplication
+PASS: live credential candidates: case-insensitive official hosts, strict scheme/port/path/mode
+PASS: empty OpenAI audio ignored, malformed audio rejected, intentional speech partial salvage policy
+PASS: 5 nullable/error event fixture cases
+PASS: 12 Gemini PCM MIME/data cases
+PASS: clear during capture suppresses late visible captions without erasing history
+PASS: caption clear, retention, credential boundary, both screen directions, swap and script diagnostic
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+PASS Stage 9K combined

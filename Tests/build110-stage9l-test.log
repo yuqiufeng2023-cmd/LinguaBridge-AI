@@ -1,0 +1,82 @@
+Swift version 6.1.2 (swift-6.1.2-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS Swift syntax: 25 production sources
+PASS shell syntax: 11 scripts
+LinguaBridge.xcodeproj/project.pbxproj: OK
+LinguaBridge/Info.plist: OK
+LinguaBridge/RegionCapture.entitlements: OK
+LinguaBridge/PrivacyInfo.xcprivacy: OK
+BroadcastOCR/Info.plist: OK
+BroadcastOCR/RegionCapture.entitlements: OK
+PASS project source names, 91 unique object IDs, iOS 18.0 target, both v0.9.11 (110)
+warning: /home/agent/.swiftpm/configuration is not accessible or not writable, disabling user-level cache features.
+warning: /home/agent/.swiftpm/security is not accessible or not writable, disabling user-level cache features.
+Building for debugging...
+[0/13] Write sources
+[2/13] Write swift-version--25EC9959D07B537.txt
+[4/15] Compiling SegmentQueueCore SegmentQueue.swift
+[5/15] Emitting module SegmentQueueCore
+[6/16] Wrapping AST for SegmentQueueCore for debugging
+[8/18] Emitting module SegmentQueueTests
+[9/18] Compiling SegmentQueueTests SegmentQueueTests.swift
+[10/19] /tmp/tmp.eeWgy6L2sp/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageDiscoveredTests.derived/all-discovered-tests.swift
+[11/19] Write sources
+[12/19] Wrapping AST for SegmentQueueTests for debugging
+[14/21] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests SegmentQueueTests.swift
+[15/21] Emitting module LinguaBridgeCoreChecksPackageDiscoveredTests
+[16/22] Compiling LinguaBridgeCoreChecksPackageDiscoveredTests all-discovered-tests.swift
+[17/23] /tmp/tmp.eeWgy6L2sp/swiftpm/x86_64-unknown-linux-gnu/debug/LinguaBridgeCoreChecksPackageTests.derived/runner.swift
+[18/23] Write sources
+[19/23] Wrapping AST for LinguaBridgeCoreChecksPackageDiscoveredTests for debugging
+[21/25] Emitting module LinguaBridgeCoreChecksPackageTests
+[22/25] Compiling LinguaBridgeCoreChecksPackageTests runner.swift
+[23/26] Wrapping AST for LinguaBridgeCoreChecksPackageTests for debugging
+[24/26] Write Objects.LinkFileList
+[25/26] Linking LinguaBridgeCoreChecksPackageTests.xctest
+Build complete! (12.46s)
+Test Suite 'All tests' started at 2026-12-16 20:48:35.278
+Test Suite 'debug.xctest' started at 2026-12-16 20:48:35.279
+Test Suite 'SegmentQueueTests' started at 2026-12-16 20:48:35.279
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' started at 2026-12-16 20:48:35.279
+Test Case 'SegmentQueueTests.testCancelClearsAndCanReuse' passed (0.001 seconds)
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testEmptySegmentsRejected' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testFullQueueDoesNotEvict' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testInFlightDoesNotConsumePendingCapacity' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testInFlightRemainsRecoverableUntilCompletion' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testOrderAndDirection' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testOrderAndDirection' passed (0.0 seconds)
+Test Case 'SegmentQueueTests.testRepeatedUse' started at 2026-12-16 20:48:35.281
+Test Case 'SegmentQueueTests.testRepeatedUse' passed (0.015 seconds)
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' started at 2026-12-16 20:48:35.296
+Test Case 'SegmentQueueTests.testUnicodeByteLimit' passed (0.0 seconds)
+Test Suite 'SegmentQueueTests' passed at 2026-12-16 20:48:35.297
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'debug.xctest' passed at 2026-12-16 20:48:35.297
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+Test Suite 'All tests' passed at 2026-12-16 20:48:35.297
+	 Executed 8 tests, with 0 failures (0 unexpected) in 0.017 (0.017) seconds
+◇ Test run started.
+↳ Testing Library Version: 6.1.2 (d6b70f9ef9eb207)
+↳ Target Platform: x86_64-unknown-linux-gnu
+✔ Test run with 0 tests passed after 0.001 seconds.
+RUN Stage 9L
+PASS 9L: 10000 one-shot transitions, real mailbox overwrite after long suspension, orientation, conflicts, clear, dual clocks, segment and permission
+RUN Stage 9J
+PASS 9J: 10000 one-use handoffs, stable frame bounds, source, target, Apple opt-in, segment and two-clock rejection
+PASS 9J host: one Apple call despite duplicate polls; missing pack, cancelled or superseded worker, media ownership drain; actual mailbox and mock session
+RUN Stage 9H
+PASS Stage 9H: revoked before first and second chunk, chat and Google, no replay (URLProtocol)
+PASS Stage 9H: 500 unseen pause/resume cycles in real single-slot IPC, identical OCR and valid digest, owner invalidation, duplicate events, marker, legacy and expiry
+RUN Stage 8J
+PASS Stage 8J: start/expiry, stale duplicate, pause/stop, replacement, mutated callback, rollback, suspension, 24h active, owned cleanup
+RUN Stage 8K
+PASS Stage 8K: exclusive claims (1600 attempts), restart denial, isolated mailboxes, revoked late write, legacy cleanup, corrupt orphan cleanup, unrelated file preserved
+RUN Stage 8Z
+PASS Stage 8Z: 172800 fast callbacks, 10000 slow callbacks (2500 admitted), invalid time and crop geometry checks
+RUN Stage 9E
+PASS Stage 9E: real mailbox owner/source/expiry checks; 100000 synthetic ticks, 1000 raster builds plus one marker; revocation and allocation retry
+PASS portable review 9L 9J 9H 8J 8K 8Z 9E

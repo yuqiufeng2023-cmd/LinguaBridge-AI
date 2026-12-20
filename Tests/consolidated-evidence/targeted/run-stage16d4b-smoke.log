@@ -1,0 +1,4 @@
+['bash', 'Tests/run-stage16d4b-smoke.sh']
+PASS Stage16D4B: 12098 assertions (production controller / tagged simulated PCM)
+
+RESULT {"name": "run-stage16d4b-smoke", "status": "passed", "seconds": 14.76}

@@ -1,0 +1,11 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS: Stage 7A 3601 contiguous playback windows over 12h, long clock, seek and terminal bounds, caption boundaries, overlap/empty/size rejection
+PASS: Stage 7B 3601 padded windows, midpoint ownership and clipping, invalid timestamp rejection, strict silence policy, 5000 cache writes and context isolation
+Stage 7C: independent media track policy, settings keys, 24-hour rolling timeline PASS
+Stage 7D: played-only transcript, exact replay dedup, language/engine metadata, 24-hour timestamps, payload bounds and reset PASS
+PASS Stage 8Q: exact automatic resume context, scope/seek invalidation, played-only bounded anchor, cache reuse, 7201 simulated 24h windows with native completion vs manual pause boundaries
+PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback
+PASS Stage 8P: exact context, pause/retry reuse, stale-token rejection, 11 configuration isolation cases, 5000 bounded writes, file reset, captured scene/glossary in real API mock
+Production Swift parse: 25 files passed
+Shell syntax passed

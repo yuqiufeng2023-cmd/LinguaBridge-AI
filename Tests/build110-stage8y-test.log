@@ -1,0 +1,34 @@
+PASS Stage 8Y: 16000 policy/ownership cases; asynchronous retirement simulation
+PASS Stage 8N: 64 start predicate combinations, 16 callback combinations, deadline boundaries, invalid clocks and four background policies
+PASS Stage 8X: cancellation drain across root/child, stale/duplicate releases, 10000 mixed release cycles
+PASS syntax LinguaBridge/API.swift
+PASS syntax LinguaBridge/Backup.swift
+PASS syntax LinguaBridge/BackupView.swift
+PASS syntax LinguaBridge/Extras.swift
+PASS syntax LinguaBridge/HistoryTools.swift
+PASS syntax LinguaBridge/LinguaBridgeApp.swift
+PASS syntax LinguaBridge/Live.swift
+PASS syntax LinguaBridge/LiveCameraScanner.swift
+PASS syntax LinguaBridge/LiveProtocol.swift
+PASS syntax LinguaBridge/LiveVideoAudio.swift
+PASS syntax LinguaBridge/MediaSubtitle.swift
+PASS syntax LinguaBridge/MediaTranslationView.swift
+PASS syntax LinguaBridge/OfflineTranslation.swift
+PASS syntax LinguaBridge/PhraseTools.swift
+PASS syntax LinguaBridge/PolishViews.swift
+PASS syntax LinguaBridge/PositionedTranslation.swift
+PASS syntax LinguaBridge/RegionCaptureChannel.swift
+PASS syntax LinguaBridge/RegionCaptureView.swift
+PASS syntax LinguaBridge/RegionLiveVideo.swift
+PASS syntax LinguaBridge/RegionPiPPreview.swift
+PASS syntax LinguaBridge/ScreenshotTools.swift
+PASS syntax LinguaBridge/SegmentQueue.swift
+PASS syntax LinguaBridge/Settings.swift
+PASS syntax LinguaBridge/Speech.swift
+PASS syntax BroadcastOCR/SampleHandler.swift
+PASS shell Scripts/build-ios.sh
+PASS shell Tests/run-apple-feature-bridge-smoke.sh
+PASS shell Tests/run-linux-smoke.sh
+PASS shell Tests/run-locked-controller-smoke.sh
+PASS shell Tests/run-speech-controller-smoke.sh
+PASS shell Tests/run-stream-transport-smoke.sh

@@ -1,0 +1,13 @@
+Swift version 6.2.1 (swift-6.2.1-RELEASE)
+Target: x86_64-unknown-linux-gnu
+PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion
+PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)
+PASS Stage 8R: 4,000 concurrent terminal attempts, one result per request, error/success ordering, cancellation and new-request isolation
+PASS: three recognition modes, 4000 confidence/alignment cases, 4000-cue merge, invalid scores/timelines, numbers, excessive edits, stable IDs
+PASS: Stage 5 portable policy, 484 size combinations, portrait/landscape, cue/duration limits, frame boundaries, language validation, sidecar unchanged, format hints
+PASS Stage 8Q: exact automatic resume context, scope/seek invalidation, played-only bounded anchor, cache reuse, 7201 simulated 24h windows with native completion vs manual pause boundaries
+PASS Stage 8P: exact context, pause/retry reuse, stale-token rejection, 11 configuration isolation cases, 5000 bounded writes, file reset, captured scene/glossary in real API mock
+PASS Stage 8O: 4000 pause/resume transition checks; monotonic stall boundary, oscillation, invalid clocks and 24 hours of simulated progressing playback
+Production Swift parse: 24 files passed
+Shell syntax: 6 files passed
+BroadcastOCR: 1 Swift file passed; total production Swift files parsed: 25
