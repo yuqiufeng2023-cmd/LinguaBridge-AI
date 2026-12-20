@@ -1,0 +1,63 @@
+PASS baseline 10C SHA-256 manifest (checked before modifications)
+PASS 10D: 24,000 context admission cases, JSON separation, timing, adjacency, direction, complete pair and UTF-8 bounds, invalidation
+--- api (exit 0) ---
+PASS: independent preferences, migration, IME/mismatch guards, debounce identity and snapshot policies
+PASS Stage 8V: pre-cancelled HTTP and translation fail before transport
+PASS: 4 pagination failures and 5 mixed refusal/tool-call responses
+PASS: structured untrusted translation input and bounded previous-segment context
+PASS: new finish reasons, truncation, Unicode chunking, multi-request translation and local host checks
+PASS: stable mode IDs, legacy Codable decoding and credential scope compatibility
+PASS: DeepSeek official alias migration, favorite deduplication, thinking disabled, explicit Pro preservation, custom gateway isolation.
+PASS: 7 provider deletion and stale-editor regression cases.
+PASS: v0.8.2 11 safety/completeness checks (failed responses, blocked chat, Claude tool use, credential echo, error payload, header injection, path validation, empty input).
+PASS: 4 new regression checks (Gemini truncation, safety stop, encoded path, pagination limit).
+PASS: local private IPv4 allow/deny, no-key model listing and translation, credential rejection, optional parameter mapping for all 5 modes and old settings migration.
+PASS: original 8 API cases + Claude translation, pagination, truncation, rate-limit/redaction, credential scope (5 groups).
+--- live (exit 0) ---
+PASS: fixed-language endpoint, exact single-language settings, all noise profiles, fail-closed echo and PCM protocol
+PASS: transcription event fixtures, duplicates, empty/failure events, invalid item/index
+PASS: ordered acknowledgements/finals, out-of-order completion, genuine repeats, stale events, predecessor mismatch, backlog bounds
+PASS: explicit-stop short candidate rescue, no silence/single-click/stale rescue, no duplicate send, PCM accounting
+PASS: VAD silence hangover, sparse impulse rejection, 26s continuous audio no loss, retry classification and attempt bounds
+PASS: Build 106 simulated 600-second silence, speech onset, single commit, PCM accounting and Italian caption
+PASS: adaptive 20-ms energy analysis, 100-ms frames, short/long pauses, low-volume input, 12-second cap and PCM conservation
+PASS: stable segment labels, pause markers, cancellation epoch and bounded adjacent translation context
+PASS: graceful input drain/cancel, timestamp-gap detection and capture/convert/send/commit accounting
+PASS: conservative Chinese/Italian wrong-language rejection and names/numbers preservation
+PASS: tiered timestamp budgets, mild drift warning, missing timestamps, repeated gaps, overlap and long-session accumulation
+PASS: audit regressions: cumulative timestamp gaps/overlaps, weak DC/quantization noise, quiet AC signal, ordered timeout recovery, retired events and unknown ack protection
+PASS: scoped failures before acknowledgement, ordered release, duplicate/late events, final-first precedence and bounded orphan failures
+PASS: all 1680 acknowledgement/terminal interleavings preserve ordered source, failure and silent segment identity
+PASS: overflow latch and bufferingNewest dropped-element semantics
+PASS: microphone handoff and bounded event ID de-duplication
+PASS: live credential candidates: case-insensitive official hosts, strict scheme/port/path/mode
+PASS: empty OpenAI audio ignored, malformed audio rejected, intentional speech partial salvage policy
+PASS: 5 nullable/error event fixture cases
+PASS: 12 Gemini PCM MIME/data cases
+PASS: clear during capture suppresses late visible captions without erasing history
+PASS: caption clear, retention, credential boundary, both screen directions, swap and script diagnostic
+PASS: 4 transcript credential checks, including split delta
+PASS: 8 playback policy checks (not actual audio playback).
+PASS: 15 realtime protocol fixture cases (no network).
+--- 10c (exit 0) ---
+PASS 10C: 28 fixtures, 56000 direction checks in both orders; same-script pairs, ambiguity, names/numbers, mixed scripts and language variants
+--- controller (exit 0) ---
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS Stage 8V: media reset cancels pending reconnect, retains captions and does not release unrelated owner (mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+--- syntax (exit 0) ---
+PASS production Swift parse
+PASS shell syntax
