@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
+<key>CFBundleDisplayName</key><string>AI 随身翻译</string>
+<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+<key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+<key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>0.9.11</string>
+<key>CFBundleVersion</key><string>110</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.linguabridge.ai.interpreter.screenshot</string><key>CFBundleURLSchemes</key><array><string>linguabridge</string></array></dict></array>
+<key>NSLocalNetworkUsageDescription</key><string>连接您指定的局域网 Ollama 或 LM Studio 翻译服务。</string>
+<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>ITSAppUsesNonExemptEncryption</key><false/>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>使用麦克风进行语音翻译；实时模式将音频发送至您选择的云端服务商。</string>
+<key>NSSpeechRecognitionUsageDescription</key><string>将您选定的麦克风语音及音视频文件中的语音转换为文字，以便翻译。</string>
+<key>NSCameraUsageDescription</key><string>拍摄需要识别文字和翻译的图片。</string>
+<key>NSPhotoLibraryUsageDescription</key><string>选择需要翻译的图片或视频。</string>
+<key>UILaunchScreen</key><dict/>
+<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+<key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+<key>UIBackgroundModes</key><array><string>audio</string><string>screen-capture</string></array>
+<key>LinguaBridgeExperimentalScreenBackground</key><true/>
+<key>RegionCaptureGroup</key><string>$(REGION_CAPTURE_GROUP)</string>
+</dict></plist>

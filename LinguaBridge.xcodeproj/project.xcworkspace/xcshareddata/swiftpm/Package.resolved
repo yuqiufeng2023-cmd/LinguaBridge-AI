@@ -1,0 +1,13 @@
+{
+  "pins": [
+    {
+      "identity": "voiceactivitydetector",
+      "kind": "remoteSourceControl",
+      "location": "https://github.com/usespeakeasy/VoiceActivityDetector.git",
+      "state": {
+        "revision": "af2a72a72542a18d88668e74063c08bfffad53cf"
+      }
+    }
+  ],
+  "version": 2
+}
