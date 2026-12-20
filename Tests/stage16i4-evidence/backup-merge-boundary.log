@@ -1,0 +1,5 @@
+PASS same UUID with different endpoint receives fresh ID and isolated favorites
+PASS equivalent scope retains original provider and merges favorites
+PASS different parameters do not overwrite existing provider
+PASS percent-encoded known-pattern secret rejected
+PASS explicitly known arbitrary key rejected

@@ -1,0 +1,7 @@
+# v0.9.9 review (2026-12-14)
+
+Base: complete v0.9.8 source downloaded from GitHub Actions artifact 16787496069.
+
+Changes: both interpreter screens offer automatic text submission after a 2-second idle period, immediate explicit paste when enabled, and manual submission. Ordinary interpreter retains its existing More menu and adds an always-visible clear control. Clear invalidates in-flight operations. Realtime interpreter has independent persisted language selections (default local zh-CN / remote it-IT), direct pickers, and a physical language swap that preserves transcript direction and language attribution. Language changes are disallowed during active work. Existing 0/180-degree rotation and microphone handoff are retained. Added conservative unexpected-script diagnostics; they do not modify captions or force the OpenAI service's input language.
+
+Validation: Swift frontend syntax parse of app sources; git diff --check; swift test (8 queue tests, zero failures); Tests/run-linux-smoke.sh (all groups pass, including new draft policy and script/side-routing assertions). These are local Linux checks, not iOS SDK type-checking or a device run. No live service calls, real speech recognition accuracy, audio handoff latency, touch target usability, or prolonged device stability validated. OpenAI source language remains service-controlled; incorrect language recognition is not resolved by the diagnostic. The realtime feature remains experimental.

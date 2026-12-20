@@ -1,0 +1,3 @@
+ERROR: Full Xcode and iOS SDK are required (macOS). No iOS build performed.
+ERROR: Full Xcode and iOS SDK are required (macOS). No iOS build performed.
+ERROR: Full Xcode and an installed iOS simulator are required. No native tests performed.

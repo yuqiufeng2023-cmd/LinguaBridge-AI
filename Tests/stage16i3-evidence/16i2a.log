@@ -1,0 +1,2 @@
+PASS: 82 Stage16I2A inbound protocol assertions
+PASS: 3 source wiring checks (not native execution)

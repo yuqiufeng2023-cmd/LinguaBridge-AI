@@ -1,0 +1,29 @@
+test_app_vad_required (__main__.DependencyTests.test_app_vad_required) ... ok
+test_baseline (__main__.DependencyTests.test_baseline) ... ok
+test_checkout_dirty (__main__.DependencyTests.test_checkout_dirty) ... ok
+test_checkout_matches (__main__.DependencyTests.test_checkout_matches) ... ok
+test_checkout_unexpected (__main__.DependencyTests.test_checkout_unexpected) ... ok
+test_checkout_wrong_commit (__main__.DependencyTests.test_checkout_wrong_commit) ... ok
+test_duplicate_concurrency_setting (__main__.DependencyTests.test_duplicate_concurrency_setting) ... ok
+test_extension_unsafe (__main__.DependencyTests.test_extension_unsafe) ... ok
+test_extra_pin (__main__.DependencyTests.test_extra_pin) ... ok
+test_framework_removed (__main__.DependencyTests.test_framework_removed) ... ok
+test_lock_missing (__main__.DependencyTests.test_lock_missing) ... ok
+test_lock_revision (__main__.DependencyTests.test_lock_revision) ... ok
+test_native_global_warning_gate (__main__.DependencyTests.test_native_global_warning_gate) ... ok
+test_native_host_changed (__main__.DependencyTests.test_native_host_changed) ... ok
+test_native_source_missing (__main__.DependencyTests.test_native_source_missing) ... ok
+test_pipeline_wiring (__main__.DependencyTests.test_pipeline_wiring) ... ok
+test_project_revision (__main__.DependencyTests.test_project_revision) ... ok
+test_source_missing (__main__.DependencyTests.test_source_missing) ... ok
+test_strict_concurrency_downgraded (__main__.DependencyTests.test_strict_concurrency_downgraded) ... ok
+test_strict_concurrency_removed (__main__.DependencyTests.test_strict_concurrency_removed) ... ok
+test_swift_mode (__main__.DependencyTests.test_swift_mode) ... ok
+test_unwired_source (__main__.DependencyTests.test_unwired_source) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.074s
+
+OK
+Dependency pin, target membership and build settings verified (static only)
+Dependency pin, target membership and build settings verified; checkout verified

@@ -1,0 +1,1354 @@
+{
+  "run-stage14a-smoke": [
+    "bash",
+    "Tests/run-stage14a-smoke.sh"
+  ],
+  "run-stage14b-smoke": [
+    "bash",
+    "Tests/run-stage14b-smoke.sh"
+  ],
+  "run-stage14c-smoke": [
+    "bash",
+    "Tests/run-stage14c-smoke.sh"
+  ],
+  "run-stage14d-smoke": [
+    "bash",
+    "Tests/run-stage14d-smoke.sh"
+  ],
+  "run-stage14e-smoke": [
+    "bash",
+    "Tests/run-stage14e-smoke.sh"
+  ],
+  "run-stage13f-smoke": [
+    "bash",
+    "Tests/run-stage13f-smoke.sh"
+  ],
+  "Build110Stage10GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10GSmoke.swift"
+  ],
+  "Build110Stage10LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10LSmoke.swift"
+  ],
+  "run-stage13a-smoke": [
+    "bash",
+    "Tests/run-stage13a-smoke.sh"
+  ],
+  "run-stage13b-smoke": [
+    "bash",
+    "Tests/run-stage13b-smoke.sh"
+  ],
+  "run-stage13c-smoke": [
+    "bash",
+    "Tests/run-stage13c-smoke.sh"
+  ],
+  "run-stage13d-smoke": [
+    "bash",
+    "Tests/run-stage13d-smoke.sh"
+  ],
+  "run-stage13e-smoke": [
+    "bash",
+    "Tests/run-stage13e-smoke.sh"
+  ],
+  "run-locked-controller-smoke": [
+    "bash",
+    "Tests/run-locked-controller-smoke.sh"
+  ],
+  "run-stream-transport-smoke": [
+    "bash",
+    "Tests/run-stream-transport-smoke.sh"
+  ],
+  "project-portable": [
+    "bash",
+    "Tests/run-build110-review.sh"
+  ],
+  "Build110Stage10ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ESmoke.swift"
+  ],
+  "Build110Stage10FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10FSmoke.swift"
+  ],
+  "Build110Stage10HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10HSmoke.swift"
+  ],
+  "Build110Stage10ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10ISmoke.swift"
+  ],
+  "Build110Stage10JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10JSmoke.swift"
+  ],
+  "Build110Stage10KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10KSmoke.swift"
+  ],
+  "Build110Stage10BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10BSmoke.swift"
+  ],
+  "Build110Stage10CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10CSmoke.swift"
+  ],
+  "Build110Stage10DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Stage10DSmoke.swift"
+  ],
+  "LiveSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/LiveSmoke.swift"
+  ],
+  "APISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/APISmoke.swift"
+  ],
+  "Build110Stage11ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ZSmoke.swift"
+  ],
+  "run-stage11z-replay": [
+    "bash",
+    "Tests/run-stage11z-replay.sh"
+  ],
+  "run-stage11u-replay": [
+    "bash",
+    "Tests/run-stage11u-replay.sh"
+  ],
+  "run-stage11v-replay": [
+    "bash",
+    "Tests/run-stage11v-replay.sh"
+  ],
+  "run-stage11w-replay": [
+    "bash",
+    "Tests/run-stage11w-replay.sh"
+  ],
+  "run-stage11x-replay": [
+    "bash",
+    "Tests/run-stage11x-replay.sh"
+  ],
+  "run-stage11y-replay": [
+    "bash",
+    "Tests/run-stage11y-replay.sh"
+  ],
+  "BackupSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "LinguaBridge/Backup.swift",
+    "Tests/BackupSmoke.swift"
+  ],
+  "Build110Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Build110Smoke.swift"
+  ],
+  "Build110Stage10ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage10ASmoke.swift"
+  ],
+  "Build110Stage11ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11ASmoke.swift"
+  ],
+  "Build110Stage11BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11BSmoke.swift"
+  ],
+  "Build110Stage11DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11DSmoke.swift"
+  ],
+  "Build110Stage11ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ESmoke.swift"
+  ],
+  "Build110Stage11FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11FSmoke.swift"
+  ],
+  "Build110Stage11GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage11GSmoke.swift"
+  ],
+  "Build110Stage11HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11HSmoke.swift"
+  ],
+  "Build110Stage11ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage11ISmoke.swift"
+  ],
+  "Build110Stage11JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11JSmoke.swift"
+  ],
+  "Build110Stage11KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11KSmoke.swift"
+  ],
+  "Build110Stage11LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11LSmoke.swift"
+  ],
+  "Build110Stage11MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11MSmoke.swift"
+  ],
+  "Build110Stage11NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11NSmoke.swift"
+  ],
+  "Build110Stage11OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11OSmoke.swift"
+  ],
+  "Build110Stage11PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11PSmoke.swift"
+  ],
+  "Build110Stage11QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11QSmoke.swift"
+  ],
+  "Build110Stage11RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11RSmoke.swift"
+  ],
+  "Build110Stage11SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11SSmoke.swift"
+  ],
+  "Build110Stage11TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11TSmoke.swift"
+  ],
+  "Build110Stage11USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11USmoke.swift"
+  ],
+  "Build110Stage11VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11VSmoke.swift"
+  ],
+  "Build110Stage11WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11WSmoke.swift"
+  ],
+  "Build110Stage11XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11XSmoke.swift"
+  ],
+  "Build110Stage11YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "-warnings-as-errors",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage11YSmoke.swift"
+  ],
+  "Build110Stage2Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage2Smoke.swift"
+  ],
+  "Build110Stage3Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage3Smoke.swift"
+  ],
+  "Build110Stage4Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage4Smoke.swift"
+  ],
+  "Build110Stage5Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage5Smoke.swift"
+  ],
+  "Build110Stage6BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6BSmoke.swift"
+  ],
+  "Build110Stage6CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6CSmoke.swift"
+  ],
+  "Build110Stage6DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6DSmoke.swift"
+  ],
+  "Build110Stage6ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage6ESmoke.swift"
+  ],
+  "Build110Stage6FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage6FSmoke.swift"
+  ],
+  "Build110Stage6Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage6Smoke.swift"
+  ],
+  "Build110Stage7ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7ASmoke.swift"
+  ],
+  "Build110Stage7BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7BSmoke.swift"
+  ],
+  "Build110Stage7CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7CSmoke.swift"
+  ],
+  "Build110Stage7DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage7DSmoke.swift"
+  ],
+  "Build110Stage8ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ASmoke.swift"
+  ],
+  "Build110Stage8BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8BSmoke.swift"
+  ],
+  "Build110Stage8CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8CSmoke.swift"
+  ],
+  "Build110Stage8DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8DSmoke.swift"
+  ],
+  "Build110Stage8ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ESmoke.swift"
+  ],
+  "Build110Stage8FSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8FSmoke.swift"
+  ],
+  "Build110Stage8GSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8GSmoke.swift"
+  ],
+  "Build110Stage8HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8HSmoke.swift"
+  ],
+  "Build110Stage8ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage8ISmoke.swift"
+  ],
+  "Build110Stage8JSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8JSmoke.swift"
+  ],
+  "Build110Stage8KSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8KSmoke.swift"
+  ],
+  "Build110Stage8LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8LSmoke.swift"
+  ],
+  "Build110Stage8MSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8MSmoke.swift"
+  ],
+  "Build110Stage8NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8NSmoke.swift"
+  ],
+  "Build110Stage8OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8OSmoke.swift"
+  ],
+  "Build110Stage8PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8PSmoke.swift"
+  ],
+  "Build110Stage8QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8QSmoke.swift"
+  ],
+  "Build110Stage8RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8RSmoke.swift"
+  ],
+  "Build110Stage8SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8SSmoke.swift"
+  ],
+  "Build110Stage8TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8TSmoke.swift"
+  ],
+  "Build110Stage8WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/Build110Stage8WSmoke.swift"
+  ],
+  "Build110Stage8XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8XSmoke.swift"
+  ],
+  "Build110Stage8YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage8YSmoke.swift"
+  ],
+  "Build110Stage8ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage8ZSmoke.swift"
+  ],
+  "Build110Stage9ASmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9ASmoke.swift"
+  ],
+  "Build110Stage9BSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9BSmoke.swift"
+  ],
+  "Build110Stage9CSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9CSmoke.swift"
+  ],
+  "Build110Stage9DSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/MediaSubtitle.swift",
+    "Tests/Build110Stage9DSmoke.swift"
+  ],
+  "Build110Stage9ESmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ESmoke.swift"
+  ],
+  "Build110Stage9HSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9HSmoke.swift"
+  ],
+  "Build110Stage9ISmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ISmoke.swift"
+  ],
+  "Build110Stage9LSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9LSmoke.swift"
+  ],
+  "Build110Stage9NSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9NSmoke.swift"
+  ],
+  "Build110Stage9OSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9OSmoke.swift"
+  ],
+  "Build110Stage9PSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9PSmoke.swift"
+  ],
+  "Build110Stage9QSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9QSmoke.swift"
+  ],
+  "Build110Stage9RSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9RSmoke.swift"
+  ],
+  "Build110Stage9SSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9SSmoke.swift"
+  ],
+  "Build110Stage9TSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "Tests/Build110Stage9TSmoke.swift"
+  ],
+  "Build110Stage9USmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9USmoke.swift"
+  ],
+  "Build110Stage9VSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9VSmoke.swift"
+  ],
+  "Build110Stage9WSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9WSmoke.swift"
+  ],
+  "Build110Stage9XSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9XSmoke.swift"
+  ],
+  "Build110Stage9YSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9YSmoke.swift"
+  ],
+  "Build110Stage9ZSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Build110Stage9ZSmoke.swift"
+  ],
+  "Feature103Smoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/LiveProtocol.swift",
+    "Tests/Feature103Smoke.swift"
+  ],
+  "HistorySmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/HistoryTools.swift",
+    "Tests/HistorySmoke.swift"
+  ],
+  "PolishSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "LinguaBridge/PositionedTranslation.swift",
+    "LinguaBridge/PhraseTools.swift",
+    "Tests/PolishSmoke.swift"
+  ],
+  "Stage11VMix": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/RegionCaptureChannel.swift",
+    "Tests/Stage11VMix.swift"
+  ],
+  "UsageSmoke": [
+    "swiftc",
+    "-swift-version",
+    "5",
+    "LinguaBridge/API.swift",
+    "Tests/UsageSmoke.swift"
+  ],
+  "run-apple-feature-bridge-smoke": [
+    "bash",
+    "Tests/run-apple-feature-bridge-smoke.sh"
+  ],
+  "run-speech-controller-smoke": [
+    "bash",
+    "Tests/run-speech-controller-smoke.sh"
+  ],
+  "run-stage9f-smoke": [
+    "bash",
+    "Tests/run-stage9f-smoke.sh"
+  ],
+  "run-stage9g-smoke": [
+    "bash",
+    "Tests/run-stage9g-smoke.sh"
+  ],
+  "run-stage9j-smoke": [
+    "bash",
+    "Tests/run-stage9j-smoke.sh"
+  ],
+  "run-stage9k-smoke": [
+    "bash",
+    "Tests/run-stage9k-smoke.sh"
+  ],
+  "run-stage9m-smoke": [
+    "bash",
+    "Tests/run-stage9m-smoke.sh"
+  ],
+  "run-stage12a-smoke": [
+    "bash",
+    "Tests/run-stage12a-smoke.sh"
+  ],
+  "run-stage12b-smoke": [
+    "bash",
+    "Tests/run-stage12b-smoke.sh"
+  ],
+  "run-stage12c-smoke": [
+    "bash",
+    "Tests/run-stage12c-smoke.sh"
+  ],
+  "run-stage15c-smoke": [
+    "bash",
+    "Tests/run-stage15c-smoke.sh"
+  ],
+  "run-stage16b-smoke": [
+    "bash",
+    "Tests/run-stage16b-smoke.sh"
+  ],
+  "run-stage16b2-smoke": [
+    "bash",
+    "Tests/run-stage16b2-smoke.sh"
+  ],
+  "run-stage16b3-smoke": [
+    "bash",
+    "Tests/run-stage16b3-smoke.sh"
+  ],
+  "run-stage16c1-smoke": [
+    "bash",
+    "Tests/run-stage16c1-smoke.sh"
+  ],
+  "run-stage16c2-smoke": [
+    "bash",
+    "Tests/run-stage16c2-smoke.sh"
+  ],
+  "run-stage16c3-smoke": [
+    "bash",
+    "Tests/run-stage16c3-smoke.sh"
+  ],
+  "run-stage16d1-smoke": [
+    "bash",
+    "Tests/run-stage16d1-smoke.sh"
+  ],
+  "run-stage16d2-smoke": [
+    "bash",
+    "Tests/run-stage16d2-smoke.sh"
+  ],
+  "run-stage16d3-smoke": [
+    "bash",
+    "Tests/run-stage16d3-smoke.sh"
+  ],
+  "run-stage16d3b-smoke": [
+    "bash",
+    "Tests/run-stage16d3b-smoke.sh"
+  ],
+  "run-stage16d4-smoke": [
+    "bash",
+    "Tests/run-stage16d4-smoke.sh"
+  ],
+  "run-stage16d4b-smoke": [
+    "bash",
+    "Tests/run-stage16d4b-smoke.sh"
+  ],
+  "run-stage16d5-smoke": [
+    "bash",
+    "Tests/run-stage16d5-smoke.sh"
+  ],
+  "run-stage16d6-smoke": [
+    "bash",
+    "Tests/run-stage16d6-smoke.sh"
+  ],
+  "run-stage16d7-smoke": [
+    "bash",
+    "Tests/run-stage16d7-smoke.sh"
+  ],
+  "run-stage16e1-replay": [
+    "bash",
+    "Tests/run-stage16e1-replay.sh"
+  ],
+  "run-stage16e1-smoke": [
+    "bash",
+    "Tests/run-stage16e1-smoke.sh"
+  ],
+  "run-stage16e2-smoke": [
+    "bash",
+    "Tests/run-stage16e2-smoke.sh"
+  ],
+  "run-stage16e3-smoke": [
+    "bash",
+    "Tests/run-stage16e3-smoke.sh"
+  ],
+  "run-stage16e4-smoke": [
+    "bash",
+    "Tests/run-stage16e4-smoke.sh"
+  ],
+  "run-stage16e5-smoke": [
+    "bash",
+    "Tests/run-stage16e5-smoke.sh"
+  ],
+  "run-stage16e6-smoke": [
+    "bash",
+    "Tests/run-stage16e6-smoke.sh"
+  ],
+  "run-stage16e7-smoke": [
+    "bash",
+    "Tests/run-stage16e7-smoke.sh"
+  ],
+  "run-stage16e7b-smoke": [
+    "bash",
+    "Tests/run-stage16e7b-smoke.sh"
+  ],
+  "run-stage16e7c-smoke": [
+    "bash",
+    "Tests/run-stage16e7c-smoke.sh"
+  ],
+  "run-stage16e7d-smoke": [
+    "bash",
+    "Tests/run-stage16e7d-smoke.sh"
+  ],
+  "run-stage16e7e-smoke": [
+    "bash",
+    "Tests/run-stage16e7e-smoke.sh"
+  ],
+  "run-stage16e7f-smoke": [
+    "bash",
+    "Tests/run-stage16e7f-smoke.sh"
+  ],
+  "run-stage16e7g-smoke": [
+    "bash",
+    "Tests/run-stage16e7g-smoke.sh"
+  ],
+  "run-stage16f1-smoke": [
+    "bash",
+    "Tests/run-stage16f1-smoke.sh"
+  ],
+  "run-stage16f2-smoke": [
+    "bash",
+    "Tests/run-stage16f2-smoke.sh"
+  ],
+  "run-stage16f3-smoke": [
+    "bash",
+    "Tests/run-stage16f3-smoke.sh"
+  ],
+  "run-stage16f4-smoke": [
+    "bash",
+    "Tests/run-stage16f4-smoke.sh"
+  ],
+  "run-stage16g1-smoke": [
+    "bash",
+    "Tests/run-stage16g1-smoke.sh"
+  ],
+  "run-stage16g2-smoke": [
+    "bash",
+    "Tests/run-stage16g2-smoke.sh"
+  ],
+  "run-stage16g3-smoke": [
+    "bash",
+    "Tests/run-stage16g3-smoke.sh"
+  ],
+  "run-stage16g4-smoke": [
+    "bash",
+    "Tests/run-stage16g4-smoke.sh"
+  ],
+  "run-stage16h2-smoke": [
+    "bash",
+    "Tests/run-stage16h2-smoke.sh"
+  ],
+  "run-stage16i2a-smoke": [
+    "bash",
+    "Tests/run-stage16i2a-smoke.sh"
+  ],
+  "run-stage16i3-smoke": [
+    "bash",
+    "Tests/run-stage16i3-smoke.sh"
+  ],
+  "run-stage16i4fix1-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix1-smoke.sh"
+  ],
+  "run-stage16i4fix10-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix10-smoke.sh"
+  ],
+  "run-stage16i4fix11-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11-smoke.sh"
+  ],
+  "run-stage16i4fix11b-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11b-smoke.sh"
+  ],
+  "run-stage16i4fix11c-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11c-smoke.sh"
+  ],
+  "run-stage16i4fix11d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11d-smoke.sh"
+  ],
+  "run-stage16i4fix11e-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix11e-smoke.sh"
+  ],
+  "run-stage16i4fix12a-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12a-smoke.sh"
+  ],
+  "run-stage16i4fix12b-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12b-smoke.sh"
+  ],
+  "run-stage16i4fix12c-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12c-smoke.sh"
+  ],
+  "run-stage16i4fix12d-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12d-smoke.sh"
+  ],
+  "run-stage16i4fix12e-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12e-smoke.sh"
+  ],
+  "run-stage16i4fix12f-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12f-smoke.sh"
+  ],
+  "run-stage16i4fix12g-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12g-smoke.sh"
+  ],
+  "run-stage16i4fix12h-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12h-smoke.sh"
+  ],
+  "run-stage16i4fix12i-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix12i-smoke.sh"
+  ],
+  "run-stage16i4fix2-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix2-smoke.sh"
+  ],
+  "run-stage16i4fix3-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix3-smoke.sh"
+  ],
+  "run-stage16i4fix4-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix4-smoke.sh"
+  ],
+  "run-stage16i4fix5-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix5-smoke.sh"
+  ],
+  "run-stage16i4fix6-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix6-smoke.sh"
+  ],
+  "run-stage16i4fix7-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix7-smoke.sh"
+  ],
+  "run-stage16i4fix8-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix8-smoke.sh"
+  ],
+  "run-stage16i4fix9-smoke": [
+    "bash",
+    "Tests/run-stage16i4fix9-smoke.sh"
+  ],
+  "run-stage16x-clusterA-p101-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterA-p101-smoke.sh"
+  ],
+  "run-stage16x-clusterA-p105-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterA-p105-smoke.sh"
+  ],
+  "run-stage16x-clusterA-p106-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterA-p106-smoke.sh"
+  ],
+  "run-stage16x-clusterC-p103-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterC-p103-smoke.sh"
+  ],
+  "run-stage16x-clusterC-p104-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterC-p104-smoke.sh"
+  ],
+  "run-stage16x-clusterC-p2-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterC-p2-smoke.sh"
+  ],
+  "run-stage16x-clusterD-r205-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterD-r205-smoke.sh"
+  ],
+  "run-stage16x-clusterD-r206-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterD-r206-smoke.sh"
+  ],
+  "run-stage16x-clusterD-r207-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterD-r207-smoke.sh"
+  ],
+  "run-stage16x-clusterD-r208-smoke": [
+    "bash",
+    "Tests/run-stage16x-clusterD-r208-smoke.sh"
+  ],
+  "run-stage16x-keyboard-clusterb-smoke": [
+    "bash",
+    "Tests/run-stage16x-keyboard-clusterb-smoke.sh"
+  ],
+  "run-stage16x-r2-keyboard-revocation-smoke": [
+    "bash",
+    "Tests/run-stage16x-r2-keyboard-revocation-smoke.sh"
+  ],
+  "run-consolidated-authorization-smoke": [
+    "bash",
+    "Tests/run-consolidated-authorization-smoke.sh"
+  ],
+  "run-consolidated-closure-smoke": [
+    "bash",
+    "Tests/run-consolidated-closure-smoke.sh"
+  ],
+  "run-consolidated-data-safety-smoke": [
+    "bash",
+    "Tests/run-consolidated-data-safety-smoke.sh"
+  ],
+  "run-consolidated-history-bounded-smoke": [
+    "bash",
+    "Tests/run-consolidated-history-bounded-smoke.sh"
+  ],
+  "run-consolidated-live-reliability-smoke": [
+    "bash",
+    "Tests/run-consolidated-live-reliability-smoke.sh"
+  ],
+  "run-consolidated-model-list-smoke": [
+    "bash",
+    "Tests/run-consolidated-model-list-smoke.sh"
+  ],
+  "run-consolidated-preview-smoke": [
+    "bash",
+    "Tests/run-consolidated-preview-smoke.sh"
+  ],
+  "run-consolidated-region-smoke": [
+    "bash",
+    "Tests/run-consolidated-region-smoke.sh"
+  ],
+  "run-consolidated-settings-smoke": [
+    "bash",
+    "Tests/run-consolidated-settings-smoke.sh"
+  ],
+  "run-consolidated-stream-model-smoke": [
+    "bash",
+    "Tests/run-consolidated-stream-model-smoke.sh"
+  ],
+  "run-consolidated-tail-smoke": [
+    "bash",
+    "Tests/run-consolidated-tail-smoke.sh"
+  ],
+  "run-stage16r2a1-smoke": [
+    "bash",
+    "Tests/run-stage16r2a1-smoke.sh"
+  ],
+  "run-stage16r2a2-smoke": [
+    "bash",
+    "Tests/run-stage16r2a2-smoke.sh"
+  ],
+  "run-stage16y-r204-grapheme-scalar-smoke": [
+    "bash",
+    "Tests/run-stage16y-r204-grapheme-scalar-smoke.sh"
+  ],
+  "run-stage16x-r3a1-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3a1-smoke.sh"
+  ],
+  "run-stage16x-r3a4-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3a4-smoke.sh"
+  ],
+  "run-stage16x-r3b5-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3b5-smoke.sh"
+  ],
+  "run-stage16x-r3b6-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3b6-smoke.sh"
+  ],
+  "run-stage16x-r3b2-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3b2-smoke.sh"
+  ],
+  "run-stage16x-r3c3-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3c3-smoke.sh"
+  ],
+  "run-stage16x-r3c7-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3c7-smoke.sh"
+  ],
+  "run-stage16x-r3d6a-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3d6a-smoke.sh"
+  ],
+  "run-stage16x-r3d6b-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3d6b-smoke.sh"
+  ],
+  "run-stage16x-r3dev-smoke": [
+    "bash",
+    "Tests/run-stage16x-r3dev-smoke.sh"
+  ],
+  "run-stage16x-r4a1-smoke": [
+    "bash",
+    "Tests/run-stage16x-r4a1-smoke.sh"
+  ],
+  "run-stage16x-r4b2-smoke": [
+    "bash",
+    "Tests/run-stage16x-r4b2-smoke.sh"
+  ],
+  "run-stage16x-r4c6b-smoke": [
+    "bash",
+    "Tests/run-stage16x-r4c6b-smoke.sh"
+  ],
+  "run-stage16x-r4c3v1-smoke": [
+    "bash",
+    "Tests/run-stage16x-r4c3v1-smoke.sh"
+  ]
+}

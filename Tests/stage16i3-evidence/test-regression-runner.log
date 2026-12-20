@@ -1,0 +1,22 @@
+test_partial_and_hidden_output_rejected (__main__.BuildFreshnessTests.test_partial_and_hidden_output_rejected) ... ok
+test_complete (__main__.RunnerTests.test_complete) ... ok
+test_empty_range (__main__.RunnerTests.test_empty_range) ... ok
+test_failure_is_not_success (__main__.RunnerTests.test_failure_is_not_success) ... ok
+test_invalid_timeout (__main__.RunnerTests.test_invalid_timeout) ... ok
+test_range (__main__.RunnerTests.test_range) ... ok
+test_refuse_path_traversal (__main__.RunnerTests.test_refuse_path_traversal) ... ok
+test_refuse_reserved_name (__main__.RunnerTests.test_refuse_reserved_name) ... ok
+test_refuse_stale_result (__main__.RunnerTests.test_refuse_stale_result) ... ok
+test_timeout_is_not_success (__main__.RunnerTests.test_timeout_is_not_success) ... ok
+test_exact_plan_union (__main__.UnifiedPlanTests.test_exact_plan_union) ... ok
+test_experimental_full_build_gate (__main__.UnifiedPlanTests.test_experimental_full_build_gate) ... ok
+test_missing_native_tools_fails_closed (__main__.UnifiedPlanTests.test_missing_native_tools_fails_closed) ... ok
+test_native_target_wiring (__main__.UnifiedPlanTests.test_native_target_wiring) ... ok
+test_native_test_gate (__main__.UnifiedPlanTests.test_native_test_gate) ... ok
+test_pins (__main__.WorkflowTests.test_pins) ... ok
+test_release_gate (__main__.WorkflowTests.test_release_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 17 tests in 12.863s
+
+OK

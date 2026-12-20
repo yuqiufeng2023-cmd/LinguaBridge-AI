@@ -1,0 +1,1 @@
+Linux Swift 6.2.1, Swift 5 language mode: strict typecheck of 9 portable production files and strict build/run of storage smoke succeeded; native XCTest source typechecked against portable testable module, NOT run on iOS; all 26 production Swift files and native test source parsed. No Xcode available.

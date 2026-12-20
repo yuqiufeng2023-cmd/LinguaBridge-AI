@@ -1,0 +1,2 @@
+PASS 2416 native PiP authorization and current-caption assertions
+PASS 25 source integration checks (not native runtime)

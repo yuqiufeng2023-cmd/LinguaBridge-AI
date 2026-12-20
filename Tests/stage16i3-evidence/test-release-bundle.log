@@ -1,0 +1,36 @@
+test_both_groups_wrong (__main__.BundleTests.test_both_groups_wrong) ... ok
+test_both_ids_wrong (__main__.BundleTests.test_both_ids_wrong) ... ok
+test_changed_notices (__main__.BundleTests.test_changed_notices) ... ok
+test_empty_executable (__main__.BundleTests.test_empty_executable) ... ok
+test_executable_symlink (__main__.BundleTests.test_executable_symlink) ... ok
+test_experimental_separation (__main__.BundleTests.test_experimental_separation) ... ok
+test_extension_mode (__main__.BundleTests.test_extension_mode) ... ok
+test_group (__main__.BundleTests.test_group) ... ok
+test_identifier (__main__.BundleTests.test_identifier) ... ok
+test_invalid_manifest (__main__.BundleTests.test_invalid_manifest) ... ok
+test_minimum_os (__main__.BundleTests.test_minimum_os) ... ok
+test_mismatch_manifest (__main__.BundleTests.test_mismatch_manifest) ... ok
+test_missing_executable (__main__.BundleTests.test_missing_executable) ... ok
+test_missing_extension (__main__.BundleTests.test_missing_extension) ... ok
+test_missing_extension_manifest (__main__.BundleTests.test_missing_extension_manifest) ... ok
+test_missing_host_manifest (__main__.BundleTests.test_missing_host_manifest) ... ok
+test_missing_notices (__main__.BundleTests.test_missing_notices) ... ok
+test_missing_permission (__main__.BundleTests.test_missing_permission) ... ok
+test_path_executable (__main__.BundleTests.test_path_executable) ... ok
+test_unexpected_background (__main__.BundleTests.test_unexpected_background) ... ok
+test_unexpected_experimental_marker (__main__.BundleTests.test_unexpected_experimental_marker) ... ok
+test_unresolved_group (__main__.BundleTests.test_unresolved_group) ... ok
+test_unresolved_principal (__main__.BundleTests.test_unresolved_principal) ... ok
+test_valid (__main__.BundleTests.test_valid) ... ok
+test_version (__main__.BundleTests.test_version) ... ok
+test_wrong_principal (__main__.BundleTests.test_wrong_principal) ... ok
+test_entitlements_and_versions (__main__.WiringTests.test_entitlements_and_versions) ... ok
+test_extension_reasons (__main__.WiringTests.test_extension_reasons) ... ok
+test_regression_plan_preserves_history (__main__.WiringTests.test_regression_plan_preserves_history) ... ok
+test_source_target_wiring (__main__.WiringTests.test_source_target_wiring) ... ok
+test_workflow_shards_and_build_gate (__main__.WiringTests.test_workflow_shards_and_build_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 31 tests in 0.096s
+
+OK
