@@ -1,0 +1,120 @@
+PASS Stage16D4B: 576 assertions (production controller / tagged simulated PCM)
+PASS Stage16D1: 112 assertions; synthetic weak audio, injected VAD, stationary/DC rejection, pre-roll, short tail, accounting and diagnostic state (no native VAD or microphone)
+Stage16D2 heartbeat policy: 4023 assertions passed (synthetic monotonic time; no network)
+PASS Stage16D3: explicit playback skip, late delta, gate ownership, normal/abnormal drain, caption preservation (platform mocks)
+PASS Stage16D3B: 215 assertions (budget + production controller / platform mocks)
+PASS Stage16D4: 50 assertions (production controller / simulated AVFAudio routing)
+PASS Stage 8U: live conflict preserves captions, denied mic releases owner, stale stop cannot deactivate other feature (platform mocks)
+PASS Stage 8V: media reset cancels pending reconnect, retains captions and does not release unrelated owner (mocks)
+PASS: exact production PCM end-of-stream drain preserves final nonempty output, skips empty output, bounds stalled conversion and honors cancellation (mock converter)
+PASS: first translated preview publishes immediately; repeat is ignored and later changes coalesce
+PASS: coalesced caption publications retain all 200 raw deltas and flush on clear/stop
+PASS: production controller translation pause, continued ASR, wrong-language marker, repeated speech, late clear and stop
+PASS: production controller text queue saturation preserves 25 ordered ASR segments without stopping capture
+PASS: production controller out-of-order finals remain paired by segment number during text failure
+PASS: audit controller timeout recovers later finals, abnormal stop salvages ordered source/target markers, clear suppresses late captions, weak audio suppresses hallucinated preview/final
+PASS: scoped ASR error is recoverable on the actual controller dispatch path; subsequent source retained
+PASS: 60s silence produces no captions or translation calls; subsequent speech keeps correct numbering; empty signal-bearing final still warns
+PASS: target capacity during abnormal stop and active translation task cannot discard confirmed source; late clear remains hidden
+PASS: auto pair ordered side captions, immediately displayed originals, ambiguous text not sent, history direction labels and clear (mocked direction recognizer)
+PASS: suspected language mismatch retains raw ASR in history, no rejected text HTTP request, next segment translates, clear stays hidden (recognizer outcome mocked)
+PASS 10E controller: marked suspect candidate, retained source and history, context reset, subsequent normal context and no additional requests
+PASS 10F controller: count/address/ID advisory, history retention, context isolation, accepted words and five calls for five segments
+PASS 10G controller: measurement, polarity and time advisory; context recovery and four calls for four segments
+PASS 10H controller: spoken decimal warning and recovery; three calls for three segments; request contains frozen glossary and scene
+PASS 10I controller: five requests for five segments, two-pair context and spoken instruction, warning breaks chain, exact fragment retained
+PASS 10J controller: incomplete target label retained with localized advisory, context reset, recovery and four calls for four segments
+PASS 10K controller: proper-name advisory, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 10L controller: semantic warning, source and candidate retained, context isolation and recovery, four requests for four segments
+PASS 13A controller: appointment reversal advisory, repeated speech retained, bad context excluded, next valid pair restored, no extra requests
+PASS: multipart first/later permanent failures pause live worker; transient failure never replays billed parts; next utterance recovers
+PASS: real translation worker local HTTP 503 retry, single 500 failure, next segment recovery, 401 no retry, watchdog cancels stale generation
+PASS 12D: timeout retains worker until exit; repeated expiry idempotent; stale queued segment skipped; repeated genuine speech retained; drain limit and cross-controller restart gate
+PASS: source soft limit finishes capture but retains acknowledged tail; explicit hard limit reports overflow
+=== Tests/test-build-dependencies.py ===
+test_app_vad_required (__main__.DependencyTests.test_app_vad_required) ... ok
+test_baseline (__main__.DependencyTests.test_baseline) ... ok
+test_checkout_dirty (__main__.DependencyTests.test_checkout_dirty) ... ok
+test_checkout_matches (__main__.DependencyTests.test_checkout_matches) ... ok
+test_checkout_unexpected (__main__.DependencyTests.test_checkout_unexpected) ... ok
+test_checkout_wrong_commit (__main__.DependencyTests.test_checkout_wrong_commit) ... ok
+test_extension_unsafe (__main__.DependencyTests.test_extension_unsafe) ... ok
+test_extra_pin (__main__.DependencyTests.test_extra_pin) ... ok
+test_framework_removed (__main__.DependencyTests.test_framework_removed) ... ok
+test_lock_missing (__main__.DependencyTests.test_lock_missing) ... ok
+test_lock_revision (__main__.DependencyTests.test_lock_revision) ... ok
+test_pipeline_wiring (__main__.DependencyTests.test_pipeline_wiring) ... ok
+test_project_revision (__main__.DependencyTests.test_project_revision) ... ok
+test_source_missing (__main__.DependencyTests.test_source_missing) ... ok
+test_swift_mode (__main__.DependencyTests.test_swift_mode) ... ok
+test_unwired_source (__main__.DependencyTests.test_unwired_source) ... ok
+
+----------------------------------------------------------------------
+Ran 16 tests in 0.059s
+
+OK
+Dependency pin, target membership and build settings verified (static only)
+Dependency pin, target membership and build settings verified; checkout verified
+=== Tests/test-ios-sdk-preflight.py ===
+
+
+
+
+..SDK contract typecheck passed for both targets; full project build and device checks still required.
+
+
+
+
+....SDK contract typecheck passed for both targets; full project build and device checks still required.
+
+
+
+.
+..
+----------------------------------------------------------------------
+Ran 9 tests in 0.005s
+
+OK
+=== Tests/test-regression-runner.py ===
+test_partial_and_hidden_output_rejected (__main__.BuildFreshnessTests.test_partial_and_hidden_output_rejected) ... ok
+test_complete (__main__.RunnerTests.test_complete) ... ok
+test_empty_range (__main__.RunnerTests.test_empty_range) ... ok
+test_failure_is_not_success (__main__.RunnerTests.test_failure_is_not_success) ... ok
+test_range (__main__.RunnerTests.test_range) ... ok
+test_refuse_path_traversal (__main__.RunnerTests.test_refuse_path_traversal) ... ok
+test_refuse_reserved_name (__main__.RunnerTests.test_refuse_reserved_name) ... ok
+test_refuse_stale_result (__main__.RunnerTests.test_refuse_stale_result) ... ok
+test_pins (__main__.WorkflowTests.test_pins) ... ok
+test_release_gate (__main__.WorkflowTests.test_release_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 10 tests in 10.865s
+
+OK
+=== Tests/test-release-bundle.py ===
+test_empty_executable (__main__.BundleTests.test_empty_executable) ... ok
+test_extension_mode (__main__.BundleTests.test_extension_mode) ... ok
+test_group (__main__.BundleTests.test_group) ... ok
+test_identifier (__main__.BundleTests.test_identifier) ... ok
+test_invalid_manifest (__main__.BundleTests.test_invalid_manifest) ... ok
+test_mismatch_manifest (__main__.BundleTests.test_mismatch_manifest) ... ok
+test_missing_executable (__main__.BundleTests.test_missing_executable) ... ok
+test_missing_extension (__main__.BundleTests.test_missing_extension) ... ok
+test_missing_extension_manifest (__main__.BundleTests.test_missing_extension_manifest) ... ok
+test_missing_host_manifest (__main__.BundleTests.test_missing_host_manifest) ... ok
+test_path_executable (__main__.BundleTests.test_path_executable) ... ok
+test_unresolved_group (__main__.BundleTests.test_unresolved_group) ... ok
+test_unresolved_principal (__main__.BundleTests.test_unresolved_principal) ... ok
+test_valid (__main__.BundleTests.test_valid) ... ok
+test_version (__main__.BundleTests.test_version) ... ok
+test_entitlements_and_versions (__main__.WiringTests.test_entitlements_and_versions) ... ok
+test_extension_reasons (__main__.WiringTests.test_extension_reasons) ... ok
+test_regression_plan_preserves_history (__main__.WiringTests.test_regression_plan_preserves_history) ... ok
+test_source_target_wiring (__main__.WiringTests.test_source_target_wiring) ... ok
+test_workflow_shards_and_build_gate (__main__.WiringTests.test_workflow_shards_and_build_gate) ... ok
+
+----------------------------------------------------------------------
+Ran 20 tests in 0.047s
+
+OK
+Production Swift parse: 25 files passed
