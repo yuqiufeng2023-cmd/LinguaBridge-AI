@@ -204,6 +204,23 @@ private final class RegionPiPSurface: UIView {
   var onDismantle: (@MainActor () -> Void)?
 }
 
+// AVPictureInPictureSampleBufferPlaybackDelegate witnesses are nonisolated
+// and may be called off the main actor; the paused state they report is
+// mirrored into this lock-protected snapshot from the main actor.
+private final class RegionPiPPausedSnapshot: @unchecked Sendable {
+  private let lock = NSLock()
+  private var controllerID: ObjectIdentifier?
+  private var terminated = false
+  private var playing = true
+  func sync(controllerID: ObjectIdentifier?, terminated: Bool, playing: Bool) {
+    lock.lock(); self.controllerID = controllerID; self.terminated = terminated; self.playing = playing; lock.unlock()
+  }
+  func isPaused(controllerID: ObjectIdentifier) -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    return self.controllerID != controllerID || terminated || !playing
+  }
+}
+
 @MainActor private final class RegionPiPModel: NSObject, ObservableObject,
   AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
   @Published private(set) var possible = false
@@ -254,6 +271,10 @@ private final class RegionPiPSurface: UIView {
   private var dynamicPages = RegionDynamicPageState()
   private var hasAttached = false
   private var terminated = false
+  private let pausedSnapshot = RegionPiPPausedSnapshot()
+  private func syncPausedSnapshot() {
+    pausedSnapshot.sync(controllerID: controller.map { ObjectIdentifier($0) }, terminated: terminated, playing: playing)
+  }
   private var probeLifecycle = RegionPiPProbeLifecycle()
   private var probeLabel: ((inout RegionPiPProbeLifecycle) -> String?)?
   private var probeCleanup: (() -> Void)?
@@ -292,7 +313,7 @@ private final class RegionPiPSurface: UIView {
     pip.delegate = self
     pip.requiresLinearPlayback = true
     pip.canStartPictureInPictureAutomaticallyFromInline = false
-    controller = pip; canPrepare = true
+    controller = pip; canPrepare = true; syncPausedSnapshot()
     status = "准备后检查系统是否允许启动画中画"
   }
   func detach(_ layer: AVSampleBufferDisplayLayer) {
@@ -351,7 +372,7 @@ private final class RegionPiPSurface: UIView {
       guard !terminated, audioOwner == owner else { return }
       try session.setActive(true)
       guard !terminated, audioOwner == owner else { return }
-      prepared = true; playing = true; playbackTracker.apply(.prepared); origin = ProcessInfo.processInfo.systemUptime
+      prepared = true; playing = true; playbackTracker.apply(.prepared); syncPausedSnapshot(); origin = ProcessInfo.processInfo.systemUptime
       if realMode, liveInput == nil, captionAuthorization?.authorize(at: origin, foreground: UIApplication.shared.applicationState == .active,
                                                     captureStopped: captureStopped?() == true) != true {
         close(); status = "译文预览授权失效"; return
@@ -609,7 +630,7 @@ private final class RegionPiPSurface: UIView {
   // controls agree. Broadcast/OCR keep their own lifecycle untouched.
   func pausePlayback() {
     guard active, playing, !terminated else { return }
-    playing = false; playbackTracker.apply(.userPause)
+    playing = false; playbackTracker.apply(.userPause); syncPausedSnapshot()
     dynamicDriver?.update(allowed: { false })
     previewPages.suspend(); dynamicPages.suspend()
     clearRasterCaches()
@@ -619,7 +640,7 @@ private final class RegionPiPSurface: UIView {
   }
   func resumePlayback() {
     guard active, !playing, !terminated else { return }
-    playing = true; playbackTracker.apply(.userResume)
+    playing = true; playbackTracker.apply(.userResume); syncPausedSnapshot()
     controller?.invalidatePlaybackState()
     status = "字幕运行中"
   }
@@ -632,7 +653,7 @@ private final class RegionPiPSurface: UIView {
   func close() { close(nativeTerminal: false) }
   private func close(nativeTerminal: Bool, nativeStopping: Bool = false) {
     guard !terminated else { return }
-    terminated = true; generation = UUID(); startDeadline = nil
+    terminated = true; syncPausedSnapshot(); generation = UUID(); startDeadline = nil
     livePollTask?.cancel(); livePollTask = nil
     let closeLiveCapture = liveInput?.onClose
     dynamicDriver?.close(); dynamicDriver = nil; dynamicRaster.clear()
@@ -642,14 +663,14 @@ private final class RegionPiPSurface: UIView {
     let waits = closingController != nil && !nativeTerminal && (nativeStopping || RegionPiPRetirementPolicy.requiresAcknowledgement(
       starting: starting, active: active, systemActive: closingController?.isPictureInPictureActive == true || closingController?.isPictureInPictureSuspended == true,
       terminalCallback: nativeTerminal))
-    controller = nil // Revoke rendering and publication before stopping.
+    controller = nil; syncPausedSnapshot() // Revoke rendering and publication before stopping.
     if waits, let closingController {
       retiringController = closingController; retiringLayer = videoLayer
       retiringAwaitingStartFailure = starting && !active && !nativeStopping && !closingController.isPictureInPictureActive && !closingController.isPictureInPictureSuspended
       retiringHandledLateStart = false
       Self.retiringOwner = self; retiring = true
     } else { closingController?.delegate = nil }
-    canPrepare = false; active = false; starting = false; possible = false; playing = false; playbackTracker.apply(.closed)
+    canPrepare = false; active = false; starting = false; possible = false; playing = false; playbackTracker.apply(.closed); syncPausedSnapshot()
     videoLayer?.flushAndRemoveImage(); videoLayer = nil; lastPTS = .invalid
     if probeLabel != nil { probeStatus = "诊断已停止" }
     let cleanup = probeCleanup; probeCleanup = nil; probeLabel = nil
@@ -816,10 +837,16 @@ private final class RegionPiPSurface: UIView {
     close(nativeTerminal: terminal)
     if !retiring { status = "系统拒绝启动：\(error.localizedDescription)；重新打开字幕页再试" }
   }
-  func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
+  // AVPictureInPictureSampleBufferPlaybackDelegate witnesses are
+  // nonisolated; state changes hop to the main actor, and the synchronous
+  // paused query reads the lock-protected snapshot.
+  nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, setPlaying playing: Bool) {
+    Task { @MainActor [weak self] in self?.applySetPlaying(playing, controller: pictureInPictureController) }
+  }
+  private func applySetPlaying(_ playing: Bool, controller pictureInPictureController: AVPictureInPictureController) {
     guard controller === pictureInPictureController else { return }
     guard self.playing != playing else { return }
-    self.playing = playing; playbackTracker.apply(.setPlaying(playing))
+    self.playing = playing; playbackTracker.apply(.setPlaying(playing)); syncPausedSnapshot()
     if !playing {
       dynamicDriver?.update(allowed: { false })
       previewPages.suspend(); dynamicPages.suspend()
@@ -830,13 +857,16 @@ private final class RegionPiPSurface: UIView {
     }
     pictureInPictureController.invalidatePlaybackState()
   }
-  func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
+  nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ pictureInPictureController: AVPictureInPictureController) -> CMTimeRange {
     CMTimeRange(start: .zero, duration: .positiveInfinity)
   }
-  func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
-    controller !== pictureInPictureController || terminated || !playing
+  nonisolated func pictureInPictureControllerIsPlaybackPaused(_ pictureInPictureController: AVPictureInPictureController) -> Bool {
+    pausedSnapshot.isPaused(controllerID: ObjectIdentifier(pictureInPictureController))
   }
-  func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
+  nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
+    Task { @MainActor [weak self] in self?.applyRenderSize(newRenderSize, controller: pictureInPictureController) }
+  }
+  private func applyRenderSize(_ newRenderSize: CMVideoDimensions, controller pictureInPictureController: AVPictureInPictureController) {
     guard controller === pictureInPictureController, !terminated,
       let preferred = RegionPiPCaptionLayout.preferredMaximum(width: Int(newRenderSize.width), height: Int(newRenderSize.height)),
       preferred != preferredCaptionMaximum else { return }
@@ -853,7 +883,10 @@ private final class RegionPiPSurface: UIView {
   private func invalidateCaptionPixels() {
     staticRaster.invalidateImage(); liveRaster.invalidateImage(); dynamicRaster.invalidateImage()
   }
-  func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping () -> Void) { completionHandler() }
+  // The region PiP surface is a live subtitle stream with no seekable
+  // timeline (time range is positive infinity), so a skip request has no
+  // target to seek to; acknowledge it and keep the stream state unchanged.
+  nonisolated func pictureInPictureController(_ pictureInPictureController: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping @Sendable () -> Void) { completionHandler() }
 
   private struct Raster {
     let buffer: CVPixelBuffer

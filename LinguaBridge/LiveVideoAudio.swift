@@ -693,6 +693,17 @@ extension MediaCaptionStyle {
 // to an AVSampleBufferDisplayLayer backing AVPictureInPictureController.
 // Audio-only media renders a plain background with the caption. All layer
 // work stays on the main actor.
+//
+// AVPictureInPictureSampleBufferPlaybackDelegate witnesses are nonisolated
+// and may be called off the main actor, so the paused state they report is
+// mirrored into this lock-protected snapshot from the main actor.
+private final class MediaPiPPausedSnapshot: @unchecked Sendable {
+  private let lock = NSLock()
+  private var paused = true
+  func setPaused(_ value: Bool) { lock.lock(); paused = value; lock.unlock() }
+  func isPaused() -> Bool { lock.lock(); defer { lock.unlock() }; return paused }
+}
+
 @MainActor final class MediaPiPController: NSObject, AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate {
   static var isSupported: Bool { AVPictureInPictureController.isPictureInPictureSupported() }
   private let player: AVPlayer
@@ -707,6 +718,7 @@ extension MediaCaptionStyle {
   private var renderTask: Task<Void, Never>?
   private var renderSizeOverride: CGSize?
   private var timebase: CMTimebase?
+  private let pausedSnapshot = MediaPiPPausedSnapshot()
   private(set) var isActive = false
 
   init(player: AVPlayer, durationMS: Int,
@@ -784,6 +796,7 @@ extension MediaCaptionStyle {
 
   private func renderFrame() {
     syncTimebase()
+    pausedSnapshot.setPaused(player.rate == 0)
     let itemTime = videoOutput?.itemTime(forHostTime: CACurrentMediaTime()) ?? player.currentTime()
     var videoImage: CGImage?
     var frameSize = renderSizeOverride ?? CGSize(width: 640, height: 360)
@@ -869,21 +882,54 @@ extension MediaCaptionStyle {
     return sample
   }
 
-  // AVPictureInPictureSampleBufferPlaybackDelegate
-  func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
-    setPlayingAction(playing)
-    syncTimebase(force: true)
+  // AVPictureInPictureSampleBufferPlaybackDelegate. The witnesses are
+  // nonisolated; state changes hop to the main actor, and the synchronous
+  // paused query reads the lock-protected snapshot.
+  nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, setPlaying playing: Bool) {
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      setPlayingAction(playing)
+      syncTimebase(force: true)
+      pausedSnapshot.setPaused(player.rate == 0)
+    }
   }
-  func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
+  nonisolated func pictureInPictureControllerTimeRangeForPlayback(_ controller: AVPictureInPictureController) -> CMTimeRange {
     durationMS > 0 ? CMTimeRange(start: .zero, duration: CMTime(value: Int64(durationMS), timescale: 1000))
       : CMTimeRange(start: .zero, duration: .indefinite)
   }
-  func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
-    player.rate == 0
+  nonisolated func pictureInPictureControllerIsPlaybackPaused(_ controller: AVPictureInPictureController) -> Bool {
+    pausedSnapshot.isPaused()
   }
-  func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
-    if newRenderSize.width > 0, newRenderSize.height > 0 {
+  nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, didTransitionToRenderSize newRenderSize: CMVideoDimensions) {
+    Task { @MainActor [weak self] in
+      guard let self, newRenderSize.width > 0, newRenderSize.height > 0 else { return }
       renderSizeOverride = CGSize(width: CGFloat(newRenderSize.width), height: CGFloat(newRenderSize.height))
+    }
+  }
+  nonisolated func pictureInPictureController(_ controller: AVPictureInPictureController, skipByInterval skipInterval: CMTime, completion completionHandler: @escaping @Sendable () -> Void) {
+    Task { @MainActor [weak self] in
+      guard let self else { completionHandler(); return }
+      skip(by: skipInterval, completion: completionHandler)
+    }
+  }
+  // PiP skip controls seek the underlying player by the requested interval,
+  // clamped to the media bounds; captions resync from the player clock on
+  // the next rendered frame.
+  private func skip(by interval: CMTime, completion: @escaping @Sendable () -> Void) {
+    let current = player.currentTime()
+    guard current.isNumeric, interval.isNumeric else { completion(); return }
+    var target = CMTimeAdd(current, interval)
+    if CMTimeCompare(target, .zero) < 0 { target = .zero }
+    if durationMS > 0 {
+      let end = CMTime(value: Int64(durationMS), timescale: 1000)
+      if CMTimeCompare(target, end) > 0 { target = end }
+    }
+    player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+      Task { @MainActor [weak self] in
+        self?.syncTimebase(force: true)
+        self?.controller?.invalidatePlaybackState()
+        completion()
+      }
     }
   }
   // AVPictureInPictureControllerDelegate

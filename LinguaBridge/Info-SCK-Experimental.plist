@@ -19,6 +19,7 @@
 <key>NSSpeechRecognitionUsageDescription</key><string>将您选定的麦克风语音及音视频文件中的语音转换为文字，以便翻译。</string>
 <key>NSCameraUsageDescription</key><string>拍摄需要识别文字和翻译的图片。</string>
 <key>NSPhotoLibraryUsageDescription</key><string>选择需要翻译的图片或视频。</string>
+<key>NSScreenCaptureUsageDescription</key><string>在实验性区域翻译中捕获您选择的屏幕内容，以便识别并翻译其中的文字。</string>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
 <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>

@@ -24,7 +24,7 @@ checks={
  'dismantle invalidates before callback':s.index('uiView.attachmentLifetime.invalidate()')<s.index('let cleanup = uiView.onDismantle'),
  'detach verifies layer identity':'guard videoLayer === layer, !terminated else { return }' in s,
  'failed-start terminal gated':'close(nativeTerminal: terminal)' in s and 'RegionPiPRetirementPolicy.canReleaseFailedStart(pending: starting' in s,
- 'stale playback reports paused':'controller !== pictureInPictureController || terminated || !playing' in s,
+ 'stale playback reports paused':'return self.controllerID != controllerID || terminated || !playing' in s and 'pausedSnapshot.sync(controllerID:' in s,
  'no guessed release': 'finishRetirement(' not in retire and 'restoreAudio(' not in retire,
 }
 for label, ok in checks.items(): assert ok, label
