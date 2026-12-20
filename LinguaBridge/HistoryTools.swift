@@ -17,7 +17,12 @@ enum HistoryKind: String, Codable, Equatable, Sendable, CaseIterable {
   }
   // Conservative legacy inference from the persisted model string only.
   // Specific media/screen markers win over the generic live marker so that
-  // e.g. "实时视频声音翻译" stays video; unmatched records remain text.
+  // e.g. "实时视频声音翻译" stays video. The realtime/live markers win
+  // over the interpreter marker: the live conversation mode is titled
+  // "实时同传" and its models are realtime ids (e.g.
+  // "gpt-realtime-translate"), while the dual-screen interpreter mode is
+  // "同声传译"; a bare "同传" without a realtime marker stays
+  // interpreter. Unmatched records remain text.
   static func inferred(fromModel model: String) -> HistoryKind {
     let value = model.lowercased()
     if value.contains("区域") || value.contains("屏幕") || value.contains("region") { return .region }
@@ -25,8 +30,8 @@ enum HistoryKind: String, Codable, Equatable, Sendable, CaseIterable {
     if value.contains("拍照") || value.contains("扫描") || value.contains("photo") { return .photo }
     if value.contains("音视频") || value.contains("音频") || value.contains("audio") { return .audio }
     if value.contains("视频") || value.contains("video") { return .video }
+    if value.contains("realtime") || value.contains("实时") || value.contains("live") { return .live }
     if value.contains("同传") || value.contains("同声传译") || value.contains("interpreter") { return .interpreter }
-    if value.contains("实时") || value.contains("live") { return .live }
     return .text
   }
 }
