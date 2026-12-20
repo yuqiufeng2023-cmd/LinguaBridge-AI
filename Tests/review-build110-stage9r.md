@@ -1,0 +1,17 @@
+# LinguaBridge AI v0.9.11 Build 110 — Stage 9R
+
+Baseline: exact Stage 9Q REVIEW archive; SHA-256 manifest verified. Version, iOS 18 deployment target, permissions, providers, native player and signing unchanged.
+
+## Reference design
+AndroidX Media3 `DefaultLoadErrorHandlingPolicy` separates retryable and terminal load failures and limits retries: https://github.com/androidx/media/blob/release/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/upstream/DefaultLoadErrorHandlingPolicy.java . Apple's AVError.Code and VNErrorCode document native error categories: https://developer.apple.com/documentation/avfoundation/averror-swift.struct/code and https://developer.apple.com/documentation/vision/vnerrorcode . Independent Swift implementation, no copied third-party code or added dependency.
+
+## Production modifications
+- `PositionedTranslation.swift`: `RegionVideoRecovery` permits at most three retries per recovery episode, with cancellable waits of 0.45, 0.9 and 1.8 seconds. Two distinct fresh accepted OCR observations replenish the budget; invalid/pause/discontinuity break the success streak, duplicate observations do not count. A subsequent genuine recovery can occur later; no fixed total playback/translation duration.
+- `RegionLiveVideo.swift`: scope recovery to the local foreground frame generator and Vision OCR operations only. Exact native domains and allowlisted AV no-image-at-time, operation-interrupted, decoder-temporarily-unavailable, and Vision internal-error codes are candidates for bounded retry. Cancellation, out-of-memory, unsupported/protected assets, unknown codes, player failure and provider/authorization errors are not newly retried. Failures immediately revoke current frame evidence and preview, cancel stale translation and prohibit stale cache insertion. Retry obtains a new current-time frame after rechecking session, foreground, playback and configured provider. Existing two-frame confirmation, exact cache, worker drain and per-request authorization checks remain. No automatic cloud provider switch or additional API retry policy. On exhaustion or fatal error, use existing stop/cleanup and surface error.
+- Retry pauses only OCR sampling, not video playback. Normal sample interval is unchanged; old subtitle may remain until the asynchronous local failure actually returns. Media-services reset is not automatically retried because safe native recreation is not established.
+
+## Verification
+New portable tests: three capped delays and exhaustion, fatal rejection, 20,000 recovery episodes, 1,000 stale-reply sequences with real evidence/revision gate, duplicate and pause evidence, cancellation of sleeping task. Stage 9P, 9Q, 6B, 6D targeted regression passed. All 25 production Swift files parsed and 12 shell scripts passed syntax checks. No full historical run.
+
+## Limits and next step
+Native error mapping, cancellation and actual decoder/Vision behavior require Apple SDK type-check and iPhone testing. Policy tests simulate failures and do not inject actual native SDK errors. No native Xcode compilation/signing, actual API calls, GitHub push or measurement of CPU, memory, or latency. No new recovery path for suspended background translation, cross-app capture, stuck native callbacks or seek (manual restart retained). Next: assess native callback stall/watchdog and lifecycle boundaries without releasing ownership before workers actually exit; prioritize integration testing over unbounded retries.

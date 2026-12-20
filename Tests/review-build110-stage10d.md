@@ -1,0 +1,15 @@
+# LinguaBridge AI v0.9.11 Build 110 — Stage 10D
+
+Baseline: exact Stage 10C REVIEW archive; its SHA-256 manifest verified before editing. No version, target, signing, permissions, player or engine changes.
+
+## Reference research
+ModernMT (https://github.com/modernmt/modernmt) documents contextual translation with optional context text; contextual-mt (https://github.com/neulab/contextual-mt) documents document-level context-aware MT research. Independently implemented a deliberately conservative adjacent-pair policy; no third-party code/model or dependency added.
+
+## Changes
+- LockedSegmentWork carries the audio commit monotonic timestamp from the ordered ASR queue, not the ASR final arrival time. LockedTranslationContext retains only a complete successful pair, with at most 300 Swift Characters and 2,048 UTF-8 bytes per side. Oversize/blank pairs are omitted, not clipped independently.
+- At translation admission, require adjacent positive segment numbers, same direction, finite nondecreasing audio commit times and gap <=30 seconds. Invalid reference clears both sides. A skipped silent segment conservatively invalidates adjacency. Snapshot once per work item for consistent retries. The existing failure, direction, cancellation and session resets remain. No extra requests or latency timers; 30 seconds is only a context boundary, not a live session duration or actual silence measurement. Context still sent to the configured cloud LLM only on the existing context-capable path; no persistence introduced.
+- Normal LLM translation instruction explicitly restricts context to resolving references already in the current text, forbids completing unfinished utterances or guessing missing digits, units, dates and addresses, and requests faithful names/identifiers and uncertainty. This is a prompt, not a numerical verification or a guarantee against hallucinations. Existing generic multipart context truncation is unchanged; Google NMT and native realtime audio translation paths are not given this new live-context policy.
+- Updated old LiveSmoke context assertions to reflect intentional complete-pair policy; added dedicated production Swift test and runner entry.
+
+## Verification
+24,000 context admission cases (2,000 rounds of 12 cases), JSON separation, invalid timestamps, skipped segment/direction, complete pair and byte bounds passed. APISmoke, LiveSmoke, Stage 10C (56,000 direction checks), and real locked controller with Apple mocks/local HTTP fixtures passed. All production Swift parser and shell syntax checks passed. No full historical suite, Xcode/iOS SDK compilation, signing, device, actual provider requests or GitHub push. User's actual translation quality is unmeasured; conservative policy may reduce useful context for long/slow or interrupted speech. Context isn't cross-direction dialogue memory; avoiding unintended carryover takes priority. Next: numeric/identifier review hints without falsely rejecting valid locale-specific formatting; verify real Italian dialogue and preserve source on suspected mismatch.

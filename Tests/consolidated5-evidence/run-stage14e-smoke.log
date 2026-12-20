@@ -1,0 +1,2 @@
+PASS Stage14E: 4288 request-context/availability combinations, 8577 assertions
+PASS Stage14E: 11 static view wiring checks (not runtime UI)

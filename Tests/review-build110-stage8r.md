@@ -1,0 +1,14 @@
+# LinguaBridge AI v0.9.11 Build 110 — Stage 8R
+
+Base: Stage 8Q review archive. No native build, upload or live API request.
+
+## Changes
+- Apple feature translation bridge now owns a 90-second monotonic per-request deadline and ID-scoped watchdog. A missing SwiftUI worker callback completes the waiting continuation with a retryable user-visible error. Completion/cancel clears the watchdog and continuation exactly once; stale callbacks cannot complete a newer request. A successful response after the deadline is rejected even when the main actor delayed the watchdog. A cancelled caller rechecks cancellation after a successful continuation resume.
+- The standalone offline text view applies the same per-translation timeout (not to explicit language-pack installation); the deadline starts when the job is created, and completion checks that deadline. Requests cannot begin while the scene is inactive. Existing installed-pack checks remain; no cloud fallback, automatic retry, or new API usage. Native language availability preflight and pack-download calls themselves are not bounded by the feature bridge watchdog. OS scheduling can delay visible timeout; removing a worker requests SwiftUI cancellation but does not prove that the system immediately stops its internal work.
+- File speech recognition keeps the existing 90-second per-excerpt limit. A portable lock-protected single-terminal completion gate prevents competing final callbacks, errors and timeout from overwriting one another. Error plus final is treated conservatively as failure; late final results cannot outrun the monotonic deadline. Consumer cancellation is checked before accepting results; defer cancels timeout and recognition. No silent skipping, automatic replay, recognition accuracy claim, or change to subtitle duration policy. Existing live playback and separate offline file export duration policies are unchanged.
+
+## Verification
+Swift 6.2.1 Linux, Swift 5 source mode. Extracted production Apple feature bridge with mock worker/availability: original regression plus missing-worker timeout, new-request isolation after timeout, overdue success while timer delayed, and cancellation after completion. Production MediaRecognitionCompletion tested with 500 rounds of eight concurrent terminal attempts, error/success ordering and cancellation. Five prior portable groups (Stage 4, 5, 8O, 8P, 8Q) passed. 24 app plus 1 broadcast Swift files syntax-parsed; six shell scripts syntax-checked. See build110-stage8r-test.log. Not a complete suite rerun.
+
+## Remaining validation
+Native Apple SDK type checking, SwiftUI translationTask lifecycle, actual pack download/availability behavior, native Speech callbacks/cancellation and elapsed timeout, AVPlayer operation, long-running memory profiling, live billing and cross-app PiP require device testing. No Xcode compilation or GitHub upload.

@@ -1,0 +1,5 @@
+# Stage 11D device checklist (not yet executed)
+- Use iOS 18 and a current iOS 27 device; build and sign app plus ReplayKit extension in Xcode. Test an Italian hardcoded-subtitle clip to Simplified Chinese and reverse direction with installed Apple packs; separately verify configured cloud engine.
+- Verify original, translation and bilingual modes; overlay toggling/top/bottom placement during playback never causes another request. Compare inline caption with outside-player panel; verify long text remains available below and VoiceOver does not repeat the same text.
+- Check portrait/landscape, Dynamic Type, native transport controls, pause/buffer/resume, seek, stop, background, memory warning, completion, reopening and file replacement. Confirm stale captions clear and seek requires explicit restart. Verify inline overlay is not advertised as system fullscreen/PiP.
+- Check a video with no burned-in text; audio speech translation remains a separate workflow. Check rapid subtitle changes, low-frame-rate content, rotated content, unsupported formats, slow offline and cloud requests. Measure rather than assume latency, energy and memory improvements.

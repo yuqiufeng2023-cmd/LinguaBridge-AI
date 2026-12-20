@@ -1,0 +1,6 @@
+# Stage 11N device checklist (not run)
+- Compile both app and broadcast extension using Xcode with supported iOS SDK.
+- Use non-sensitive Italian-to-Chinese dynamic experiments with long and short source, mixed Latin proper names, numbers, emoji; verify only safe measured pages, fallback whole caption, page change no earlier than dwell, no repeating last page. Verify foreground live remains whole-cue and one-shot unchanged.
+- Change source while page is preparing, after enqueue, or while paused; check old pages are removed and cannot pass authorization. Check background/foreground transitions, system PiP stop, memory warning, font and palette changes, renderer failure and backpressure.
+- Capture the entire PiP, both marker bands, one marker, no marker, only the Chinese page, only Latin fragments, and transitional old/new frames. Confirm overlay match does not publish as source. Stop immediately if any repeat translation loop occurs; known risk of partial Latin fragments remains. Verify actual CryptoKit lease and mailbox order in both processes, no stale cue or unauthorized request.
+- Check Apple and explicitly authorized cloud experiments separately, original timeout/expiry and rate limits unchanged. Measure actual API count, battery and OCR latency; no claimed improvement without device comparison.

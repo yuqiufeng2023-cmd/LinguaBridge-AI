@@ -1,0 +1,15 @@
+# Build 110 Stage 8J — capture lifecycle and owned cleanup
+
+Based on Stage 8I; production changes in RegionCaptureChannel.swift, RegionCaptureView.swift and BroadcastOCR/SampleHandler.swift. Build number, translation engines, audio/video, entitlements and native PiP policy unchanged.
+
+## Implementation
+- Foreground monitoring uses a 120-second start lease and 12-second distinct callback lease, based on monotonic uptime and callback age. Repeated polls never renew the lease. Invalid/replaced configuration, stop, backwards time, conflicting equal-timestamp snapshots and active-monitor expiry terminate the current owner. Continuous fresh callbacks have no fixed duration limit. Running lifecycle callbacks are not proof that OCR recognized text.
+- Foreground polling is keyed to the current session, checks cancellation before work and reacts to system capture-change notifications by re-reading the channel. Stale or explicitly paused capture cancels translation and pending cloud approval; late results recheck configuration and owner. Other non-running frame states retain the existing subtitle gate. On foreground return, a distinct fresh running callback may resume monitoring after host suspension, but translation and cloud approval do not resume. No claim of uninterrupted monitoring while suspended.
+- Cleanup targets only the owned configuration; prepare no longer silently overwrites another session. Explicit orphan configuration cleanup is available when the system reports no capture. That API is a best-effort indicator, not authoritative proof that ReplayKit terminated. The user must confirm stop in Control Center. Configuration writer is assumed to be the single main host; no cross-process compare-and-swap is claimed.
+- Broadcast extension checks configuration at throttled video callbacks, pause/resume, after synchronous Vision and before publish. Terminal error and normal finish clear state; normal finish does not trigger a second error termination. No background timer added to the extension, so when no callbacks occur, revocation is not observed until another callback or termination. An OCR request already executing cannot be interrupted by this check, but its result is discarded when invalidated.
+
+## Verification
+New Stage 8J portable test passed: start/expiry, repeated snapshot staleness, pause/stop, replacement, mutated callback, rollback, suspension/resume, 86,401 simulated active callbacks over 24h, matching cleanup. Adjacent Stage 6C, 8A, 8B, 8E and 8I each returned zero. All 25 production Swift files parsed; 5 plist/entitlement/privacy files parsed; shell syntax passed. Final modified native files parsed again. No full portable-suite rerun, Apple SDK type check, Xcode build, GitHub upload, signing or device test.
+
+## Next
+Stage 8K: device-readiness and recovery diagnostics, verify host/extension state transitions and prepare reproducible real-device test checklist. Do not mark background translation or real concurrent capture/PiP complete without actual supported-device evidence.

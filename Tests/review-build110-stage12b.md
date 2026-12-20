@@ -1,0 +1,11 @@
+# Stage 12B review — OCR lifetime and cancellation
+
+Baseline: Stage 12A; its 565-entry SHA-256 manifest passed before changes. Three production files changed.
+
+- Speech.swift: each serial OCR/preprocessing work item uses a local autorelease pool; clear native request before continuation resume. Caller receives exactly one Result. Native work is still awaited; no early release of ownership, and no new concurrency or permission. Existing native cancellation handler remains. Candidate extraction checks cancellation before, between and after observations; positioned OCR checks before sorting, retains previous sort and line IDs. Sorting itself is not interruptible. The final cancellation race at the return boundary still depends on the existing caller cancellation/ownership checks.
+- PositionedTranslation.swift: shared portable checked compactMap; preserves order and nil filtering and never returns a partial result on a thrown check.
+- RegionLiveVideo.swift: skip repeated empty-state writes while idle; revoke evidence-only frames as well in watchdog. Existing 250 ms watchdog, 450 ms standard scan and confirmation cadence remain. No change to cloud approval, frame admission or playback time limits.
+
+References (design guidance, not copied source): Apple Using Autorelease Pool Blocks https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/MemoryMgmt/Articles/mmAutoreleasePools.html ; VNRequest.cancel https://developer.apple.com/documentation/vision/vnrequest/cancel() ; AVPlayer transport observation https://developer.apple.com/documentation/avfoundation/controlling-the-transport-behavior-of-a-player .
+
+Tests: 20,000 ordered compactMap comparisons and 20,000 cancellation boundaries, positioned indices; static integration checks; 13/13 selected historical groups including portable project review and 8 SwiftPM tests. Stage 12A cache smoke rerun terminated at execution limit (30s); additional optimized compile/run attempt also timed out (45s). Neither attempt is counted as a pass or as an assertion failure. Full historical runner retained through run-stage12b-smoke.sh full; not rerun here. 11Z's 121/121 and 12A's 27/27 are historical results only. Native Vision behavior, ARC/pool memory effects, device responsiveness, formal iOS build, real API and energy use unverified. No GitHub upload.

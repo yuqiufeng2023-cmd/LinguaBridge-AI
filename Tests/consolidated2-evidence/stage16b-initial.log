@@ -1,0 +1,87 @@
+stage16b/Build110Stage16BSmoke.swift:24: Precondition failed: single ID limit
+
+*** Signal 4: Backtracing from 0x7fada419c788... done ***
+
+*** Program crashed: Illegal instruction at 0x00007fada419c788 ***
+
+Platform: x86_64 Linux (Debian GNU/Linux 13 (trixie))
+
+Thread 0 "stage16b":
+
+  0      0x00007fada297e687 <unknown> in libc.so.6
+  1 [ra] 0x00007fada3c03a39 _dispatch_sig_thread + 8 in libdispatch.so
+...
+
+Thread 1:
+
+  0  0x00007fada29899ee <unknown> in libc.so.6
+...
+
+Thread 2:
+
+  0      0x00007fada29899ee <unknown> in libc.so.6
+  1 [ra] 0x00007fada3c02e02 _dispatch_mgr_invoke + 129 in libdispatch.so
+  2 [ra] 0x00007fada3c02d6d _dispatch_mgr_thread + 108 in libdispatch.so
+  3 [ra] 0x00007fada3c05ee5 _dispatch_worker_thread + 436 in libdispatch.so
+  4 [ra] 0x00007fada2981b7b <unknown> in libc.so.6
+...
+
+Thread 3:
+
+  0  0x00007fada29899ee <unknown> in libc.so.6
+...
+
+Thread 4 crashed:
+
+  0                  0x00007fada419c788 _assertionFailure(_:_:file:line:flags:) + 264 in libswiftCore.so
+  1 [ra]             0x0000555f64261005 check #1 (_:_:) in static Stage16BSmoke.main() + 164 in stage16b
+  2 [ra]             0x0000555f6425cfa8 static Stage16BSmoke.main() + 4343 in stage16b
+  3 [async]          0x0000555f64261b10 static Stage16BSmoke.$main() in stage16b
+  4 [async] [system] 0x0000555f64261cd0 async_MainTQ0_ in stage16b
+  5 [async] [thunk]  0x0000555f64261d90 thunk for @escaping @convention(thin) @async () -> () in stage16b
+  6 [async] [thunk]  0x0000555f64262700 partial apply for thunk for @escaping @convention(thin) @async () -> () in stage16b
+  7 [async] [system] 0x00007fada3e8a5e0 completeTaskWithClosure(swift::AsyncContext*, swift::SwiftError*) in libswift_Concurrency.so
+...
+
+Thread 5:
+
+  0  0x00007fada29899ee <unknown> in libc.so.6
+...
+
+
+Registers:
+
+rax 0x0000000000000000  0
+rdx 0x0000000000000002  2
+rcx 0x00007faa6ad92b72  140369913785202
+rbx 0x00007fad900008e0  07 00 07 00 06 00 06 00 05 00 05 00 01 00 01 00  ················
+rsi 0x8074696d696c2040  9256139052794257472
+rdi 0x0000000000000006  6
+rbp 0x00007fad9d6c22b0  50 23 6c 9d ad 7f 00 00 05 10 26 64 5f 55 00 00  P#l·­·····&d_U··
+rsp 0x00007fad9d6c2240  03 00 00 00 00 00 00 00 50 26 00 90 ad 7f 00 00  ········P&··­···
+ r8 0x0000000000000030  48
+ r9 0x000000000000000f  15
+r10 0x0000000000000000  0
+r11 0x0000000000000000  0
+r12 0x00007fad98003a90  58 e1 47 a4 ad 7f 00 00 03 00 00 00 02 00 00 00  XáG¤­···········
+r13 0x0000555f667e3f38  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00  ················
+r14 0x0000555f667e29d0  30 26 7e 66 5f 55 00 00 10 1b 26 64 5f 55 00 00  0&~f_U····&d_U··
+r15 0x0000555f667e2460  20 d9 ea a3 ad 7f 00 00 03 00 00 00 00 00 00 00   Ùê£­···········
+rip 0x00007fada419c788  0f 0b 48 8d 35 7f 0c fb ff 48 8d 55 a0 45 31 e4  ··H·5··ûÿH·U E1ä
+
+rflags 0x0000000000010202  
+
+cs 0x0033  fs 0x0000  gs 0x0000
+
+
+Images (47 omitted):
+
+0x0000555f641a8000–0x0000555f64263c71 622df1392535a94212312e2ee773c3a403eec23f stage16b                /tmp/tmp.xICoM2KFzE/stage16b
+0x00007fada28ef000–0x00007fada2a798fd c495b62edadd6c356265942ec1282d98058a7b41 libc.so.6               /usr/lib/x86_64-linux-gnu/libc.so.6
+0x00007fada3bd1000–0x00007fada3c19240 c6fa65ca766b6c0742ff462bbd97f5f9937651df libdispatch.so          /usr/local/swift/usr/lib/swift/linux/libdispatch.so
+0x00007fada3e17000–0x00007fada3ea7080 493a5257250e4963477b8a6d418481e8db54e2c4 libswift_Concurrency.so /usr/local/swift/usr/lib/swift/linux/libswift_Concurrency.so
+0x00007fada3eba000–0x00007fada446b1e8 fd1782c519b557fc55329e9a457a811e94945645 libswiftCore.so         /usr/local/swift/usr/lib/swift/linux/libswiftCore.so
+
+Backtrace took 0.02s
+
+Tests/run-stage16b-smoke.sh: line 7: 38037 Illegal instruction     "$work/stage16b"

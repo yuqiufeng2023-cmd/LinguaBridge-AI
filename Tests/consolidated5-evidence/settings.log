@@ -1,0 +1,2 @@
+PASS 175 frozen-settings/credential assertions (portable; not native UI or Keychain)
+PASS 23 source integration checks (not native UI execution)

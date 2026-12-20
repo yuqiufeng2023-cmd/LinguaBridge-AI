@@ -1,0 +1,6 @@
+# Stage 11I device checklist (not yet executed)
+- Xcode build, simulator and physical device: both decoder routes and comparison switch default off; test toggling only before scan starts.
+- Use static subtitle slides with known one-character changes, animated backgrounds, quick cuts, faint text, HDR, black frames, rotated video, and oversized crop. Compare subtitles and timing against mode off; verify mandatory real OCR after one skip and no renewal of evidence on skip. Confirm no skipping unconfirmed text or pending requests.
+- Pause, buffer, scrub repeatedly (including while comparison is suspended), background, memory warning, dismiss, decoder fallback. Verify stale cue never reappears, native task drains before next start, original OCR recovers.
+- Run a long film, measure OCR call count, allocations/peak RSS, CPU, energy and dropped subtitles with mode on/off; disable if no net benefit. Validate native comparison color management/geometry and actual Vision inputs, including HDR and alpha; avoid enabling by default until validated.
+- Test Apple and configured cloud providers; confirm no extra request on skipped frame and no regressions in two-frame confirmation/cache. No arbitrary cross-app overlay expected.

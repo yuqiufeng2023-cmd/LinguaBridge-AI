@@ -1,0 +1,8 @@
+# Stage 8B — iPhone coexistence experiment (not executed)
+
+1. Sign main app and BroadcastOCR together with the same registered App Group. Install on iOS 18/27 test devices.
+2. Stop existing capture/mirroring and microphone/live interpretation. Open region capture > 系统广播 + 浮窗并行诊断（无文字）. Prepare and start native PiP, then explicitly start this app's broadcast using its picker (or Control Center). The start authorization expires 120 seconds after arming.
+3. Switch to a non-sensitive external video player. Watch whether the PiP clock increments and the label reports fresh video callback delivery. A frozen image, waiting label, background suspension or system denial is a failed/inconclusive device experiment, not evidence of working translation. Check 1, 10 and 30 minutes if initially successful; note static screen and moving video separately.
+4. Test starting capture before PiP, interruptions, pause/resume, rotation, lock/unlock, background/foreground, PiP stop, app termination, and system broadcast stop. Confirm diagnostic mode sends only status, not OCR text, image bytes, audio or network requests. Inspect the App Group on a development device.
+5. Close the probe, confirm configuration is revoked, and stop the actual broadcast in Control Center. Verify regular capture and single-caption PiP still refuse to overlap; ordinary OCR requires a separate configuration and cloud use requires its previous explicit consent.
+6. Record device/OS and actual observed outcomes. Do not enable real background translation based on the portable regression or successful probe alone: verify Apple Translation availability/background scheduling, API consent/credential boundaries and anti-recursion independently.

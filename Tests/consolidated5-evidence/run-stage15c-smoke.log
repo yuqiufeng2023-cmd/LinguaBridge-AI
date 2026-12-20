@@ -1,0 +1,2 @@
+PASS Stage15C: 135 screenshot request-context assertions
+PASS Stage15C: 16 static UI wiring checks (not runtime UI)
