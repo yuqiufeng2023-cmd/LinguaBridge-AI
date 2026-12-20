@@ -604,7 +604,9 @@ private final class LiveVideoAccess {
 }
 
 // AVPlayerLayer avoids native scrub/transport controls bypassing the subtitle gate.
-private final class LiveVideoSurface: UIView {
+// Internal (not private): LiveVideoCanvas is an internal UIViewRepresentable
+// used across files, so its UIViewType and witnesses must be internal.
+final class LiveVideoSurface: UIView {
   override class var layerClass: AnyClass { AVPlayerLayer.self }
   var videoLayer: AVPlayerLayer? { layer as? AVPlayerLayer }
 }
