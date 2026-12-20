@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [build110-ead7d94-focused]
-    paths: [linguabridge-focused-fix.bundle, .github/workflows/build-ios.yml]
+    paths: [linguabridge-focused-fix-r2.bundle, .github/workflows/build-ios.yml]
 permissions:
   contents: read
 jobs:
@@ -20,9 +20,9 @@ jobs:
       - name: Verify and checkout exact repaired source
         working-directory: ${{ github.workspace }}
         run: |
-          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
-          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
-          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix-r2.bundle").read_bytes()).hexdigest() == "ad44da75c85ebd695db86b1fa5f84bd7f6c2e6d4edb3b4c625a22a09b3a53e4c"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix-r2.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "bec4d5f96a6905cf1940e14029043ee3cd81f798"
           test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
       - name: Validate release gates and derive regression matrix
         id: plan
@@ -50,9 +50,9 @@ jobs:
       - name: Verify and checkout exact repaired source
         working-directory: ${{ github.workspace }}
         run: |
-          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
-          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
-          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix-r2.bundle").read_bytes()).hexdigest() == "ad44da75c85ebd695db86b1fa5f84bd7f6c2e6d4edb3b4c625a22a09b3a53e4c"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix-r2.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "bec4d5f96a6905cf1940e14029043ee3cd81f798"
           test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
       - name: Run unified portable regression shard
         working-directory: ${{ runner.temp }}/lingua-source
@@ -97,9 +97,9 @@ jobs:
       - name: Verify and checkout exact repaired source
         working-directory: ${{ github.workspace }}
         run: |
-          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix.bundle").read_bytes()).hexdigest() == "43a1a66aaf0cf20368e364c1a6d9a006e39ce4386c53b2a0d0ceab5a6b2ad8b7"'
-          git clone --branch focused-fix --single-branch linguabridge-focused-fix.bundle "$RUNNER_TEMP/lingua-source"
-          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "6bbb5441ea6a613aa5c843d0c0da7ae5da94e83c"
+          python3 -c 'import hashlib,pathlib; assert hashlib.sha256(pathlib.Path("linguabridge-focused-fix-r2.bundle").read_bytes()).hexdigest() == "ad44da75c85ebd695db86b1fa5f84bd7f6c2e6d4edb3b4c625a22a09b3a53e4c"'
+          git clone --branch focused-fix --single-branch linguabridge-focused-fix-r2.bundle "$RUNNER_TEMP/lingua-source"
+          test "$(git -C "$RUNNER_TEMP/lingua-source" rev-parse HEAD)" = "bec4d5f96a6905cf1940e14029043ee3cd81f798"
           test -z "$(git -C "$RUNNER_TEMP/lingua-source" status --porcelain)"
       # Build evidence (R2 CI): bind the artifact to the exact source
       # tree, regression plan and toolchain that produced it. Generated
@@ -171,6 +171,26 @@ jobs:
             ${{ runner.temp }}/lingua-build/LinguaBridge_unsigned.ipa
             ${{ runner.temp }}/lingua-build/build-evidence.json
           if-no-files-found: error
+      - name: Print failed Xcode diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PY_XCODE'
+          import os, pathlib
+          root = pathlib.Path(os.environ["RUNNER_TEMP"])
+          for name in ("lingua-native-tests", "lingua-sck-check", "lingua-build"):
+              for p in sorted((root / name).glob("*.log")):
+                  text = p.read_text(errors="replace")
+                  if not text:
+                      continue
+                  lines = text.splitlines()
+                  bad = [i for i, line in enumerate(lines) if "error:" in line.lower() or "failed" in line.lower()]
+                  indices = set(range(max(0, len(lines)-45), len(lines)))
+                  for i in bad[-80:]:
+                      indices.update(range(max(0, i-2), min(len(lines), i+4)))
+                  print("::group::" + name + "/" + p.name)
+                  print("\n".join(lines[i] for i in sorted(indices))[-24000:])
+                  print("::endgroup::")
+          PY_XCODE
       - name: Save Xcode diagnostics
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0 (Node 24)
