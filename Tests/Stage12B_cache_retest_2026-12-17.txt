@@ -1,0 +1,8 @@
+LinguaBridge AI v0.9.11 Build 110 Stage 12B — Stage 12A cache retest
+Source: /mnt/data/lb12b (572 manifest entries verified)
+Command: swiftc -swift-version 5 -warnings-as-errors LinguaBridge/RegionCaptureChannel.swift Tests/Build110Stage12ASmoke.swift -o smoke
+Compile: exit 0; real 5.55 s; user 4.79 s; sys 0.71 s
+Command: ./smoke
+Run: exit 0; real 33.36 s; user 33.14 s; sys 0.14 s
+PASS Stage 12A: 20000 modeled operations, byte/count caps, replacement, expiry, run/clock isolation, memory-warning gate and rate retention; random byte evictions 2529
+No production code changes. The test is portable Swift, not an Xcode/iOS SDK compilation or a device test. Other historical tests were not rerun in this retest.
