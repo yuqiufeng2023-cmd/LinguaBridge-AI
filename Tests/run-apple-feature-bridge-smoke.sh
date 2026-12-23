@@ -22,7 +22,7 @@ enum ApplePackProbe {
 @MainActor final class TranslationSession {
   struct Response { let targetText: String }
   static var ready = false
-  var isReady: Bool { Self.ready }
+  var isReady: Bool { get async { Self.ready } }
   init(installedSource: Locale.Language, target: Locale.Language) {}
   func translate(_ text: String) async throws -> Response { Response(targetText: "直连译文") }
 }

@@ -393,7 +393,7 @@ private struct OfflineTranslationJob {
     // the language-pack download.
     if #available(iOS 26.0, *) {
       let session = TranslationSession(installedSource: next.source, target: next.target)
-      if session.isReady {
+      if await session.isReady {
         return try await AppleTranslationCallGate.shared.translate(
           id: next.id, deadline: expires, isCurrent: { true }
         ) { try await session.translate(text).targetText }
