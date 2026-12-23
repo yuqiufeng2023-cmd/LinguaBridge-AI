@@ -1863,7 +1863,7 @@ struct ExportedScreenshot: Transferable {
     fileError = ""; fileResult = ""
     fileTask = Task {
       defer { if fileOperation == id { fileTask = nil } }
-      func stillCurrent() -> Bool {
+      let stillCurrent: @MainActor @Sendable () -> Bool = {
         fileOperation == id && !Task.isCancelled && phase == .active && page == .file &&
           fileEngine == snapshot.engine && fileFromID == snapshot.from && fileToID == snapshot.to &&
           fileName == snapshot.name
