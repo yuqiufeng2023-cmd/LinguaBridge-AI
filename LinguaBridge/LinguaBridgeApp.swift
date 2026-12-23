@@ -1386,16 +1386,16 @@ struct InterpretationModePicker: View {
   var disabled = false
   var onSelect: (InterpretationMode) -> Void = { _ in }
   var body: some View {
-    HStack(spacing: 12) {
+    HStack(spacing: 8) {
       ForEach([InterpretationMode.realtime, .continuous], id: \.self) { item in
         Button {
           guard mode != item else { return }
           onSelect(item)
         } label: {
           Text(item == .realtime ? "实时同传" : "连续听译")
-            .font(.subheadline.bold())
-            .frame(width: 112, height: 38)
-            .background(mode == item ? Color.indigo.opacity(0.20) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .font(.headline)
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .background(mode == item ? Color.indigo.opacity(0.20) : Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
             .foregroundStyle(mode == item ? Color.indigo : Color.primary)
         }.buttonStyle(.plain).disabled(disabled)
       }
@@ -1445,9 +1445,10 @@ struct TranslationActionButton: View {
   var body: some View {
     Button(action: action) {
       Image(systemName: icon)
-        .font(.system(size: 25, weight: .medium))
-        .frame(width: 48, height: 48)
-        .background(selected ? Color.indigo.opacity(0.16) : Color.clear, in: Circle())
+        .font(.system(size: 27, weight: .medium))
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .background(selected ? Color.indigo.opacity(0.16) : Color(uiColor: .systemBackground),
+                    in: RoundedRectangle(cornerRadius: 16))
         .contentShape(Rectangle())
     }.buttonStyle(.plain).foregroundStyle(Color.indigo)
       .disabled(disabled).accessibilityLabel(label)
@@ -1619,7 +1620,7 @@ struct TranslationStatusView: View {
     ScrollView {
       // Equal-height cards sized from available height (not a fixed device
       // height); the page still scrolls for keyboard/long text.
-      let cardHeight = max(190, min(360, (geo.size.height - 215) / 2))
+      let cardHeight = max(190, (geo.size.height - 232) / 2)
       VStack(alignment: .leading, spacing: 10) {
         // Translation on top (no page title); 180° flips this card for the
         // person opposite.
@@ -1677,7 +1678,7 @@ struct TranslationStatusView: View {
           }.labelsHidden()
         }).disabled(busy)
         // Middle, row 2: camera / 180° flip / settings menu, small icons.
-        HStack(spacing: 28) {
+        HStack(spacing: 8) {
           TranslationActionButton(icon: "camera", label: "拍照翻译", disabled: busy) {
             cancel(); speech.stopPlayback(); dismissEditor(); openCamera()
           }
@@ -1727,7 +1728,10 @@ struct TranslationStatusView: View {
             Toggle("输入后自动翻译", isOn: $autoTranslate)
             Toggle("流式文字翻译（实验）", isOn: $streamTranslation).disabled(busy || appleOffline)
           } label: {
-            Image(systemName: "gearshape").font(.system(size: 25, weight: .medium)).frame(width: 48, height: 48).contentShape(Rectangle())
+            Image(systemName: "gearshape").font(.system(size: 27, weight: .medium))
+              .frame(maxWidth: .infinity, minHeight: 52)
+              .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+              .contentShape(Rectangle())
           }.accessibilityLabel("设置菜单").disabled(busy)
         }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.indigo)
         TranslationStatusView(text: (appleOffline ? "Apple 离线翻译（本页引擎）" : "\(store.current.name) · \(store.current.model.isEmpty ? "请在设置中选择模型" : store.current.model)") + (autoTranslate ? " · 自动翻译开" : " · 自动翻译关"))
@@ -2068,10 +2072,17 @@ struct TranslationStatusView: View {
               captionBuffer.flipDirections()
             }, left: { languageMenu($localID, excluding: remote.id) },
                right: { languageMenu($remoteID, excluding: local.id) })
-          HStack(spacing: 18) {
+          InterpretationModePicker(mode: $mode, onSelect: selectMode)
+          HStack(spacing: 8) {
+            TranslationActionButton(icon: "arrow.left.arrow.right", label: "互换双方语言", disabled: locked) {
+              speech.stopPlayback()
+              let old = localID
+              localID = remoteID
+              remoteID = old
+              captionBuffer.flipDirections()
+            }
             TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90", label: "180 度翻转对方屏幕", selected: flip) { flip.toggle() }
             TranslationActionButton(icon: "trash", label: "清屏") { clearInterpreterScreen() }
-            TranslationActionButton(icon: "gearshape", label: "设置", disabled: locked) { sheet = .settings }
             Menu {
               Button { sheet = .history } label: { Label("历史记录", systemImage: "clock") }
               Button { sheet = .settings } label: { Label("设置", systemImage: "gearshape") }
@@ -2136,10 +2147,12 @@ struct TranslationStatusView: View {
               Button { showCamera = true } label: { Label("拍照翻译", systemImage: "camera") }
               Button { showPhotoPicker = true } label: { Label("相册翻译", systemImage: "photo") }
             } label: {
-              Image(systemName: "ellipsis").font(.system(size: 25, weight: .medium)).frame(width: 48, height: 48).contentShape(Rectangle())
-            }.accessibilityLabel("更多功能").disabled(locked)
-          }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.primary)
-          InterpretationModePicker(mode: $mode, onSelect: selectMode)
+              Image(systemName: "gearshape").font(.system(size: 27, weight: .medium))
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+                .contentShape(Rectangle())
+            }.accessibilityLabel("设置").disabled(locked)
+          }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.indigo)
           if continuous { Text(captureClosing ? "正在完成译文" : "连续听译中 · 待译 \(segments.count) 段").font(.caption2).foregroundStyle(.secondary) }
         }
         ZStack(alignment: .bottom) {

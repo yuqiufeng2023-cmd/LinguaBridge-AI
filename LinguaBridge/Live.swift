@@ -3139,7 +3139,10 @@ private final class LiveViewLifetime: ObservableObject {
         else { panel(localSide: false) }
         LanguageSelectionBar(swapDisabled: !canChangeLanguages, swapLabel: "互换双方语言", onSwap: { swapLanguages() },
           left: { languagePicker(localSide: true) }, right: { languagePicker(localSide: false) })
-        HStack(spacing: 18) {
+        if embedded { InterpretationModePicker(mode: $mode, onSelect: onSelectMode) }
+        HStack(spacing: 8) {
+          TranslationActionButton(icon: "arrow.left.arrow.right", label: "互换双方语言",
+            disabled: !canChangeLanguages) { swapLanguages() }
           TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90",
             label: flip ? "对方屏幕180度，点击恢复0度" : "对方屏幕0度，点击旋转180度",
             disabled: editing != nil, selected: flip) { flip.toggle() }
@@ -3147,7 +3150,6 @@ private final class LiveViewLifetime: ObservableObject {
           TranslationActionButton(icon: "gearshape", label: "实时同传设置",
             disabled: activeOrLaunching || typingBusy || editing != nil) { showConfig = true }
         }.frame(maxWidth: .infinity, alignment: .center)
-        if embedded { InterpretationModePicker(mode: $mode, onSelect: onSelectMode) }
         if editing == .remote { compactTranslation(localSide: true) }
         else { panel(localSide: true) }
         if editing == nil {
