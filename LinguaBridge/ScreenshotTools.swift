@@ -1,5 +1,8 @@
 import AppIntents
+import AVFoundation
 import Combine
+import Compression
+import PDFKit
 import CoreTransferable
 import NaturalLanguage
 import PhotosUI
@@ -241,42 +244,98 @@ enum PhotoLanguagePolicy {
   }
 }
 
-// Drag to draw a new region, or drag inside the frame to move it. Geometry
-// stays normalized via PhotoCropGeometry so it survives display resizing.
-@MainActor struct RegionSelectionView: View {
-  let image: UIImage
+// Drag inside the frame to move it, drag a corner handle to resize it, or
+// drag outside to draw a new region. Geometry stays normalized so it
+// survives display resizing; this replaces slider-based crop adjustment.
+@MainActor struct DragCropFrameView<Background: View>: View {
   @Binding var normalizedRect: CGRect
+  var aspectRatio: CGFloat = 9.0 / 16.0
+  var maxHeight: CGFloat = 420
+  @ViewBuilder var background: () -> Background
+  private enum Corner { case topLeading, topTrailing, bottomLeading, bottomTrailing }
   @State private var dragAnchor: CGPoint?
   @State private var dragOrigin: CGRect?
+  @State private var dragCorner: Corner?
   var body: some View {
     GeometryReader { geo in
-      let ratio = min(geo.size.width / max(1, image.size.width), geo.size.height / max(1, image.size.height))
-      let w = image.size.width * ratio
-      let h = image.size.height * ratio
+      let w = max(1, geo.size.width), h = max(1, geo.size.height)
       ZStack(alignment: .topLeading) {
-        Image(uiImage: image).resizable().frame(width: w, height: h)
+        background().frame(width: w, height: h).clipped()
         CropFrameOverlay(normalizedRect: normalizedRect, size: CGSize(width: w, height: h))
+        ForEach(0..<4, id: \.self) { index in
+          let point = cornerPoint(index)
+          Circle().fill(Color.orange).frame(width: 22, height: 22)
+            .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
+            .position(x: point.x * w, y: point.y * h)
+            .allowsHitTesting(false)
+        }
       }.frame(width: w, height: h)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0)
           .onChanged { value in
-            let point = CGPoint(x: min(max(value.location.x / max(1, w), 0), 1),
-                                y: min(max(value.location.y / max(1, h), 0), 1))
+            let point = CGPoint(x: min(max(value.location.x / w, 0), 1),
+                                y: min(max(value.location.y / h, 0), 1))
             if dragAnchor == nil {
               dragAnchor = point
-              dragOrigin = normalizedRect.contains(point) ? normalizedRect : nil
+              dragOrigin = normalizedRect
+              dragCorner = nearestCorner(to: point, width: w, height: h)
             }
-            guard let anchor = dragAnchor else { return }
-            if let origin = dragOrigin {
+            guard let anchor = dragAnchor, let origin = dragOrigin else { return }
+            if let corner = dragCorner {
+              normalizedRect = Self.resized(origin, corner: corner, to: point)
+            } else if origin.contains(anchor) {
               normalizedRect = PhotoCropGeometry.moved(origin, dx: Double(point.x - anchor.x), dy: Double(point.y - anchor.y))
             } else {
               normalizedRect = PhotoCropGeometry.rect(from: anchor, to: point)
             }
           }
-          .onEnded { _ in dragAnchor = nil; dragOrigin = nil })
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }.aspectRatio(image.size.width / max(1, image.size.height), contentMode: .fit)
-      .accessibilityLabel("框选识别区域")
+          .onEnded { _ in dragAnchor = nil; dragOrigin = nil; dragCorner = nil })
+    }.aspectRatio(aspectRatio, contentMode: .fit)
+      .frame(maxHeight: maxHeight)
+      .accessibilityLabel("框选识别区域，拖动框内移动，拖动四角缩放")
+  }
+  private func cornerPoint(_ index: Int) -> CGPoint {
+    switch index {
+    case 0: return CGPoint(x: normalizedRect.minX, y: normalizedRect.minY)
+    case 1: return CGPoint(x: normalizedRect.maxX, y: normalizedRect.minY)
+    case 2: return CGPoint(x: normalizedRect.minX, y: normalizedRect.maxY)
+    default: return CGPoint(x: normalizedRect.maxX, y: normalizedRect.maxY)
+    }
+  }
+  private func nearestCorner(to point: CGPoint, width: CGFloat, height: CGFloat) -> Corner? {
+    let corners: [(Corner, CGPoint)] = [
+      (.topLeading, cornerPoint(0)), (.topTrailing, cornerPoint(1)),
+      (.bottomLeading, cornerPoint(2)), (.bottomTrailing, cornerPoint(3)),
+    ]
+    var best: (Corner, CGFloat)?
+    for (corner, cornerPoint) in corners {
+      let distance = hypot((point.x - cornerPoint.x) * width, (point.y - cornerPoint.y) * height)
+      if distance <= 36, best == nil || distance < best!.1 { best = (corner, distance) }
+    }
+    return best?.0
+  }
+  private static func resized(_ origin: CGRect, corner: Corner, to point: CGPoint) -> CGRect {
+    let minimum: CGFloat = 0.05
+    var minX = origin.minX, maxX = origin.maxX, minY = origin.minY, maxY = origin.maxY
+    switch corner {
+    case .topLeading: minX = min(point.x, maxX - minimum); minY = min(point.y, maxY - minimum)
+    case .topTrailing: maxX = max(point.x, minX + minimum); minY = min(point.y, maxY - minimum)
+    case .bottomLeading: minX = min(point.x, maxX - minimum); maxY = max(point.y, minY + minimum)
+    case .bottomTrailing: maxX = max(point.x, minX + minimum); maxY = max(point.y, minY + minimum)
+    }
+    return PhotoCropGeometry.clampedNormalized(
+      CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY))
+  }
+}
+
+@MainActor struct RegionSelectionView: View {
+  let image: UIImage
+  @Binding var normalizedRect: CGRect
+  var body: some View {
+    DragCropFrameView(normalizedRect: $normalizedRect,
+                      aspectRatio: image.size.width / max(1, image.size.height)) {
+      Image(uiImage: image).resizable().scaledToFill()
+    }
   }
 }
 
@@ -288,20 +347,31 @@ enum PhotoLanguagePolicy {
   // Empty means "not chosen yet": fall back to the legacy language pair.
   @AppStorage("photoSourceID") private var photoSourceID = ""
   @AppStorage("photoTargetID") private var photoTargetID = ""
+  // This page's own engine choice; selecting here must not drag other
+  // pages along by changing the global active provider.
+  @AppStorage("photoPageEngineV1") private var photoEngineID = ""
+  @AppStorage("photoLocalFirstV1") private var photoLocalFirst = false
+  @StateObject private var appleTranslator = AppleFeatureTranslator()
   @AppStorage("translationPrompt") private var screenshotPrompt = ""
   @AppStorage(TranslationPreferences.sceneKey) private var screenshotScene = "general"
   @AppStorage(TranslationPreferences.glossaryKey) private var screenshotGlossary = ""
+  @AppStorage("fontSize") private var fontSize = 23.0
   @State private var photo: PhotosPickerItem?
   @State private var showCamera = false
+  @State private var showAlbumPicker = false
   @State private var showLiveCamera = false
   @State private var showOffline = false
+  @State private var showHistory = false
+  @State private var showSettings = false
+  @State private var showShortcutGuide = false
   @State private var image: UIImage?
   @State private var source = ""
   @State private var lines: [PositionedLine] = []
   @State private var translations: [Int: String] = [:]
-  @State private var showOverlay = true
+  @State private var showOverlay = false
   @State private var shareOverlay = false
-  @State private var fullPreview = false
+  // The photo entry opens the (non-live) camera directly, once per entry.
+  @State private var cameraOpenedThisEntry = false
   @State private var result = ""
   @State private var error = ""
   @State private var up = false
@@ -318,19 +388,29 @@ enum PhotoLanguagePolicy {
   let local: Language
   let remote: Language
   var embedded = false
+  // Set when hosted by the mode-selection page: the leading toolbar button
+  // returns to that list instead of dismissing the whole sheet.
+  var onBack: (() -> Void)?
   @Binding var visible: Bool
-  init(local: Language, remote: Language, embedded: Bool = false, visible: Binding<Bool> = .constant(true)) {
+  init(local: Language, remote: Language, embedded: Bool = false, visible: Binding<Bool> = .constant(true),
+       onBack: (() -> Void)? = nil) {
     self.local = local; self.remote = remote; self.embedded = embedded; self._visible = visible
+    self.onBack = onBack
   }
   private var available: Bool { visible && scenePhase != .background }
-  private var inboxReady: Bool { available && scenePhase == .active && !busy && photo == nil && !showCamera && !showLiveCamera && !showOffline && !shareOverlay && !fullPreview && !regionMode }
+  private var inboxReady: Bool { available && scenePhase == .active && !busy && photo == nil && !showCamera && !showLiveCamera && !showOffline && !showHistory && !showSettings && !showShortcutGuide && !shareOverlay && !regionMode }
   private var languagePair: [String] { [local.id, remote.id] }
   private var cloudSettings: CloudTextSettings {
     .init(prompt: screenshotPrompt, style: "", scene: screenshotScene,
       glossary: screenshotGlossary, credentialRevision: store.credentialRevision)
   }
+  private var photoProvider: Provider {
+    if let id = UUID(uuidString: photoEngineID),
+       let provider = store.providers.first(where: { $0.id == id }) { return provider }
+    return store.current
+  }
   private func translationContext(positioned: Bool) -> ScreenshotRequestContext {
-    .init(snapshot: .init(input: source, sourceID: from.id, targetID: to.id), provider: store.current,
+    .init(snapshot: .init(input: source, sourceID: from.id, targetID: to.id), provider: photoProvider,
       positioned: positioned, cloudSettings: cloudSettings)
   }
   private func acceptsTranslation(_ context: ScreenshotRequestContext, id: UUID) -> Bool {
@@ -370,46 +450,71 @@ enum PhotoLanguagePolicy {
   var body: some View {
     NavigationStack {
       Form {
-        Section("拍照 / 相册 / 截图") {
-          Button { showCamera = true } label: { Label("拍照识别", systemImage: "camera") }.disabled(busy)
-          Button { showLiveCamera = true } label: { Label("实时相机翻译", systemImage: "viewfinder") }.disabled(busy)
-          PhotosPicker(selection: $photo, matching: .images) {
-            Label("从相册选择截图", systemImage: "photo.on.rectangle")
-          }.disabled(busy)
-          Button("读取快捷指令送来的图片") {
-            receive(explicit: true)
-          }.disabled(busy)
-          if ScreenshotInbox.hasImage {
-            Button("放弃待导入截图", role: .destructive) {
-              do { if let ticket = try ScreenshotInbox.peek() { _ = try ScreenshotInbox.acknowledge(ticket); attemptedInbox = nil } }
-              catch { self.error = error.localizedDescription }
-            }.disabled(busy)
-          }
+        Section {
           if let image = image {
             if regionMode {
-              RegionSelectionView(image: image, normalizedRect: $regionRect).frame(maxHeight: 420)
-              Text("在图片上拖动绘制识别框，或拖动框内移动位置；确认后仅识别框内文字并自动翻译。").font(.caption)
+              RegionSelectionView(image: image, normalizedRect: $regionRect)
+              Text("拖动框内移动位置，拖动四角缩放；确认后仅识别框内文字并自动翻译。").font(.caption)
                 .foregroundColor(.secondary)
               Button { confirmRegion() } label: { Label("识别框内文字", systemImage: "viewfinder") }.disabled(busy)
               Button("取消框选", role: .cancel) { regionMode = false }.disabled(busy)
             } else {
-              if !translations.isEmpty { Toggle("显示位置对应译文", isOn: $showOverlay) }
-              PositionedPreview(
-                image: image, lines: lines, translations: showOverlay ? translations : [:]
-              ).frame(maxHeight: 420)
-              Button { regionMode = true } label: { Label("框选区域识别", systemImage: "rectangle.dashed") }.disabled(busy)
-              Button { fullPreview = true } label: { Label("全屏查看 / 放大图片", systemImage: "arrow.up.left.and.arrow.down.right") }
-                .fullScreenCover(isPresented: $fullPreview) {
-                  ZoomedScreenshotView(image: image, lines: lines, translations: showOverlay ? translations : [:])
+              // Pinch to zoom in place; there is no fullscreen button.
+              ZoomedScreenshotCanvas(image: image, lines: lines,
+                                     translations: showOverlay ? translations : [:])
+                .frame(height: 420)
+              Text("双指缩放、拖动浏览；译文按原位置覆盖，可长按选字复制。用下方右侧小按钮切换原文/译文。").font(.caption)
+                .foregroundColor(.secondary)
+            }
+          } else {
+            Text("进入拍照页会直接打开相机（默认不实时）；拍完自动识别并翻译。也可从相册选图，或开启实时相机。")
+              .font(.subheadline).foregroundColor(.secondary)
+          }
+          HStack(alignment: .center, spacing: 28) {
+            PhotosPicker(selection: $photo, matching: .images) {
+              VStack(spacing: 4) {
+                Image(systemName: "photo.on.rectangle").font(.title2)
+                Text("相册").font(.caption)
+              }
+            }.disabled(busy)
+            Spacer()
+            Button { showCamera = true } label: {
+              VStack(spacing: 4) {
+                ZStack {
+                  Circle().strokeBorder(Color.primary, lineWidth: 3).frame(width: 64, height: 64)
+                  Circle().fill(Color.primary).frame(width: 52, height: 52)
                 }
-              if !translations.isEmpty {
-                Button("分享译文覆盖图") { shareOverlay = true }.sheet(isPresented: $shareOverlay) {
-                  OverlayShareView(image: image, lines: lines, translations: translations)
+                Text("快门").font(.caption)
+              }
+            }.disabled(busy).accessibilityLabel("拍照")
+            Spacer()
+            // Two small buttons on the right of the bottom row: live camera
+            // and the original/translation overlay toggle.
+            HStack(spacing: 18) {
+              Button { showLiveCamera = true } label: {
+                VStack(spacing: 4) {
+                  Image(systemName: "viewfinder").font(.title3)
+                  Text("实时").font(.caption2)
                 }
+              }.disabled(busy).accessibilityLabel("实时相机")
+              Button { showOverlay.toggle() } label: {
+                VStack(spacing: 4) {
+                  Image(systemName: showOverlay ? "character.bubble.fill" : "character.bubble").font(.title3)
+                  Text(showOverlay ? "译文" : "原文").font(.caption2)
+                }
+              }.disabled(busy || regionMode || translations.isEmpty)
+                .accessibilityLabel("切换原文译文显示，当前显示\(showOverlay ? "译文" : "原文")")
+            }
+          }.padding(.vertical, 4)
+          if let image, !regionMode {
+            Button { regionMode = true } label: { Label("框选区域识别", systemImage: "rectangle.dashed") }.disabled(busy)
+            if !translations.isEmpty {
+              Button("分享译文覆盖图") { shareOverlay = true }.sheet(isPresented: $shareOverlay) {
+                OverlayShareView(image: image, lines: lines, translations: translations)
               }
             }
           }
-          Text("图片在手机上识别；只有你确认后的文字会发送到 AI 服务商。不会在 WhatsApp 上直接覆盖译文。").font(.caption)
+          Text("图片在手机上识别；拍完或选图后识别文字会自动发送到所选 AI 服务商翻译。").font(.caption)
             .foregroundColor(.secondary)
         }
         Section("识别文字（可编辑）") {
@@ -431,7 +536,7 @@ enum PhotoLanguagePolicy {
           if sameLanguage {
             Text("源语言与目标语言相同，请更换目标语言后再翻译。").font(.caption).foregroundStyle(.red)
           }
-          Text("\(store.current.name) · \(store.current.model)").font(.caption).foregroundColor(
+          Text("\(photoProvider.name) · \(photoProvider.model)").font(.caption).foregroundColor(
             .secondary)
           Button {
             translate()
@@ -443,7 +548,7 @@ enum PhotoLanguagePolicy {
           Button {
             translate(positioned: true)
           } label: {
-            Label("按原位置翻译（实验）", systemImage: "rectangle.on.rectangle")
+            Label("按原位置翻译", systemImage: "rectangle.on.rectangle")
           }.disabled(
             busy || sameLanguage || lines.isEmpty || lines.count > PositionedTranslation.maxLines
               || source != lines.map(\.text).joined(separator: "\n"))
@@ -465,17 +570,9 @@ enum PhotoLanguagePolicy {
         }
         Section {
           NavigationLink("设置背面轻点两下截图翻译") { ShortcutGuideView() }
-          Button("清除截图和译文", role: .destructive) {
-            cancel()
-            regionMode = false
-            image = nil
-            source = ""
-            result = ""
-            lines = []
-            translations = [:]
-          }
         }
-      }.navigationTitle("拍照翻译").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .sheet(isPresented: $showLiveCamera) {
           LiveCameraScanner(from: from, to: to) { text in
             cancel(); image = nil; lines = []; translations = [:]; result = ""; source = text; detect(force: true)
@@ -485,18 +582,85 @@ enum PhotoLanguagePolicy {
           OfflineTranslationView(initial: source, fromID: from.id, toID: to.id).environmentObject(store)
         }
         .sheet(isPresented: $showCamera) {
-          CameraView { img in
-            showCamera = false
-            if available, let img { startCameraOCR(img) }
+          PhotoCameraView(showOverlay: $showOverlay, overlayAvailable: !translations.isEmpty,
+            onCapture: { img in
+              showCamera = false
+              if available { startCameraOCR(img) }
+            },
+            onAlbum: {
+              showCamera = false
+              DispatchQueue.main.async { showAlbumPicker = true }
+            },
+            onLive: {
+              showCamera = false
+              DispatchQueue.main.async { showLiveCamera = true }
+            },
+            onCancel: { showCamera = false })
+        }
+        .photosPicker(isPresented: $showAlbumPicker, selection: $photo, matching: .images)
+        .sheet(isPresented: $showHistory) { HistoryView().environmentObject(store) }
+        .sheet(isPresented: $showSettings) { SettingsView(fontSize: $fontSize).environmentObject(store) }
+        .sheet(isPresented: $showShortcutGuide) {
+          NavigationStack {
+            ShortcutGuideView().toolbar {
+              ToolbarItem(placement: .confirmationAction) { Button("完成") { showShortcutGuide = false } }
+            }
           }
         }
         .toolbar {
           ToolbarItem(placement: .cancellationAction) {
-            if !embedded { Button("完成") { cancel(); dismiss() } }
+            if let onBack {
+              Button { cancel(); onBack() } label: { Label("模式", systemImage: "chevron.left") }
+            } else if !embedded {
+              Button("完成") { cancel(); dismiss() }
+            }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            if onBack != nil { Button("完成") { cancel(); dismiss() } }
+          }
+          ToolbarItem(placement: .primaryAction) {
+            Menu {
+              Button { showHistory = true } label: { Label("历史记录", systemImage: "clock") }
+              Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
+              Menu {
+                ForEach(store.providers) { provider in
+                  Button { photoEngineID = provider.id.uuidString } label: {
+                    Label("\(provider.name) · \(provider.model.isEmpty ? "未配置模型" : provider.model)",
+                          systemImage: photoProvider.id == provider.id ? "checkmark.circle.fill" : "circle")
+                  }.disabled(provider.model.isEmpty || provider.textModelIssue != nil)
+                }
+                Button { showSettings = true } label: { Label("管理 / 添加引擎", systemImage: "slider.horizontal.3") }
+              } label: { Label("选择翻译引擎", systemImage: "cpu") }.disabled(busy)
+              Toggle(isOn: $photoLocalFirst) { Label("先用本地翻译", systemImage: "iphone") }
+              Divider()
+              Button("读取快捷指令送来的图片") { receive(explicit: true) }.disabled(busy)
+              if ScreenshotInbox.hasImage {
+                Button("放弃待导入截图", role: .destructive) {
+                  do { if let ticket = try ScreenshotInbox.peek() { _ = try ScreenshotInbox.acknowledge(ticket); attemptedInbox = nil } }
+                  catch { self.error = error.localizedDescription }
+                }.disabled(busy)
+              }
+              Button { showShortcutGuide = true } label: { Label("截图翻译快捷指令", systemImage: "bolt") }
+              Button("清除图片和译文", role: .destructive) {
+                cancel()
+                regionMode = false
+                image = nil
+                source = ""
+                result = ""
+                lines = []
+                translations = [:]
+                showOverlay = false
+              }
+            } label: {
+              Image(systemName: "ellipsis.circle")
+            }.accessibilityLabel("更多")
           }
         }
-        .onAppear { if visible { receive() } }
-        .onChange(of: visible) { _, value in if value { receive() } else { cancel() } }
+        .onAppear { if visible { receive(); openCameraOnEntry() } }
+        .onChange(of: visible) { _, value in
+          if value { receive(); openCameraOnEntry() }
+          else { cameraOpenedThisEntry = false; cancel() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in if visible && !busy { receive() } }
         .onChange(of: inboxReady) { _, ready in if ready { receive() } }
         .onChange(of: photo) { _, item in
@@ -533,7 +697,7 @@ enum PhotoLanguagePolicy {
           else if phase == .active && visible { receive() }
         }
         .onChange(of: languagePair) { _, _ in cancel(); result = ""; translations = [:]; detect() }
-        .onChange(of: store.current) { _, _ in cancel(); result = ""; translations = [:] }
+        .onChange(of: photoEngineID) { _, _ in cancel(); result = ""; translations = [:] }
         .onChange(of: source) { _, _ in invalidateTranslation() }
         .onChange(of: up) { _, _ in invalidateTranslation() }
         .onChange(of: cloudSettings) { _, _ in invalidateTranslation() }
@@ -547,7 +711,11 @@ enum PhotoLanguagePolicy {
           guard PhotoAutoTranslatePolicy.shouldAutoTranslate(inAppImport: true,
             sourceEmpty: source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
             busy: busy, sameLanguage: sameLanguage) else { return }
-          translate()
+          // Capture auto-translates in place: positioned overlay when the
+          // OCR lines still match the source, plain translation otherwise.
+          let canPosition = !lines.isEmpty && lines.count <= PositionedTranslation.maxLines
+            && source == lines.map(\.text).joined(separator: "\n")
+          translate(positioned: canPosition)
         }
         .alert("提示", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } }))
       {
@@ -556,6 +724,14 @@ enum PhotoLanguagePolicy {
         Text(error)
       }
     }
+  }
+  // Direct camera on entry (not live mode), once per entry and only when
+  // there is no image or pending shortcut screenshot to show instead.
+  private func openCameraOnEntry() {
+    guard visible, scenePhase == .active, image == nil, !busy, !showCamera, !showLiveCamera,
+      !ScreenshotInbox.hasImage, !cameraOpenedThisEntry else { return }
+    cameraOpenedThisEntry = true
+    showCamera = true
   }
   func detect(force: Bool = false) {
     // An explicit source choice is never overridden by detection; the
@@ -628,7 +804,8 @@ enum PhotoLanguagePolicy {
     if explicit { regionMode = false }
     guard !regionMode else { return }
     guard available, scenePhase == .active, !busy, photo == nil,
-      !showCamera, !showLiveCamera, !showOffline, !shareOverlay, !fullPreview else { return }
+      !showCamera, !showLiveCamera, !showOffline, !showHistory, !showSettings,
+      !showShortcutGuide, !shareOverlay else { return }
     let ticket: ScreenshotInboxStorage.Ticket
     do {
       guard let next = try ScreenshotInbox.peek() else { if explicit { error = "没有待导入截图，请先运行快捷指令。" }; return }
@@ -712,6 +889,40 @@ enum PhotoLanguagePolicy {
       }
       do {
         guard acceptsTranslation(context, id: id) else { return }
+        // Local first when the page toggle is on: Apple on-device
+        // translation per OCR line (so the overlay still works), and
+        // only fall through to the selected engine if local fails.
+        if photoLocalFirst {
+          do {
+            try await appleTranslator.requireInstalled(from: src.id, to: dst.id)
+            let t: String
+            if positioned {
+              var mapped: [Int: String] = [:]
+              for line in captured {
+                guard acceptsTranslation(context, id: id) else { return }
+                mapped[line.id] = try await appleTranslator.translate(line.text, from: src.id, to: dst.id)
+              }
+              guard acceptsTranslation(context, id: id),
+                source == captured.map(\.text).joined(separator: "\n") else { return }
+              translations = mapped
+              showOverlay = true
+              t = captured.compactMap { mapped[$0.id] }.joined(separator: "\n")
+            } else {
+              t = try await appleTranslator.translate(text, from: src.id, to: dst.id)
+              guard acceptsTranslation(context, id: id) else { return }
+            }
+            result = t
+            store.record(
+              .init(original: text, translated: t, from: src.name, to: dst.name,
+                model: "Apple 离线翻译", kind: .photo))
+            return
+          } catch is CancellationError {
+            return
+          } catch {
+            guard acceptsTranslation(context, id: id) else { return }
+            // Local unavailable (pack missing etc.): use the engine.
+          }
+        }
         let key = try KeyStore.requireAvailableKey(p)
         let api = TranslationAPI(provider: p, key: key)
         let raw = try await api.translate(
@@ -736,6 +947,157 @@ enum PhotoLanguagePolicy {
         store.record(
           .init(original: text, translated: t, from: src.name, to: dst.name, model: p.model, kind: .photo))
       } catch { if acceptsTranslation(context, id: id) { self.error = error.localizedDescription } }
+    }
+  }
+}
+
+
+// Custom photo camera (design bottom row: album / shutter / live +
+// original-translation toggle on the same screen). Replaces the system
+// UIImagePickerController for the photo-translation entry, whose own UI
+// cannot show those controls. Capture hands the still image back for
+// OCR + automatic in-place translation; nothing is uploaded here.
+@MainActor final class PhotoCameraController: NSObject, ObservableObject, AVCapturePhotoCaptureDelegate {
+  let session = AVCaptureSession()
+  private let output = AVCapturePhotoOutput()
+  private var configured = false
+  var onCapture: ((UIImage) -> Void)?
+  func start() {
+    guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { return }
+    if !configured {
+      session.beginConfiguration()
+      session.sessionPreset = .photo
+      if let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+         let input = try? AVCaptureDeviceInput(device: device),
+         session.canAddInput(input) {
+        session.addInput(input)
+      }
+      if session.canAddOutput(output) { session.addOutput(output) }
+      session.commitConfiguration()
+      configured = true
+    }
+    if !session.isRunning {
+      let session = session
+      DispatchQueue.global(qos: .userInitiated).async { session.startRunning() }
+    }
+  }
+  func stop() {
+    if session.isRunning {
+      let session = session
+      DispatchQueue.global(qos: .userInitiated).async { session.stopRunning() }
+    }
+  }
+  func capture() {
+    guard session.isRunning else { return }
+    output.capturePhoto(with: AVCapturePhotoSettings(), delegate: self)
+  }
+  nonisolated func photoOutput(_ output: AVCapturePhotoOutput,
+                               didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+    guard error == nil, let data = photo.fileDataRepresentation(),
+          let image = UIImage(data: data) else { return }
+    Task { @MainActor [weak self] in self?.onCapture?(image) }
+  }
+}
+
+@MainActor struct PhotoCameraPreview: UIViewRepresentable {
+  let session: AVCaptureSession
+  func makeUIView(context: Context) -> UIView {
+    let view = UIView()
+    let layer = AVCaptureVideoPreviewLayer(session: session)
+    layer.videoGravity = .resizeAspectFill
+    view.layer.addSublayer(layer)
+    context.coordinator.layer = layer
+    return view
+  }
+  func updateUIView(_ uiView: UIView, context: Context) {
+    context.coordinator.layer?.frame = uiView.bounds
+  }
+  func makeCoordinator() -> Coordinator { Coordinator() }
+  @MainActor final class Coordinator { var layer: AVCaptureVideoPreviewLayer? }
+}
+
+@MainActor struct PhotoCameraView: View {
+  @Environment(\.scenePhase) private var phase
+  @Environment(\.openURL) private var openURL
+  @StateObject private var camera = PhotoCameraController()
+  @State private var status: AVAuthorizationStatus = .notDetermined
+  @Binding var showOverlay: Bool
+  let overlayAvailable: Bool
+  let onCapture: (UIImage) -> Void
+  let onAlbum: () -> Void
+  let onLive: () -> Void
+  let onCancel: () -> Void
+  var body: some View {
+    ZStack(alignment: .bottom) {
+      Color.black.ignoresSafeArea()
+      if status == .authorized {
+        PhotoCameraPreview(session: camera.session).ignoresSafeArea()
+      } else {
+        VStack(spacing: 14) {
+          Text(status == .denied || status == .restricted ? "相机权限未开启" : "正在检查相机权限")
+            .foregroundStyle(.white).font(.headline)
+          if status == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+            Button("前往系统设置") { openURL(url) }
+          }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      }
+      // Design bottom row, on the camera screen itself.
+      HStack(alignment: .center, spacing: 28) {
+        Button { camera.stop(); onAlbum() } label: {
+          VStack(spacing: 4) {
+            Image(systemName: "photo.on.rectangle").font(.title2)
+            Text("相册").font(.caption)
+          }
+        }.accessibilityLabel("相册")
+        Spacer()
+        Button { camera.capture() } label: {
+          ZStack {
+            Circle().strokeBorder(Color.white, lineWidth: 3).frame(width: 68, height: 68)
+            Circle().fill(Color.white).frame(width: 54, height: 54)
+          }
+        }.disabled(status != .authorized).accessibilityLabel("拍照")
+        Spacer()
+        HStack(spacing: 18) {
+          Button { camera.stop(); onLive() } label: {
+            VStack(spacing: 4) {
+              Image(systemName: "viewfinder").font(.title3)
+              Text("实时").font(.caption2)
+            }
+          }.accessibilityLabel("实时翻译")
+          Button { showOverlay.toggle() } label: {
+            VStack(spacing: 4) {
+              Image(systemName: showOverlay ? "character.bubble.fill" : "character.bubble").font(.title3)
+              Text(showOverlay ? "译文" : "原文").font(.caption2)
+            }
+          }.disabled(!overlayAvailable)
+            .accessibilityLabel("切换原文译文显示，当前显示\(showOverlay ? "译文" : "原文")")
+        }
+      }.foregroundStyle(.white).padding(.horizontal, 24).padding(.bottom, 28)
+      VStack {
+        HStack {
+          Button { camera.stop(); onCancel() } label: {
+            Image(systemName: "xmark.circle.fill").font(.title2)
+          }.accessibilityLabel("取消")
+          Spacer()
+        }.foregroundStyle(.white).padding(20)
+        Spacer()
+      }
+    }
+    .onAppear {
+      camera.onCapture = onCapture
+      status = AVCaptureDevice.authorizationStatus(for: .video)
+      if status == .authorized { camera.start() }
+    }
+    .onDisappear { camera.stop() }
+    .onChange(of: phase) { _, value in
+      if value == .active, status == .authorized { camera.start() }
+      if value == .background { camera.stop() }
+    }
+    .task {
+      guard status == .notDetermined else { return }
+      _ = await AVCaptureDevice.requestAccess(for: .video)
+      status = AVCaptureDevice.authorizationStatus(for: .video)
+      if status == .authorized { camera.start() }
     }
   }
 }
@@ -874,7 +1236,7 @@ struct ShortcutGuideView: View {
             let height = max(1, CGFloat(line.height) * h)
             Text(text).font(.system(size: max(4, height * 0.85), weight: .medium)).foregroundColor(
               .black
-            ).lineLimit(1).minimumScaleFactor(0.15)
+            ).lineLimit(1).minimumScaleFactor(0.15).textSelection(.enabled)
               .frame(width: width, height: height).background(Color.white.opacity(0.96)).clipped()
               .position(x: CGFloat(line.x) * w + width / 2, y: CGFloat(line.y) * h + height / 2)
           }
@@ -976,13 +1338,32 @@ struct ExportedScreenshot: Transferable {
 }
 
 
-// A unified screen page, separate from the existing photo translation tab.
+// A unified mode-selection page: photo / region / screen / file. The photo
+// entry hosts ScreenshotView (also reachable directly as its own tab).
 @MainActor struct ScreenTranslationView: View {
+  // Internal capture routes; the user first picks one of the pages below,
+  // then chooses engine and options on that page before starting. Screen
+  // page covers screenshot + shortcut.
   enum Mode: String, CaseIterable, Identifiable {
     case region, full, shortcut
     var id: String { rawValue }
-    var label: String { switch self { case .region: return "区域翻译（截图测试）"; case .full: return "全屏截图翻译"; case .shortcut: return "快捷指令翻译" } }
+    var label: String { switch self { case .region: return "区域翻译"; case .full: return "全屏截图翻译"; case .shortcut: return "快捷指令翻译" } }
   }
+  enum Page: String, CaseIterable, Identifiable {
+    case photo, region, screen, file
+    var id: String { rawValue }
+    var title: String { switch self { case .photo: return "拍照翻译"; case .region: return "区域翻译"; case .screen: return "屏幕翻译"; case .file: return "文件翻译" } }
+    var subtitle: String {
+      switch self {
+      case .photo: return "拍照或从相册选图，识别文字后翻译"
+      case .region: return "框选区域持续识别，字幕与画中画设置都在这里"
+      case .screen: return "整屏截图或快捷指令截图，译文原位覆盖"
+      case .file: return "PDF、txt、md、docx 等文件提取文字后翻译"
+      }
+    }
+    var icon: String { switch self { case .photo: return "camera.fill"; case .region: return "rectangle.dashed"; case .screen: return "iphone"; case .file: return "doc.text" } }
+  }
+  @State private var page: Page?
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
@@ -1003,6 +1384,13 @@ struct ExportedScreenshot: Transferable {
   @AppStorage("regionTargetV110") private var regionToID = "zh-CN"
   @AppStorage("shortcutSourceV110") private var shortcutFromID = "auto"
   @AppStorage("shortcutTargetV110") private var shortcutToID = "zh-CN"
+  @AppStorage("fileEngineV110") private var fileEngine = ""
+  @AppStorage("fileSourceV110") private var fileFromID = "auto"
+  @AppStorage("fileTargetV110") private var fileToID = "zh-CN"
+  // All subtitle settings live on the region page: screen subtitle bar
+  // (above) plus the cross-app PiP caption style (same keys as the PiP page).
+  @AppStorage(RegionPiPCaptionStyle.sizeKey) private var pipSubtitleSize = RegionPiPCaptionStyle.Size.automatic.rawValue
+  @AppStorage(RegionPiPCaptionStyle.themeKey) private var pipSubtitleTheme = RegionPiPCaptionStyle.Theme.whiteOnBlack.rawValue
   private var sourceSelection: Binding<String> {
     switch mode { case .region: return $regionFromID; case .full: return $fullFromID; case .shortcut: return $shortcutFromID }
   }
@@ -1011,6 +1399,11 @@ struct ExportedScreenshot: Transferable {
   }
   private var fromID: String { sourceSelection.wrappedValue }
   private var toID: String { targetSelection.wrappedValue }
+  private var activeEngineSelection: Binding<String> { page == .file ? $fileEngine : engineSelection }
+  private var activeSourceSelection: Binding<String> { page == .file ? $fileFromID : sourceSelection }
+  private var activeTargetSelection: Binding<String> { page == .file ? $fileToID : targetSelection }
+  private var activeFromID: String { activeSourceSelection.wrappedValue }
+  private var activeToID: String { activeTargetSelection.wrappedValue }
   @AppStorage("screenPositionedV110") private var positioned = true
   @AppStorage("translationPrompt") private var translationPrompt = ""
   @AppStorage(TranslationPreferences.sceneKey) private var translationScene = "general"
@@ -1046,11 +1439,19 @@ struct ExportedScreenshot: Transferable {
   @State private var cloudInFlight = false
   @State private var activeRoute: ScreenResultRoute?
   @State private var activeAutomaticAttempt = false
-  @State private var showPreview = false
+  @State private var showTranslationOverlay = false
+  @State private var showFileImporter = false
+  @State private var fileName = ""
+  @State private var fileOriginal = ""
+  @State private var fileResult = ""
+  @State private var fileStatus = ""
+  @State private var fileError = ""
+  @State private var fileTask: Task<Void, Never>?
+  @State private var fileOperation = UUID()
   @State private var pendingAutomatic: ScreenshotInboxStorage.Ticket?
   @State private var resultRoute: ScreenResultRoute?
   @State private var inboxActive = false
-  private var inboxReady: Bool { inboxActive && phase == .active && !busy && !showPacks && !showCaptureRegion && !showLiveRegion && !showPreview }
+  private var inboxReady: Bool { inboxActive && phase == .active && !busy && fileTask == nil && !showPacks && !showCaptureRegion && !showLiveRegion }
   private var route: ScreenResultRoute {
     let selection = engineSelection.wrappedValue
     let engine = try? FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current)
@@ -1073,77 +1474,159 @@ struct ExportedScreenshot: Transferable {
   private var crop: ScreenCropRegion { .init(width: cropWidth, height: cropHeight, horizontal: cropX, vertical: cropY) }
   private var target: Language { Language.all.first { $0.id == toID } ?? Language.all[0] }
   private var source: Language? { Language.all.first { $0.id == fromID } }
+  private var cropRectBinding: Binding<CGRect> {
+    Binding(get: { CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height) },
+            set: { rect in
+              let clamped = PhotoCropGeometry.clampedNormalized(rect)
+              cropWidth = max(0.05, Double(clamped.width))
+              cropHeight = max(0.05, Double(clamped.height))
+              cropX = cropWidth >= 0.999 ? 0.5 : min(1, max(0, Double(clamped.minX) / (1 - cropWidth)))
+              cropY = cropHeight >= 0.999 ? 0.5 : min(1, max(0, Double(clamped.minY) / (1 - cropHeight)))
+            })
+  }
+  // Photo page language pair mirrors the tab host's stored pair; the photo
+  // page itself lets the user override source/target per photo.
+  @AppStorage("localLanguage") private var localLanguageID = "zh-CN"
+  @AppStorage("remoteLanguage") private var remoteLanguageID = "it-IT"
+  private var photoLocal: Language { Language.all.first { $0.id == localLanguageID } ?? Language.all[0] }
+  private var photoRemote: Language { Language.all.first { $0.id == remoteLanguageID } ?? Language.all[1] }
+  private func openPage(_ choice: Page) {
+    page = choice
+    switch choice {
+    case .photo: break
+    case .region: mode = .region
+    case .screen: if mode == .region { mode = .full }
+    case .file: break
+    }
+  }
+  @ViewBuilder private var modeSelection: some View {
+    List {
+      Section {
+        ForEach(Page.allCases) { choice in
+          Button { openPage(choice) } label: {
+            HStack(spacing: 14) {
+              Image(systemName: choice.icon).font(.title)
+                .frame(width: 52, height: 52)
+                .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+              VStack(alignment: .leading, spacing: 3) {
+                Text(choice.title).font(.title3).fontWeight(.semibold).foregroundStyle(.primary)
+                Text(choice.subtitle).font(.subheadline).foregroundStyle(.secondary)
+              }
+              Spacer()
+              Image(systemName: "chevron.right").foregroundStyle(.secondary)
+            }.padding(.vertical, 6)
+          }
+        }
+      } footer: {
+        Text("先选模式，进入后在各页选择语言、翻译引擎和选项，再启动。")
+      }
+    }
+  }
+  @ViewBuilder private var languageEngineSection: some View {
+    Section("语言和引擎") {
+      Picker("原文语言", selection: activeSourceSelection) {
+        Text("自动检测").tag("auto")
+        ForEach(Language.all.filter { $0.id != activeToID }) { Text($0.name).tag($0.id) }
+      }.disabled(busy || fileTask != nil)
+      Picker("目标语言", selection: activeTargetSelection) {
+        ForEach(Language.all.filter { $0.id != activeFromID }) { Text($0.name).tag($0.id) }
+      }.disabled(busy || fileTask != nil)
+      FeatureEnginePicker(providers: store.providers, selection: activeEngineSelection)
+        .disabled(busy || fileTask != nil)
+      if activeEngineSelection.wrappedValue == FeatureTranslationEngine.appleID {
+        Text("Apple 离线翻译：请明确选择原文语言；先下载语言包，不会自动切换云端。").font(.caption).foregroundStyle(.secondary)
+        Button("检查 / 下载 Apple 语言包") { showPacks = true }
+          .disabled(busy || fileTask != nil || Language.all.first { $0.id == activeFromID } == nil)
+      }
+    }
+  }
   var body: some View {
+    // The photo page carries its own NavigationStack, so it replaces the
+    // screen pages instead of nesting inside their stack. Returning via
+    // its leading "模式" button restores this view (and re-checks the
+    // automatic-screenshot inbox on appear).
+    Group {
+      if page == .photo {
+        ScreenshotView(local: photoLocal, remote: photoRemote, embedded: true,
+                       onBack: { page = nil }).environmentObject(store)
+      } else {
+        screenBody
+      }
+    }.onDisappear {
+      // Whole-sheet dismissal from the photo page; screenBody's own
+      // onDisappear already handled the other pages.
+      if page == .photo { inboxActive = false; cancel(); cancelFileTranslation(); pendingAutomatic = nil }
+    }
+  }
+  private var screenBody: some View {
     NavigationStack {
+      Group {
+        if page == nil {
+          modeSelection
+        } else {
       Form {
-        Section("翻译模式") {
-          ForEach(Mode.allCases) { choice in
-            Button { mode = choice } label: {
-              HStack { Text(choice.label); Spacer(); if mode == choice { Image(systemName: "checkmark.circle.fill") } }
-            }.disabled(busy)
-          }
-        }
-        Section("语言和引擎") {
-          Picker("原文语言", selection: sourceSelection) {
-            Text("自动检测").tag("auto")
-            ForEach(Language.all.filter { $0.id != toID }) { Text($0.name).tag($0.id) }
-          }.disabled(busy)
-          Picker("目标语言", selection: targetSelection) { ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) } }.disabled(busy)
-          FeatureEnginePicker(providers: store.providers, selection: engineSelection).disabled(busy)
-          if engineSelection.wrappedValue == FeatureTranslationEngine.appleID {
-            Text("Apple 离线翻译：请明确选择原文语言；先下载语言包，不会自动切换云端。") .font(.caption).foregroundStyle(.secondary)
-            Button("检查 / 下载 Apple 语言包") { showPacks = true }.disabled(busy || source == nil)
-          }
-        }
-        if mode == .region {
-          Section("跨应用 OCR · 采集实验") {
-            Button("系统屏幕广播与前台翻译测试") { showCaptureRegion = true }.disabled(busy)
-            Text("需要配置 App Group；暂不支持悬浮字幕或后台翻译。").font(.caption).foregroundStyle(.secondary)
-          }
-          Section("实时区域 OCR · App 内实验") {
-            Button("选择视频并测试持续字幕识别") { showLiveRegion = true }.disabled(busy)
-            Text("复用下方识别框与独立引擎。当前仅本 App 内可播放的视频画面，不是跨应用翻译。")
+        languageEngineSection
+        if page == .region {
+          Section("识别区域") {
+            Text("拖动框内移动位置，拖动四角缩放；也可先选一张实际截图校准，然后仅翻译框内文字。")
               .font(.caption).foregroundStyle(.secondary)
-          }
-          Section("识别区域 · 截图校准") {
-            Text("先选择实际截图，调整识别框，然后仅翻译框内文字。当前不是跨 App 实时采集。") .font(.caption).foregroundStyle(.secondary)
-            PhotosPicker(selection: $regionPhoto, matching: .images) { Label("选择截图校准区域", systemImage: "viewfinder") }.disabled(busy)
-            if let regionPicture {
-              GeometryReader { geo in
-                let scale = min(geo.size.width / max(1, regionPicture.size.width), geo.size.height / max(1, regionPicture.size.height))
-                let w = regionPicture.size.width * scale, h = regionPicture.size.height * scale
-                ZStack(alignment: .topLeading) {
-                  Image(uiImage: regionPicture).resizable().frame(width: w, height: h)
-                  CropFrameOverlay(normalizedRect: CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height),
-                    size: CGSize(width: w, height: h))
-                }.frame(width: w, height: h).frame(maxWidth: .infinity, maxHeight: .infinity)
-              }.frame(height: 330).accessibilityLabel("截图与识别框预览")
-            }
-            Group {
-              Text("区域宽度 \(Int(crop.width * 100))%") ; Slider(value: $cropWidth.boundedPreference(in: 0.05...1, fallback: 0.90), in: 0.05...1)
-              Text("区域高度 \(Int(crop.height * 100))%") ; Slider(value: $cropHeight.boundedPreference(in: 0.05...1, fallback: 0.16), in: 0.05...1)
-              Text("左右位置") ; Slider(value: $cropX.boundedPreference(in: 0...1, fallback: 0.5), in: 0...1)
-              Text("上下位置") ; Slider(value: $cropY.boundedPreference(in: 0...1, fallback: 0.82), in: 0...1)
-              Button("恢复底部字幕识别区域") { cropWidth = 0.90; cropHeight = 0.16; cropX = 0.5; cropY = 0.82 }
+            PhotosPicker(selection: $regionPhoto, matching: .images) {
+              Label(regionPicture == nil ? "选择截图校准区域" : "换一张截图", systemImage: "viewfinder")
             }.disabled(busy)
-            Button("翻译框内文字") { if let regionPicture { start(regionImage: regionPicture) } }.disabled(busy || regionPicture == nil)
-            if !regionOriginal.text.isEmpty {
-              Text("最近一次识别原文（可能与当前截图或区域不同）").font(.caption)
-              Text(regionOriginal.text).textSelection(.enabled)
-              ShareLink(item: regionOriginal.text)
-              Button("清除保留原文", role: .destructive) { regionOriginal.clear() }.disabled(busy)
+            if let regionPicture {
+              DragCropFrameView(normalizedRect: cropRectBinding,
+                                aspectRatio: regionPicture.size.width / max(1, regionPicture.size.height)) {
+                Image(uiImage: regionPicture).resizable().scaledToFill()
+              }.disabled(busy)
+            } else {
+              DragCropFrameView(normalizedRect: cropRectBinding, aspectRatio: 9.0 / 16.0, maxHeight: 360) {
+                ZStack {
+                  RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.16))
+                  VStack(spacing: 6) {
+                    Image(systemName: "iphone").font(.largeTitle).foregroundStyle(.secondary)
+                    Text("屏幕示意 · 框内为识别区域").font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+              }.disabled(busy)
             }
-            if currentResult && !regionResult.isEmpty { Text(regionResult).textSelection(.enabled); ShareLink(item: regionResult) }
+            HStack {
+              Text("区域 \(Int(crop.width * 100))% × \(Int(crop.height * 100))%").font(.caption).foregroundStyle(.secondary)
+              Spacer()
+              Button("恢复底部字幕区域") { cropWidth = 0.90; cropHeight = 0.16; cropX = 0.5; cropY = 0.82 }
+                .font(.caption).disabled(busy)
+            }
+            Button { if let regionPicture { start(regionImage: regionPicture) } } label: {
+              Label("翻译框内文字", systemImage: "character.bubble")
+            }.disabled(busy || regionPicture == nil)
+            if !regionOriginal.text.isEmpty {
+              DisclosureGroup("识别原文") {
+                Text(regionOriginal.text).textSelection(.enabled)
+                Button("清除保留原文", role: .destructive) { regionOriginal.clear() }.disabled(busy)
+              }
+            }
+            if currentResult && !regionResult.isEmpty {
+              Text(regionResult).textSelection(.enabled)
+            }
             if busy { ProgressView(cancelling ? "正在取消并等待任务退出…" : status); Button("取消", role: .destructive) { cancel() }.disabled(cancelling) }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
           }
-          Section("区域字幕 · 设计预览") {
-            Text("跨 App 持续获取屏幕和画中画显示尚未实现。此处仅调整字幕样式；上方可测试截图区域翻译。") .foregroundStyle(.secondary).font(.caption)
+          Section("启动区域翻译") {
+            Button { showCaptureRegion = true } label: {
+              Label("跨应用区域翻译（系统广播 + 画中画字幕）", systemImage: "rectangle.on.rectangle")
+            }.disabled(busy)
+            Text("选好上方语言、引擎和识别框后启动；按提示授权系统广播，切到其他 App 后译文字幕以画中画显示。需要主 App 与扩展 App Group 一致。")
+              .font(.caption).foregroundStyle(.secondary)
+            Button { showLiveRegion = true } label: {
+              Label("本机视频区域翻译", systemImage: "play.rectangle")
+            }.disabled(busy)
+            Text("选择本机视频，持续识别上方框内字幕并翻译。").font(.caption).foregroundStyle(.secondary)
+          }
+          Section("字幕设置") {
             GeometryReader { geo in
               ZStack(alignment: .bottom) {
                 RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.18))
                 VStack { Spacer(); Text("Ci vediamo domani mattina.").font(.caption).padding(5).overlay(Rectangle().stroke(.orange, style: StrokeStyle(lineWidth: 1, dash: [4,4]))); Spacer().frame(height: geo.size.height * 0.22) }
-                Text("我们明天早上见。") .font(.system(size: safeSubtitleSize)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.5)
+                Text("我们明天早上见。").font(.system(size: safeSubtitleSize)).foregroundStyle(.white).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.5)
                   .frame(width: geo.size.width * safeSubtitleWidth, height: max(25, geo.size.height * safeSubtitleHeight)).background(Color.black.opacity(safeSubtitleOpacity), in: RoundedRectangle(cornerRadius: 5)).padding(.bottom, 4)
               }
             }.frame(height: 180)
@@ -1151,11 +1634,31 @@ struct ExportedScreenshot: Transferable {
             Text("字幕窗口宽度 \(Int(safeSubtitleWidth * 100))%"); Slider(value: $subtitleWidth.boundedPreference(in: 0.5...1, fallback: 0.94), in: 0.5...1)
             Text("字幕窗口高度 \(Int(safeSubtitleHeight * 100))%"); Slider(value: $subtitleHeight.boundedPreference(in: 0.13...0.35, fallback: 0.13), in: 0.13...0.35)
             Text("背景不透明度 \(Int(safeSubtitleOpacity * 100))%"); Slider(value: $subtitleOpacity.boundedPreference(in: 0.1...1, fallback: 0.8), in: 0.1...1)
-            Text("目标：底部横向长条，字幕居中。系统画中画的实际大小和位置必须由 iPhone 真机验证。") .font(.caption).foregroundStyle(.secondary)
+            Picker("画中画字幕字号上限", selection: $pipSubtitleSize) {
+              ForEach(RegionPiPCaptionStyle.Size.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+            }
+            Picker("画中画字幕配色", selection: $pipSubtitleTheme) {
+              ForEach(RegionPiPCaptionStyle.Theme.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+            }
+            Button("恢复默认字幕设置") {
+              subtitleSize = 20; subtitleWidth = 0.94; subtitleHeight = 0.13; subtitleOpacity = 0.8
+              pipSubtitleSize = RegionPiPCaptionStyle.Size.automatic.rawValue
+              pipSubtitleTheme = RegionPiPCaptionStyle.Theme.whiteOnBlack.rawValue
+            }
+            Text("字幕设置全部在此页调整并自动保存；系统画中画的实际大小和位置以真机为准。")
+              .font(.caption).foregroundStyle(.secondary)
           }
+        } else if page == .file {
+          fileSection
         } else {
-          Section(mode == .full ? "全屏截图" : "快捷指令") {
-            Toggle("按原文字位置覆盖译文", isOn: $positioned).disabled(busy)
+          Section("屏幕翻译") {
+            Picker("截图来源", selection: Binding(
+              get: { mode == .shortcut ? Mode.shortcut : Mode.full },
+              set: { mode = $0 })) {
+              Text("选择截图").tag(Mode.full)
+              Text("快捷指令").tag(Mode.shortcut)
+            }.pickerStyle(.segmented).disabled(busy)
+            Toggle("译文原位覆盖", isOn: $positioned).disabled(busy)
             if mode == .shortcut {
               Toggle("允许快捷指令直接翻译截图（可能收费）", isOn: $automaticAllowed).disabled(busy)
               NavigationLink("添加 / 设置快捷指令") { ShortcutGuideView() }
@@ -1165,24 +1668,39 @@ struct ExportedScreenshot: Transferable {
               }
               Button("检查待导入截图") { receive() }.disabled(busy || pendingAutomatic != nil)
             } else {
-              PhotosPicker(selection: $photo, matching: .images) { Label("选择整屏截图并翻译", systemImage: "photo.on.rectangle") }.disabled(busy)
-              Text("选择截图后自动识别及翻译。当前必须先截图，结果在 App 内查看；不是跨应用悬浮按钮。") .font(.caption).foregroundStyle(.secondary)
+              PhotosPicker(selection: $photo, matching: .images) {
+                Label("选择整屏截图并翻译", systemImage: "photo.on.rectangle")
+              }.disabled(busy)
+              Text("选好上方语言和引擎后选择截图，自动识别并翻译；译文直接覆盖在原文字位置。")
+                .font(.caption).foregroundStyle(.secondary)
             }
             if let image {
-              PositionedPreview(image: image, lines: lines, translations: currentResult ? translations : [:]).frame(maxHeight: 420)
-              Button("全屏预览") { showPreview = true }.disabled(busy)
-                .fullScreenCover(isPresented: $showPreview) { ZoomedScreenshotView(image: image, lines: lines, translations: currentResult ? translations : [:]) }
+              // In-place overlay only: no separate translation box, nothing
+              // is copied automatically; long-press overlay text to select
+              // and copy manually. Pinch to zoom in place.
+              ZoomedScreenshotCanvas(image: image, lines: lines,
+                                     translations: currentResult && showTranslationOverlay ? translations : [:])
+                .frame(height: 460)
+              Picker("显示", selection: $showTranslationOverlay) {
+                Text("原文").tag(false)
+                Text("译文").tag(true)
+              }.pickerStyle(.segmented)
+              Text("双指缩放、拖动浏览；长按译文可手动选字复制。").font(.caption).foregroundStyle(.secondary)
+            }
+            if currentResult && !result.isEmpty && translations.isEmpty {
+              Text(result).textSelection(.enabled)
             }
             if !recognizedOriginal.text.isEmpty {
-              Text("最近一次识别原文（可能与当前截图或区域不同）").font(.caption)
-              Text(recognizedOriginal.text).textSelection(.enabled)
-              ShareLink(item: recognizedOriginal.text)
-              Button("清除保留原文", role: .destructive) { recognizedOriginal.clear() }.disabled(busy)
+              DisclosureGroup("识别原文") {
+                Text(recognizedOriginal.text).textSelection(.enabled)
+                Button("清除保留原文", role: .destructive) { recognizedOriginal.clear() }.disabled(busy)
+              }
             }
-            if currentResult && !result.isEmpty { Text(result).textSelection(.enabled); ShareLink(item: result) }
             if busy { ProgressView(cancelling ? "正在取消并等待任务退出…" : status); Button("取消", role: .destructive) { cancel() }.disabled(cancelling) }
             if !error.isEmpty { Text(error).font(.caption).foregroundStyle(.red) }
           }
+        }
+      }
         }
       }.background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .sheet(isPresented: $showCaptureRegion) {
@@ -1191,9 +1709,25 @@ struct ExportedScreenshot: Transferable {
         .sheet(isPresented: $showLiveRegion) {
           RegionLiveVideoView(crop: crop, fromID: fromID, toID: toID, engineID: regionEngine).environmentObject(store)
         }
-        .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: fromID, toID: toID).environmentObject(store) }
-        .navigationTitle("屏幕翻译").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { inboxActive = false; cancel(); dismiss() } } }
+        .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: activeFromID, toID: activeToID).environmentObject(store) }
+        .navigationTitle(page?.title ?? "区域翻译").navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .cancellationAction) {
+            if page != nil {
+              Button { page = nil } label: { Label("模式", systemImage: "chevron.left") }
+                .disabled(busy || fileTask != nil)
+            }
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            Button("完成") { inboxActive = false; cancel(); cancelFileTranslation(); dismiss() }
+          }
+        }
+        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { outcome in
+          switch outcome {
+          case .success(let url): importFile(url)
+          case .failure(let failure): fileError = failure.localizedDescription
+          }
+        }
         .onAppear { inboxActive = true; receive() }
         .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in receive() }
         .onChange(of: photo) { _, item in
@@ -1213,15 +1747,165 @@ struct ExportedScreenshot: Transferable {
           if busy && activeRoute != current { cancel() }
         }
         .onChange(of: automaticAllowed) { _, allowed in if !allowed && busy && activeAutomaticAttempt { cancel() } }
-        .onChange(of: phase) { _, value in if value != .active { cancel() } else { receive() } }
-    }.onDisappear { inboxActive = false; cancel(); pendingAutomatic = nil }
+        .onChange(of: phase) { _, value in if value != .active { cancel(); cancelFileTranslation() } else { receive() } }
+    }.onDisappear {
+      // Switching to the photo page also removes this view; keep the
+      // pending automatic screenshot and inbox state for the return trip
+      // instead of treating it as dismissal (which would make receive()
+      // yank the user back to the screen page on return).
+      if page != .photo { inboxActive = false; cancel(); cancelFileTranslation(); pendingAutomatic = nil }
+    }
+  }
+  @ViewBuilder private var fileSection: some View {
+    Section("文件翻译") {
+      Text("支持 PDF、txt、md、docx、rtf：先提取可读文字，选好上方语言和引擎后点开始翻译。扫描版 PDF 等没有文字层的文件无法提取，会明确提示。")
+        .font(.caption).foregroundStyle(.secondary)
+      Button { showFileImporter = true } label: {
+        Label(fileName.isEmpty ? "选择文件" : "换一个文件", systemImage: "doc.badge.plus")
+      }.disabled(fileTask != nil)
+      if !fileName.isEmpty { Text(fileName).font(.subheadline) }
+      if !fileStatus.isEmpty { Text(fileStatus).font(.caption).foregroundStyle(.secondary) }
+      if !fileError.isEmpty { Text(fileError).font(.caption).foregroundStyle(.red) }
+      if fileTask != nil {
+        ProgressView("处理中…")
+        Button("取消", role: .destructive) { cancelFileTranslation() }
+      } else {
+        Button { translateFile() } label: {
+          Label("开始文件翻译", systemImage: "character.bubble")
+        }.disabled(fileOriginal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+      }
+      if !fileOriginal.isEmpty {
+        DisclosureGroup("提取的原文（\(fileOriginal.count) 字）") {
+          Text(fileOriginal).textSelection(.enabled).font(.callout)
+        }
+      }
+      if !fileResult.isEmpty {
+        Text("译文").font(.headline)
+        Text(fileResult).textSelection(.enabled)
+        ShareLink(item: fileResult) { Label("分享译文", systemImage: "square.and.arrow.up") }
+      }
+    }
+  }
+  private func importFile(_ url: URL) {
+    guard fileTask == nil else { return }
+    let ext = url.pathExtension.lowercased()
+    guard FileTextExtractor.supportedExtensions.contains(ext) else {
+      fileError = "不支持 .\(ext.isEmpty ? "未知" : ext) 格式。文件翻译仅支持 PDF、txt、md、docx、rtf 中可提取的文字。"
+      return
+    }
+    // Start security-scoped access synchronously, before any task hop: the
+    // grant from the file importer may not survive being first touched
+    // later from a background task. The extraction task owns stopping it,
+    // even when cancelled, so the pairing always closes exactly once.
+    let access = url.startAccessingSecurityScopedResource()
+    fileError = ""; fileResult = ""; fileOriginal = ""; fileName = url.lastPathComponent
+    fileStatus = "正在提取文字…"
+    let id = UUID(); fileOperation = id
+    fileTask = Task {
+      defer {
+        if access { url.stopAccessingSecurityScopedResource() }
+        if fileOperation == id { fileTask = nil }
+      }
+      do {
+        let text = try await FileTextExtractor.extract(url)
+        guard fileOperation == id, !Task.isCancelled else { return }
+        fileOriginal = text
+        fileStatus = "已提取 \(text.count) 字，确认语言和引擎后点开始文件翻译。"
+      } catch {
+        guard fileOperation == id, !Task.isCancelled else { return }
+        fileStatus = ""
+        fileError = (error as? AppError)?.message ?? "无法提取该文件的文字，请换一个文件重试。"
+      }
+    }
+  }
+  private func cancelFileTranslation() {
+    fileOperation = UUID()
+    if fileTask != nil { fileStatus = "已取消；已发送的云端请求仍可能计费。" }
+    fileTask?.cancel()
+    // Release the slot immediately. The cancelled task's defer only clears
+    // fileTask when its operation id is still current, and the id was just
+    // replaced above, so without this the slot stayed non-nil forever and
+    // every file button stayed disabled. A newer task is safe: the stale
+    // defer's id check cannot clear it, and its result guards already
+    // reject the replaced operation id.
+    fileTask = nil
+    appleTranslator.cancel()
+  }
+  private func translateFile() {
+    guard fileTask == nil, phase == .active else { return }
+    let text = fileOriginal.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }
+    guard fileFromID != fileToID else { fileError = "请选择不同的目标语言"; return }
+    let engine: FeatureTranslationEngine
+    do { engine = try FeatureTranslationEngine.resolve(fileEngine, providers: store.providers, current: store.current) }
+    catch { fileError = error.localizedDescription; return }
+    let sourceLanguage = Language.all.first { $0.id == fileFromID }
+    let targetLanguage = Language.all.first { $0.id == fileToID } ?? Language.all[0]
+    let key: String
+    switch engine {
+    case .apple:
+      guard sourceLanguage != nil else { fileError = "Apple 离线翻译请先选择明确的原文语言"; return }
+      key = ""
+    case .cloud(let provider):
+      guard store.configurationWritable else { fileError = "配置尚未恢复，请先在设置中重新读取配置。"; return }
+      guard let available = KeyStore.availableKey(provider) else { fileError = "无法读取密钥，请解锁设备后重试"; return }
+      key = available
+      guard TranslationAPI.canAuthenticate(provider, key: key), !provider.model.isEmpty, provider.textModelIssue == nil else {
+        fileError = "请先配置翻译引擎和密钥"; return
+      }
+    }
+    let settings = CloudTextSettings(prompt: translationPrompt, style: "", scene: translationScene,
+      glossary: translationGlossary, credentialRevision: store.credentialRevision)
+    let chunks = FileTextExtractor.chunks(text, limit: 2500)
+    let fromName = sourceLanguage?.english ?? "the automatically detected source language"
+    let snapshot = (engine: fileEngine, from: fileFromID, to: fileToID, name: fileName)
+    let id = UUID(); fileOperation = id
+    fileError = ""; fileResult = ""
+    fileTask = Task {
+      defer { if fileOperation == id { fileTask = nil } }
+      func stillCurrent() -> Bool {
+        fileOperation == id && !Task.isCancelled && phase == .active && page == .file &&
+          fileEngine == snapshot.engine && fileFromID == snapshot.from && fileToID == snapshot.to &&
+          fileName == snapshot.name
+      }
+      do {
+        if case .apple = engine, let sourceLanguage {
+          try await appleTranslator.requireInstalled(from: sourceLanguage.id, to: targetLanguage.id)
+        }
+        var outputs: [String] = []
+        for (index, chunk) in chunks.enumerated() {
+          guard stillCurrent() else { return }
+          fileStatus = "正在翻译第 \(index + 1)/\(chunks.count) 段…"
+          let output: String
+          switch engine {
+          case .apple:
+            guard let sourceLanguage else { throw AppError(message: "请指定原文语言") }
+            output = try await appleTranslator.translate(chunk, from: sourceLanguage.id, to: targetLanguage.id)
+          case .cloud(let provider):
+            let request = AuthorizedCloudTranslation(provider: provider, key: key, settings: settings)
+            output = try await request.translate(chunk, from: fromName, to: targetLanguage.english,
+              isCurrent: { stillCurrent() }, currentKey: { KeyStore.availableKey(provider) })
+          }
+          guard stillCurrent() else { return }
+          outputs.append(output)
+          fileResult = outputs.joined(separator: "\n\n")
+        }
+        fileStatus = "翻译完成，共 \(chunks.count) 段。"
+        store.record(.init(original: String(text.prefix(20000)), translated: String(fileResult.prefix(20000)),
+          from: sourceLanguage?.name ?? "自动检测", to: targetLanguage.name, model: engine.modelName, kind: .text))
+      } catch {
+        guard fileOperation == id, !Task.isCancelled else { return }
+        fileStatus = ""
+        fileError = (error as? AppError)?.message ?? error.localizedDescription
+      }
+    }
   }
   private func receive() {
     guard inboxReady else { return }
     do {
       guard let ticket = try ScreenshotInbox.peek(automatic: true) else { pendingAutomatic = nil; return }
       guard pendingAutomatic?.identity != ticket.identity else { return }
-      mode = .shortcut; pendingAutomatic = ticket
+      mode = .shortcut; page = .screen; pendingAutomatic = ticket
       if automaticAllowed && ScreenshotInbox.claimAutomaticAttempt(ticket) { start(data: ticket.data, ticket: ticket, automaticAttempt: true) }
       else { error = "收到待翻译截图，请确认翻译。失败或取消的自动任务不会自行重试。" }
     } catch { self.error = error.localizedDescription }
@@ -1371,9 +2055,260 @@ struct ExportedScreenshot: Transferable {
           pendingAutomatic = nil
         }
         resultRoute = capturedRoute
-        if regionImage != nil { regionResult = output } else { translations = mapped; result = output }
+        if regionImage != nil { regionResult = output } else { translations = mapped; result = output; showTranslationOverlay = true }
         store.record(.init(original: original, translated: output, from: from?.name ?? "自动检测", to: target.name, model: engine.modelName, kind: .screenshot))
       } catch { if operation == id && !Task.isCancelled && inboxActive && phase == .active { self.error = error.localizedDescription } }
     }
+  }
+}
+
+// MARK: - File translation text extraction (PDF / txt / md / docx / rtf)
+// Only extractable text is translated; anything else fails with a clear
+// message instead of a silent empty result. No third-party dependency:
+// PDFKit for PDF, a minimal ZIP reader + Compression for docx.
+enum FileTextExtractor {
+  static let supportedExtensions: Set<String> = ["pdf", "txt", "text", "md", "markdown", "docx", "rtf"]
+  static let maxFileBytes = 20 * 1024 * 1024
+  static let maxCharacters = 120_000
+
+  // The caller owns security-scoped access: it must call
+  // startAccessingSecurityScopedResource() before this and stop it after
+  // the await returns. Extraction itself runs off the main actor, except
+  // RTF parsing: NSAttributedString document parsing is main-thread only,
+  // so only the bounded file bytes are read in the background and the
+  // parse hops back to the main actor.
+  static func extract(_ url: URL) async throws -> String {
+    let ext = url.pathExtension.lowercased()
+    guard supportedExtensions.contains(ext) else {
+      throw AppError(message: "不支持 .\(ext.isEmpty ? "未知" : ext) 格式。文件翻译仅支持 PDF、txt、md、docx、rtf 中可提取的文字。")
+    }
+    let raw: String
+    if ext == "rtf" {
+      let data = try await offMain { try boundedData(url) }
+      try Task.checkCancellation()
+      raw = try await MainActor.run { try rtfText(data) }
+    } else {
+      raw = try await offMain { try extractSync(url, ext: ext) }
+    }
+    try Task.checkCancellation()
+    let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else {
+      throw AppError(message: ext == "pdf"
+        ? "这个 PDF 没有可提取的文字层（可能是扫描件），无法直接翻译；可先截图后用屏幕翻译。"
+        : "这个文件没有可提取的文字，无法翻译。")
+    }
+    guard text.count <= maxCharacters else {
+      throw AppError(message: "提取文字超过 \(maxCharacters) 字，请拆分文件后分段翻译。")
+    }
+    return text
+  }
+
+  // Run synchronous extraction off the main actor while still propagating
+  // cancellation into the worker (a plain Task.detached would ignore it).
+  private static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+    let worker = Task.detached(priority: .userInitiated) { try work() }
+    return try await withTaskCancellationHandler {
+      try await worker.value
+    } onCancel: {
+      worker.cancel()
+    }
+  }
+
+  private static func checkFileSize(_ url: URL) throws {
+    if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxFileBytes {
+      throw AppError(message: "文件超过 20 MB，请拆分后重试。")
+    }
+  }
+
+  private static func boundedData(_ url: URL) throws -> Data {
+    try checkFileSize(url)
+    let data = try Data(contentsOf: url)
+    guard data.count <= maxFileBytes else {
+      throw AppError(message: "文件超过 20 MB，请拆分后重试。")
+    }
+    return data
+  }
+
+  private static func extractSync(_ url: URL, ext: String) throws -> String {
+    try Task.checkCancellation()
+    switch ext {
+    case "pdf":
+      try checkFileSize(url)
+      return try pdfText(url)
+    case "docx":
+      return try docxText(try boundedData(url))
+    default:
+      let data = try boundedData(url)
+      guard let decoded = String(data: data, encoding: .utf8)
+        ?? String(data: data, encoding: .utf16)
+        ?? String(data: data, encoding: .isoLatin1) else {
+        throw AppError(message: "无法按文本读取这个文件，请确认它是 UTF-8 文本。")
+      }
+      return decoded
+    }
+  }
+
+  @MainActor private static func rtfText(_ data: Data) throws -> String {
+    guard let attributed = try? NSAttributedString(data: data,
+      options: [.documentType: NSAttributedString.DocumentType.rtf], documentAttributes: nil) else {
+      throw AppError(message: "无法解析这个 RTF 文件，请换一个文件重试。")
+    }
+    return attributed.string
+  }
+
+  private static func pdfText(_ url: URL) throws -> String {
+    guard let document = PDFDocument(url: url) else {
+      throw AppError(message: "无法打开这个 PDF，请确认文件未损坏或未加密。")
+    }
+    guard document.pageCount <= 500 else {
+      throw AppError(message: "PDF 超过 500 页，请拆分后重试。")
+    }
+    var pages: [String] = []
+    for index in 0..<document.pageCount {
+      try Task.checkCancellation()
+      if let pageText = document.page(at: index)?.string,
+         !pageText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        pages.append(pageText)
+      }
+    }
+    return pages.joined(separator: "\n\n")
+  }
+
+  // Split on paragraph boundaries so each request stays bounded.
+  static func chunks(_ text: String, limit: Int) -> [String] {
+    var result: [String] = []
+    var current = ""
+    for paragraph in text.components(separatedBy: "\n") {
+      if current.count + paragraph.count + 1 > limit, !current.isEmpty {
+        result.append(current); current = ""
+      }
+      if paragraph.count > limit {
+        if !current.isEmpty { result.append(current); current = "" }
+        var rest = paragraph
+        while rest.count > limit {
+          result.append(String(rest.prefix(limit)))
+          rest = String(rest.dropFirst(limit))
+        }
+        current = rest
+      } else {
+        current = current.isEmpty ? paragraph : current + "\n" + paragraph
+      }
+    }
+    if !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { result.append(current) }
+    return result.isEmpty ? [text] : result
+  }
+
+  private static func docxText(_ data: Data) throws -> String {
+    let xml = try zipEntry(named: "word/document.xml", in: data)
+    guard let markup = String(data: xml, encoding: .utf8) else {
+      throw AppError(message: "无法解析这个 docx 文件，请确认文件未损坏。")
+    }
+    return xmlText(markup)
+  }
+
+  private static func xmlText(_ markup: String) -> String {
+    guard let regex = try? NSRegularExpression(pattern: "<[^>]+>|[^<]+") else { return "" }
+    var output = ""
+    var insideText = false
+    let range = NSRange(markup.startIndex..., in: markup)
+    regex.enumerateMatches(in: markup, range: range) { match, _, _ in
+      guard let match, let matchRange = Range(match.range, in: markup) else { return }
+      let token = String(markup[matchRange])
+      if token.hasPrefix("<") {
+        if token.hasPrefix("<w:t>") || token.hasPrefix("<w:t ") { insideText = true }
+        else if token.hasPrefix("</w:t>") { insideText = false }
+        else if token.hasPrefix("</w:p>") { output += "\n" }
+        else if token.hasPrefix("<w:tab") { output += "\t" }
+        else if token.hasPrefix("<w:br") { output += "\n" }
+      } else if insideText {
+        output += decodeEntities(token)
+      }
+    }
+    return output
+  }
+
+  private static func decodeEntities(_ text: String) -> String {
+    var result = text
+      .replacingOccurrences(of: "&lt;", with: "<")
+      .replacingOccurrences(of: "&gt;", with: ">")
+      .replacingOccurrences(of: "&quot;", with: "\"")
+      .replacingOccurrences(of: "&apos;", with: "'")
+    if let regex = try? NSRegularExpression(pattern: "&#(x?[0-9a-fA-F]+);") {
+      let range = NSRange(result.startIndex..., in: result)
+      for match in regex.matches(in: result, range: range).reversed() {
+        guard let whole = Range(match.range, in: result),
+              let codeRange = Range(match.range(at: 1), in: result) else { continue }
+        let code = String(result[codeRange])
+        let value = code.hasPrefix("x") ? UInt32(code.dropFirst(), radix: 16) : UInt32(code)
+        if let value, let scalar = Unicode.Scalar(value) {
+          result.replaceSubrange(whole, with: String(scalar))
+        }
+      }
+    }
+    return result.replacingOccurrences(of: "&amp;", with: "&")
+  }
+
+  // Minimal read-only ZIP access for one entry (stored or deflate).
+  private static func zipEntry(named name: String, in data: Data) throws -> Data {
+    let bytes = [UInt8](data)
+    func u16(_ offset: Int) -> Int? {
+      guard offset >= 0, offset + 2 <= bytes.count else { return nil }
+      return Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
+    }
+    func u32(_ offset: Int) -> Int? {
+      guard offset >= 0, offset + 4 <= bytes.count else { return nil }
+      return Int(bytes[offset]) | Int(bytes[offset + 1]) << 8
+        | Int(bytes[offset + 2]) << 16 | Int(bytes[offset + 3]) << 24
+    }
+    let failure = AppError(message: "无法解析这个 docx 文件，请确认文件未损坏。")
+    // End of central directory record, searched from the tail.
+    var eocd: Int?
+    let tailStart = max(0, bytes.count - 65_557)
+    if bytes.count >= 22 {
+      for offset in stride(from: bytes.count - 22, through: tailStart, by: -1)
+      where u32(offset) == 0x0605_4b50 { eocd = offset; break }
+    }
+    guard let eocd, let count = u16(eocd + 10), var cursor = u32(eocd + 16) else { throw failure }
+    for _ in 0..<count {
+      guard u32(cursor) == 0x0201_4b50,
+            let method = u16(cursor + 10),
+            let compressedSize = u32(cursor + 20),
+            let uncompressedSize = u32(cursor + 24),
+            let nameLength = u16(cursor + 28),
+            let extraLength = u16(cursor + 30),
+            let commentLength = u16(cursor + 32),
+            let localOffset = u32(cursor + 42),
+            cursor + 46 + nameLength <= bytes.count else { throw failure }
+      let entryName = String(bytes: bytes[(cursor + 46)..<(cursor + 46 + nameLength)], encoding: .utf8)
+      if entryName == name {
+        guard u32(localOffset) == 0x0403_4b50,
+              let localNameLength = u16(localOffset + 26),
+              let localExtraLength = u16(localOffset + 28) else { throw failure }
+        let start = localOffset + 30 + localNameLength + localExtraLength
+        guard start >= 0, compressedSize >= 0, uncompressedSize >= 0,
+              uncompressedSize <= 32 * 1024 * 1024,
+              start + compressedSize <= bytes.count else { throw failure }
+        if uncompressedSize == 0 { return Data() }
+        let payload = Array(bytes[start..<(start + compressedSize)])
+        switch method {
+        case 0:
+          return Data(payload)
+        case 8:
+          var destination = [UInt8](repeating: 0, count: uncompressedSize)
+          let written = payload.withUnsafeBufferPointer { source in
+            destination.withUnsafeMutableBufferPointer { target in
+              compression_decode_buffer(target.baseAddress!, uncompressedSize,
+                source.baseAddress!, compressedSize, nil, COMPRESSION_ZLIB)
+            }
+          }
+          guard written == uncompressedSize else { throw failure }
+          return Data(destination)
+        default:
+          throw AppError(message: "这个 docx 使用了不支持的压缩方式，无法提取文字。")
+        }
+      }
+      cursor += 46 + nameLength + extraLength + commentLength
+    }
+    throw AppError(message: "这个 docx 里没有可提取的正文（word/document.xml 缺失）。")
   }
 }

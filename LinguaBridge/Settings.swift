@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -58,6 +59,10 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
     var id: UUID { provider.id }
   }
   @State private var draft: ProviderDraft?
+  @State private var showHistory = false
+  @State private var showOfflinePacks = false
+  @StateObject private var speech = SpeechController()
+  @State private var voiceRefresh = UUID()
   @State private var confirm = false
   @State private var confirmHistoryRecovery = false
   @State private var confirmDeleteHistoryArchives = false
@@ -134,28 +139,178 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   var body: some View {
     NavigationStack { settingsCleanup }
   }
+  // Card-layered settings home: large icon + large type rows, no big
+  // title, everything else lives on subpages. The engine row shows only
+  // the current engine; tapping it manages keys/accounts.
+  private func settingsRow(icon: String, color: Color, title: String, subtitle: String = "") -> some View {
+    HStack(spacing: 14) {
+      Image(systemName: icon).font(.title2).foregroundStyle(.white)
+        .frame(width: 44, height: 44)
+        .background(color, in: RoundedRectangle(cornerRadius: 11))
+      VStack(alignment: .leading, spacing: 2) {
+        Text(title).font(.title3).fontWeight(.semibold).foregroundStyle(.primary)
+        if !subtitle.isEmpty {
+          Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+      }
+      Spacer()
+    }.padding(.vertical, 4)
+  }
+  private var appearanceLabel: String {
+    appearance == "dark" ? "黑暗" : (appearance == "system" ? "跟随系统" : "白天")
+  }
   private var settingsForm: some View {
-    Form {
-      providerSection
-      appearanceSection
-      preferenceSection
-      streamSection
-      glossarySection
-      speechSection
-      recognitionSection
-      segmentSection
-      privacySection
-      toolsSection
+    List {
+      Section {
+        NavigationLink { engineManagePage } label: {
+          settingsRow(icon: "cpu", color: .indigo, title: "翻译引擎",
+                      subtitle: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
+        }
+        Button { showHistory = true } label: {
+          settingsRow(icon: "clock.arrow.circlepath", color: .orange, title: "历史记录")
+        }
+      }
+      Section {
+        NavigationLink { soundPage } label: {
+          settingsRow(icon: "speaker.wave.2.fill", color: .pink, title: "声音", subtitle: "中文 / 意大利语 · 男声 / 女声")
+        }
+        NavigationLink { appearancePage } label: {
+          settingsRow(icon: "circle.lefthalf.filled", color: .gray, title: "外观", subtitle: appearanceLabel)
+        }
+        Button { showOfflinePacks = true } label: {
+          settingsRow(icon: "arrow.down.circle.fill", color: .green, title: "离线语言包", subtitle: "下载后无网也能翻译")
+        }
+        NavigationLink { browserPluginPage } label: {
+          settingsRow(icon: "safari.fill", color: .blue, title: "浏览器插件", subtitle: "尚未开放，插件后做")
+        }
+      }
+      Section {
+        NavigationLink { Form { preferenceSection; streamSection }.navigationTitle("翻译偏好").navigationBarTitleDisplayMode(.inline) } label: {
+          settingsRow(icon: "text.bubble.fill", color: .teal, title: "翻译偏好")
+        }
+        NavigationLink { Form { glossarySection }.navigationTitle("场景与术语").navigationBarTitleDisplayMode(.inline) } label: {
+          settingsRow(icon: "character.book.closed.fill", color: .purple, title: "场景与术语")
+        }
+        NavigationLink { Form { recognitionSection; segmentSection }.navigationTitle("语音识别").navigationBarTitleDisplayMode(.inline) } label: {
+          settingsRow(icon: "mic.fill", color: .red, title: "语音识别与连续听译")
+        }
+        NavigationLink { Form { privacySection }.navigationTitle("隐私").navigationBarTitleDisplayMode(.inline) } label: {
+          settingsRow(icon: "lock.fill", color: .brown, title: "隐私与历史保存")
+        }
+        NavigationLink { Form { toolsSection }.navigationTitle("工具与备份").navigationBarTitleDisplayMode(.inline) } label: {
+          settingsRow(icon: "wrench.and.screwdriver.fill", color: .gray, title: "工具与备份")
+        }
+      }
       versionSection
     }
-    .navigationTitle("翻译设置")
+    .navigationTitle("")
+    .navigationBarTitleDisplayMode(.inline)
     .toolbar { settingsToolbar }
+    .sheet(isPresented: $showHistory) { HistoryView().environmentObject(store) }
+    .sheet(isPresented: $showOfflinePacks) {
+      OfflineTranslationView(initial: "", fromID: "it-IT", toID: "zh-CN").environmentObject(store)
+    }
+    .onDisappear { speech.stopPlayback() }
   }
   @ToolbarContentBuilder private var settingsToolbar: some ToolbarContent {
     ToolbarItem(placement: .confirmationAction) { if !embedded { Button("完成") { dismiss() } } }
   }
+  private var engineManagePage: some View {
+    Form {
+      providerSection
+    }.navigationTitle("翻译引擎").navigationBarTitleDisplayMode(.inline)
+  }
+  private func appearanceOption(value: String, title: String, icon: String) -> some View {
+    Button { appearance = value } label: {
+      HStack(spacing: 14) {
+        Image(systemName: icon).font(.title2).frame(width: 36)
+        Text(title).font(.title3).foregroundStyle(.primary)
+        Spacer()
+        if appearance == value { Image(systemName: "checkmark").font(.title3).foregroundStyle(.blue) }
+      }.padding(.vertical, 4)
+    }
+  }
+  private var appearancePage: some View {
+    Form {
+      Section("外观") {
+        appearanceOption(value: "light", title: "白天", icon: "sun.max.fill")
+        appearanceOption(value: "dark", title: "黑暗", icon: "moon.fill")
+        appearanceOption(value: "system", title: "跟随系统", icon: "circle.lefthalf.filled")
+      }
+      Section("文字大小") {
+        Text("文字大小：\(Int(SafeNumericPreference.font(fontSize)))").font(.title3)
+        Slider(value: $fontSize.boundedPreference(in: 16...40, fallback: 23), in: 16...40, step: 1)
+      }
+    }.navigationTitle("外观").navigationBarTitleDisplayMode(.inline)
+  }
+  private var browserPluginPage: some View {
+    Form {
+      Section {
+        Label("浏览器插件尚未开放", systemImage: "safari").font(.title3)
+        Text("插件后面再做，这里先留设置入口。做好后可在这里和网页里共用同一份设置：网页按钮点按马上翻译、长按进设置；有字幕轨的视频可显示双语字幕。无字幕、只有声音的视频不走插件，下载后放进 App 的音视频翻译里看。")
+          .font(.subheadline).foregroundStyle(.secondary)
+      }
+      Section("将与插件共用") {
+        LabeledContent("翻译引擎", value: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
+        Text("引擎与 API Key 仍在「翻译引擎」里管理；插件开放后自动共用，无需重复填写。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+    }.navigationTitle("浏览器插件").navigationBarTitleDisplayMode(.inline)
+  }
+  // Chinese / Italian male & female system voices, stored through the same
+  // per-language voice keys the speech controller already reads.
+  private func voicePicker(locale: String, title: String, sample: String) -> some View {
+    let voices = SpeechVoices.available(locale: locale)
+    let male = voices.first { $0.gender == .male }
+    let female = voices.first { $0.gender == .female }
+    let selected = UserDefaults.standard.string(forKey: SpeechVoices.key(locale)) ?? ""
+    let choice = selected == male?.identifier ? "male" : (selected == female?.identifier ? "female" : "default")
+    return VStack(alignment: .leading, spacing: 8) {
+      Picker(title, selection: Binding(get: { choice }, set: { value in
+        let identifier = value == "male" ? (male?.identifier ?? "") : (value == "female" ? (female?.identifier ?? "") : "")
+        UserDefaults.standard.set(identifier, forKey: SpeechVoices.key(locale))
+        voiceRefresh = UUID()
+      })) {
+        Text("系统默认").tag("default")
+        Text(male.map { "男声 · \($0.name)" } ?? "男声（未安装）").tag("male")
+        Text(female.map { "女声 · \($0.name)" } ?? "女声（未安装）").tag("female")
+      }.id(voiceRefresh)
+      if male == nil || female == nil {
+        Text("未安装的声音可在 iOS 设置 → 辅助功能 → 朗读内容 → 声音 中下载。")
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Button { speech.speak(sample, locale: locale) } label: {
+        Label("试听\(title)", systemImage: "speaker.wave.2")
+      }
+    }
+  }
+  private var soundPage: some View {
+    Form {
+      Section("朗读声音") {
+        voicePicker(locale: "zh-CN", title: "中文", sample: "你好，很高兴认识你。")
+        voicePicker(locale: "it-IT", title: "意大利语", sample: "Buongiorno, come posso aiutarla?")
+        Button("停止试听") { speech.stopPlayback() }
+        NavigationLink("其他语言声音") { VoicePickerView() }
+        Text("仅使用已安装的系统语音，不影响云端实时语音。").font(.caption).foregroundColor(.secondary)
+      }
+      Section("朗读") {
+        Toggle("自动朗读译文", isOn: $store.autoSpeak)
+        VStack(alignment: .leading) {
+          Text("朗读速度：\(SafeNumericPreference.bounded(speechRate, in: 0.35...0.65, fallback: 0.5),specifier:"%.2f")")
+          Slider(value: $speechRate.boundedPreference(in: 0.35...0.65, fallback: 0.5), in: 0.35...0.65, step: 0.05)
+        }
+        VStack(alignment: .leading) {
+          Text("音调：\(SafeNumericPreference.bounded(speechPitch, in: 0.8...1.2, fallback: 1.0),specifier:"%.1f")")
+          Slider(value: $speechPitch.boundedPreference(in: 0.8...1.2, fallback: 1.0), in: 0.8...1.2, step: 0.1)
+        }
+        Text("仅适用于系统朗读，不改变实时 AI 语音。").font(.caption).foregroundColor(.secondary)
+      }
+    }.navigationTitle("声音").navigationBarTitleDisplayMode(.inline)
+      .onDisappear { speech.stopPlayback() }
+  }
   private var providerSection: some View {
-    Section("AI 服务商") {
+    Section("当前引擎与账号") {
+      Text("点选引擎设为当前；点右侧按钮管理该引擎的 API Key、账号与接口。").font(.caption).foregroundStyle(.secondary)
       ForEach(store.modelMigrationNotices, id: \.self) { notice in
         Text(notice).font(.caption).foregroundStyle(.orange)
       }
@@ -185,6 +340,16 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
           }.buttonStyle(.borderless).accessibilityLabel("编辑\(p.name)")
         }
       }
+      // Free on-device engine; the preset has a frozen id, so never offer
+      // a second copy once any Apple Foundation Models provider exists.
+      if !store.providers.contains(where: { $0.isAppleFoundationModels || $0.id == Provider.appleFoundationModelsID }) {
+        Button { draft = ProviderDraft(provider: Provider.appleFoundationModelsPreset, original: nil) } label: {
+          Label("添加苹果AI（免费·端侧）", systemImage: "apple.logo")
+        }
+      }
+      Text(AppleFoundationModelsEngine.availability.message)
+        .font(.caption)
+        .foregroundStyle(AppleFoundationModelsEngine.availability.isAvailable ? .green : .orange)
       if !store.providers.contains(where: { $0.mode == .googleTranslate }) {
         Button { draft = ProviderDraft(provider: Provider.googleTranslatePreset, original: nil) } label: {
           Label("添加 Google 官方翻译", systemImage: "plus.circle")
@@ -211,20 +376,6 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
         draft = ProviderDraft(provider: Provider(name: "自定义", base: "https://", model: "", mode: .chat), original: nil)
       } label: {
         Label("添加自定义服务商", systemImage: "plus.circle")
-      }
-    }
-  }
-  private var appearanceSection: some View {
-    Section("翻译界面") {
-      Picker("界面外观", selection: $appearance) {
-        Text("浅色").tag("light")
-        Text("深色").tag("dark")
-        Text("跟随系统").tag("system")
-      }
-      Toggle("自动朗读译文", isOn: $store.autoSpeak)
-      VStack(alignment: .leading) {
-        Text("文字大小：\(Int(SafeNumericPreference.font(fontSize)))")
-        Slider(value: $fontSize.boundedPreference(in: 16...40, fallback: 23), in: 16...40, step: 1)
       }
     }
   }
@@ -286,20 +437,6 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
       Text("术语文件为未加密文本。只导出自定义术语，不包含内置参考；请勿填写私人信息或密钥。").font(.caption).foregroundStyle(.secondary)
       if !glossaryNotice.isEmpty { Text(glossaryNotice).font(.caption) }
       Button("清空术语表", role: .destructive) { glossary = "" }
-    }
-  }
-  private var speechSection: some View {
-    Section("朗读设置") {
-      NavigationLink("选择朗读声音") { VoicePickerView() }
-      VStack(alignment: .leading) {
-        Text("朗读速度：\(SafeNumericPreference.bounded(speechRate, in: 0.35...0.65, fallback: 0.5),specifier:"%.2f")")
-        Slider(value: $speechRate.boundedPreference(in: 0.35...0.65, fallback: 0.5), in: 0.35...0.65, step: 0.05)
-      }
-      VStack(alignment: .leading) {
-        Text("音调：\(SafeNumericPreference.bounded(speechPitch, in: 0.8...1.2, fallback: 1.0),specifier:"%.1f")")
-        Slider(value: $speechPitch.boundedPreference(in: 0.8...1.2, fallback: 1.0), in: 0.8...1.2, step: 0.1)
-      }
-      Text("仅适用于系统朗读，不改变实时 AI 语音。 ").font(.caption).foregroundColor(.secondary)
     }
   }
   private var recognitionSection: some View {
@@ -533,6 +670,8 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   }
   var scope: String? { TranslationAPI.credentialScope(provider) }
   var exists: Bool { store.providers.contains { $0.id == provider.id } }
+  // On-device engine: no endpoint, no API key; save must not demand either.
+  var isApple: Bool { provider.isAppleFoundationModels }
   var body: some View {
     NavigationStack {
       Form {
@@ -542,26 +681,40 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
             ForEach(Provider.Mode.allCases, id: \.self) { Text($0.displayName).tag($0) }
           }
           TextField("API Base URL", text: $provider.base).textInputAutocapitalization(.never)
-            .autocorrectionDisabled().keyboardType(.URL)
+            .autocorrectionDisabled().keyboardType(.URL).disabled(isApple)
           SecureField("API Key", text: $key).textInputAutocapitalization(.never)
-            .autocorrectionDisabled().disabled(scope == nil)
+            .autocorrectionDisabled().disabled(scope == nil || isApple)
+          if isApple {
+            Text("苹果AI在设备端运行，免费且无需接口地址和 API Key，文字不离开设备。")
+              .font(.caption).foregroundColor(.secondary)
+            Text(AppleFoundationModelsEngine.availability.message)
+              .font(.caption)
+              .foregroundStyle(AppleFoundationModelsEngine.availability.isAvailable ? .green : .orange)
+          }
           if let warning = TranslationAPI.shortCredentialWarning(provider, key: key.trimmingCharacters(in: .whitespacesAndNewlines)) {
             Text(warning).font(.caption).foregroundStyle(.orange)
           }
-          Text("请先填写接口地址和 API 类型，再填写该接口的密钥；变更地址会清除未保存的密钥，防止发往错误服务器。").font(.caption)
-          if exists && scope == initialScope {
+          if !isApple {
+            Text("请先填写接口地址和 API 类型，再填写该接口的密钥；变更地址会清除未保存的密钥，防止发往错误服务器。").font(.caption)
+          }
+          if exists && scope == initialScope && !isApple {
             Toggle("明确删除已保存密钥", isOn: $clearRequested)
             Text("输入框留空保留已保存密钥；如需删除请开启此项并保存。").font(.caption)
           }
-          Text(
-            provider.mode == .localChat
-              ? "请将示例 IP 改为电脑私有 IPv4/IPv6、回环或 .local 地址，手机与电脑连接同一可信网络。HTTP 明文传输，仅允许无密钥请求；不要传输隐私内容。HTTPS 可选填密钥；如需认证，请使用至少 8 字符的随机长密钥。"
-              : "密钥与接口地址绑定，仅保存到本机钥匙串。旧版本升级后需重新填写一次密钥。云端必须使用 HTTPS，修改地址后请确认服务商。"
-          ).font(.caption).foregroundColor(.secondary)
+          if !isApple {
+            Text(
+              provider.mode == .localChat
+                ? "请将示例 IP 改为电脑私有 IPv4/IPv6、回环或 .local 地址，手机与电脑连接同一可信网络。HTTP 明文传输，仅允许无密钥请求；不要传输隐私内容。HTTPS 可选填密钥；如需认证，请使用至少 8 字符的随机长密钥。"
+                : "密钥与接口地址绑定，仅保存到本机钥匙串。旧版本升级后需重新填写一次密钥。云端必须使用 HTTPS，修改地址后请确认服务商。"
+            ).font(.caption).foregroundColor(.secondary)
+          }
         }
         Section("普通翻译模型") {
           TextField("手动输入任意 Model ID", text: $provider.model).textInputAutocapitalization(.never)
-            .autocorrectionDisabled().disabled(provider.mode == .googleTranslate)
+            .autocorrectionDisabled().disabled(provider.mode == .googleTranslate || isApple)
+          if isApple {
+            Text("苹果AI模型固定为 \(AppleFoundationModelsEngine.modelID)，由系统提供，无需选择或下载模型列表。") .font(.caption).foregroundStyle(.secondary)
+          }
           if provider.mode == .googleTranslate {
             Text("Google Cloud Translation Basic v2：NMT，按字符计费，不支持 AI 提示词、Token 参数或流式输出；需独立 API Key。使用前请开通 Cloud Translation API。") .font(.caption).foregroundStyle(.secondary)
           }
@@ -576,7 +729,7 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
               systemImage: (store.favorites[provider.id.uuidString] ?? []).contains(provider.model)
                 ? "star.fill" : "star")
           }.disabled(
-            provider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !exists)
+            provider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !exists || isApple)
           ForEach((store.favorites[provider.id.uuidString] ?? []).filter { provider.mode != .gemini || Provider.geminiTextModelIssue($0) == nil }, id: \.self) { m in
             Button {
               provider.model = m
@@ -588,7 +741,7 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
             startNetwork(testing: false)
           } label: {
             Label(provider.mode == .googleTranslate ? "查看支持的 NMT 模型" : "从服务商获取最新模型", systemImage: "arrow.clockwise")
-          }.disabled(busy)
+          }.disabled(busy || isApple)
           if !models.isEmpty {
             TextField("搜索模型", text: $modelSearch).textInputAutocapitalization(.never)
               .autocorrectionDisabled()
@@ -651,7 +804,7 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
           Button {
             startNetwork(testing: true)
           } label: {
-            Label("测试意大利语 → 中文", systemImage: "checkmark.shield")
+            Label(isApple ? "测试苹果AI端侧翻译（意大利语 → 中文）" : "测试意大利语 → 中文", systemImage: "checkmark.shield")
           }.disabled(busy)
           if busy { ProgressView() }
           if !status.isEmpty { Text(status).font(.footnote).textSelection(.enabled) }
@@ -679,7 +832,7 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
             do {
               try ProviderListTools.validateEditor(initialProvider, current: store.providers, id: provider.id)
               key = ""
-              status = KeyStore.editorStatus(provider)
+              status = isApple ? AppleFoundationModelsEngine.availability.message : KeyStore.editorStatus(provider)
             } catch { self.error = error.localizedDescription }
           }
         }.onChange(of: provider.mode) { _, mode in
@@ -687,12 +840,21 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
             let preset = Provider.googleTranslatePreset
             provider.base = preset.base; provider.model = preset.model
             provider.temperature = nil; provider.maxOutputTokens = nil
+          } else if mode == .appleFoundationModels {
+            // No endpoint or key on device; drop any entered secret so it
+            // can never be saved against this engine.
+            provider.base = ""; provider.model = AppleFoundationModelsEngine.modelID
+            provider.maxOutputTokens = nil
+            key = ""; clearRequested = false; models = []
           }
         }.onChange(of: scope) { _, newScope in
           if newScope != lastScope {
             clearRequested = false
             models = []
-            if newScope != nil && newScope == initialScope {
+            if isApple {
+              key = ""
+              status = AppleFoundationModelsEngine.availability.message
+            } else if newScope != nil && newScope == initialScope {
               key = ""
               status = KeyStore.editorStatus(provider)
             } else {
@@ -740,35 +902,55 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
     guard scope == lastScope else {
       key = ""
       lastScope = scope
-      error = "接口已更改，请重新输入密钥"
+      error = isApple ? "引擎类型已更改，请确认后再次保存" : "接口已更改，请重新输入密钥"
       return
     }
-    guard let endpoint = TranslationAPI.endpoint(provider), scope != nil else {
-      error = "云端需要 HTTPS，本地 Chat 需要私有 IPv4/IPv6、回环或 .local 地址"
-      return
-    }
-    if provider.mode == .googleTranslate && !provider.supportsGoogleNMT { error = "Google 翻译请使用 NMT 模型"; return }
     let name = provider.name.trimmingCharacters(in: .whitespacesAndNewlines)
     let secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    let wasExisting = exists
+    if isApple {
+      // On-device engine: no endpoint and no key are required, and a key
+      // must never be stored for it. Normalize to the frozen preset
+      // identity and refuse a second copy.
+      guard secret.isEmpty else {
+        error = "苹果AI无需 API Key，请清空密钥后再保存"
+        return
+      }
+      guard !store.providers.contains(where: {
+        $0.id != provider.id && ($0.isAppleFoundationModels || $0.id == Provider.appleFoundationModelsID)
+      }) else {
+        error = "已添加苹果AI（免费），请勿重复添加"
+        return
+      }
+      provider.base = ""
+      provider.model = AppleFoundationModelsEngine.modelID
+      if !wasExisting { provider.id = Provider.appleFoundationModelsID }
+    } else {
+      guard let endpoint = TranslationAPI.endpoint(provider), scope != nil else {
+        error = "云端需要 HTTPS，本地 Chat 需要私有 IPv4/IPv6、回环或 .local 地址"
+        return
+      }
+      if provider.mode == .googleTranslate && !provider.supportsGoogleNMT { error = "Google 翻译请使用 NMT 模型"; return }
+      if endpoint.scheme == "http" && !secret.isEmpty {
+        error = "本地 HTTP 不允许 API Key"
+        return
+      }
+      if provider.mode == .localChat, let issue = TranslationAPI.localKeyIssue(secret), !(clearRequested && scope == initialScope) {
+        error = issue
+        return
+      }
+      if wasExisting && scope != initialScope && secret.isEmpty && provider.mode != .localChat {
+        error = "更换接口后请重新填写密钥，再保存"
+        return
+      }
+    }
     guard !name.isEmpty, name.count <= 100, provider.base.count <= 500, provider.model.count <= 250
     else {
       error = "名称不能为空，名称/地址/模型长度上限为100/500/250字符"
       return
     }
-    guard exists || store.providers.count < 50 else {
+    guard wasExisting || store.providers.count < 50 else {
       error = "服务商最多50个，请先清理"
-      return
-    }
-    if endpoint.scheme == "http" && !secret.isEmpty {
-      error = "本地 HTTP 不允许 API Key"
-      return
-    }
-    if provider.mode == .localChat, let issue = TranslationAPI.localKeyIssue(secret), !(clearRequested && scope == initialScope) {
-      error = issue
-      return
-    }
-    if exists && scope != initialScope && secret.isEmpty && provider.mode != .localChat {
-      error = "更换接口后请重新填写密钥，再保存"
       return
     }
     do {
@@ -777,7 +959,9 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
       provider.name = name
       let change: ConfigurationCredentialEdit?
       if clearRequested && scope == initialScope { change = .init(provider: provider, value: "") }
-      else if !secret.isEmpty || (exists && scope != initialScope) { change = .init(provider: provider, value: secret) }
+      // Switching an existing cloud provider to Apple AI clears its old
+      // key (empty value); a fresh preset needs no credential edit at all.
+      else if !secret.isEmpty || (wasExisting && scope != initialScope) { change = .init(provider: provider, value: secret) }
       else { change = nil }
       guard store.update(provider, credentialEdit: change) else { throw AppError(message: store.configurationError) }
       dismiss()
@@ -801,8 +985,9 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
       return
     }
     let entered = key.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard let effective = entered.isEmpty && !clearRequested && exists && scope == initialScope
-      ? KeyStore.availableKey(provider) : Optional(entered) else {
+    // Apple AI never carries a key, even if one is somehow still stored.
+    guard let effective = isApple ? Optional("") : (entered.isEmpty && !clearRequested && exists && scope == initialScope
+      ? KeyStore.availableKey(provider) : Optional(entered)) else {
       error = "无法安全读取已保存的密钥，请解锁设备并检查配置恢复状态后重试。"; return
     }
     let id = UUID()

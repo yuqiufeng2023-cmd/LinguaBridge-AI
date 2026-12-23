@@ -663,7 +663,7 @@ enum MediaResumeOrchestrator {
                                configurationWritable: Bool) -> FeatureTranslationEngine? {
     guard let engine = try? FeatureTranslationEngine.resolve(
       selection, providers: providers, current: current) else { return nil }
-    if case .cloud = engine, !configurationWritable { return nil }
+    if case .cloud = engine, !engine.isOnDevice, !configurationWritable { return nil }
     return engine
   }
   // The current configuration in the snapshot's non-secret terms:
@@ -687,6 +687,11 @@ enum MediaResumeOrchestrator {
   }
   static func originalSelection(_ snapshot: MediaJobPlanSnapshot) -> String {
     if snapshot.engineKind == "apple" { return FeatureTranslationEngine.appleID }
+    // The free on-device engine is selected by its fixed ID, not by the
+    // preset provider UUID frozen in the snapshot.
+    if snapshot.providerMode == Provider.Mode.appleFoundationModels.rawValue {
+      return FeatureTranslationEngine.appleFoundationModelsID
+    }
     return snapshot.providerID?.uuidString ?? FeatureTranslationEngine.appleID
   }
   // The orchestrator exit: `outbound` (the job's launch path in
@@ -745,7 +750,7 @@ enum MediaResumeOrchestrator {
       guard canUseCurrent else {
         return .unavailable("原翻译服务商或密钥已变化，可放弃任务后重新授权；不会自动切换服务商")
       }
-      if case .cloud = currentEngine, !input.cloudConsent {
+      if case .cloud = currentEngine, !currentEngine.isOnDevice, !input.cloudConsent {
         return .needsConsent(presentation(snapshot: snapshot, currentEngine: currentEngine,
                                           confirmation: confirmation, changed: [], canUseCurrent: canUseCurrent,
                                           canUseOriginal: canUseOriginal,
@@ -952,6 +957,7 @@ enum MediaResumeOrchestrator {
   var hasStarted: Bool { plan != nil }
   var providerName: String { plan.map { $0.engine.displayName } ?? "" }
   var usesApple: Bool { if let plan, case .apple = plan.engine { return true }; return false }
+  var usesOnDeviceEngine: Bool { plan?.engine.isOnDevice ?? false }
   // Importing and inspecting a private file never activates AVAudioSession.
   // Use one bounded process-wide import domain, not the live audio gate. A
   // hung provider retains its own lease, but cannot hold the microphone hostage.
@@ -967,8 +973,11 @@ enum MediaResumeOrchestrator {
     let video: Bool
   }
   func choose(_ url: URL, expectsVideo: Bool) {
+    guard !busy, !draining, !hasStarted, !importingPhoto else { return }
+    let scoped = url.startAccessingSecurityScopedResource()
     beginImport(expectsVideo: expectsVideo, hint: MediaImportPolicy.hint(for: url.pathExtension)) {
-      try await Self.copyCoordinated(url)
+      defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+      return try await Self.copyCoordinated(url)
     }
   }
   // Synchronous provider I/O belongs on a GCD worker, not a cooperative Swift
@@ -1548,7 +1557,9 @@ enum MediaResumeOrchestrator {
     var key = ""
     var revision = ""
     if case .cloud(let provider) = engine {
-      guard cloudConsent, let available = KeyStore.availableKey(provider), !provider.model.isEmpty,
+      // The free on-device engine sends nothing out: no cloud consent.
+      guard cloudConsent || provider.isAppleFoundationModels,
+            let available = KeyStore.availableKey(provider), !provider.model.isEmpty,
             TranslationAPI.canAuthenticate(provider, key: available), provider.textModelIssue == nil,
             let minted = KeyStore.ensureCredentialRevision(provider) else {
         error = "请先确认云端授权并配置可用的文字翻译服务商及密钥"; return
@@ -1948,17 +1959,36 @@ enum MediaTranslationInitialMode: Sendable {
 }
 @MainActor struct MediaTranslationView: View {
   @State private var video: Bool
-  init(initialMode: MediaTranslationInitialMode = .audio) {
+  @State private var importing = false
+  // Set when the audio/video entry switches mode: the recreated mode
+  // view consumes it in onAppear and only then presents its picker, so
+  // the picker always belongs to the new mode (no next-run-loop race).
+  @State private var pendingImport = false
+  // Embedded in the tab bar: no 完成 button, and leaving the tab does
+  // not cancel a running batch job. Presented as a sheet, 完成 shows
+  // and disappearing cancels as before.
+  let embedded: Bool
+  init(initialMode: MediaTranslationInitialMode = .audio, embedded: Bool = false) {
     _video = State(initialValue: initialMode == .video)
+    self.embedded = embedded
   }
-  var body: some View { MediaTranslationModeView(video: $video).id(video) }
+  var body: some View {
+    MediaTranslationModeView(video: $video, importing: $importing,
+                             pendingImport: $pendingImport, embedded: embedded).id(video)
+  }
 }
 @MainActor private struct MediaTranslationModeView: View {
   @Binding var video: Bool
+  @Binding var importing: Bool
+  @Binding var pendingImport: Bool
+  let embedded: Bool
   @AppStorage("audioEngineV110") private var audioEngine = ""
   @AppStorage("videoEngineV110") private var videoEngine = ""
   @State private var showPacks = false
   @State private var showLiveAudio = false
+  @State private var showHistory = false
+  @State private var showSettings = false
+  @AppStorage("fontSize") private var fontSize = 23.0
   @State private var consentedEngine: FeatureTranslationEngine?
   private var resolvedEngine: FeatureTranslationEngine? { try? FeatureTranslationEngine.resolve(engineSelection.wrappedValue, providers: store.providers, current: store.current) }
   private var engineSelection: Binding<String> { video ? $videoEngine : $audioEngine }
@@ -1970,20 +2000,22 @@ enum MediaTranslationInitialMode: Sendable {
   @AppStorage private var toID: String
   @AppStorage private var onDevice: Bool
   @AppStorage private var recognitionMode: MediaRecognitionMode
-  init(video: Binding<Bool>) {
+  init(video: Binding<Bool>, importing: Binding<Bool>, pendingImport: Binding<Bool>, embedded: Bool) {
     _video = video
+    _importing = importing
+    _pendingImport = pendingImport
+    self.embedded = embedded
     let prefix = video.wrappedValue ? "video" : "media"
     _fromID = AppStorage(wrappedValue: "it-IT", "\(prefix)FromV110")
     _toID = AppStorage(wrappedValue: "zh-CN", "\(prefix)ToV110")
     _onDevice = AppStorage(wrappedValue: true, "\(prefix)SpeechLocalV110")
     _recognitionMode = AppStorage(wrappedValue: MediaRecognitionMode.balanced, "\(prefix)RecognitionModeV110")
   }
-  @State private var importing = false
   @State private var photoSelection: PhotosPickerItem?
   @State private var confirmSkip = false
   @State private var confirmExit = false
   @State private var confirmReset = false
-  @State private var format = MediaSubtitleFormat.srt
+  @AppStorage(MediaSubtitleFormatSetting.storageKey) private var format = MediaSubtitleFormat.srt
   @State private var language = MediaSubtitleLanguage.translation
   @State private var exporting = false
   @State private var document: MediaSubtitleDocument?
@@ -1998,9 +2030,24 @@ enum MediaTranslationInitialMode: Sendable {
   var body: some View {
     NavigationStack {
       List {
-        Section("功能") {
-          Picker("翻译功能", selection: $video) { Text("音频翻译").tag(false); Text("视频翻译").tag(true) }
-            .pickerStyle(.segmented).disabled(job.hasFile || job.importingPhoto || job.busy)
+        Section {
+          HStack(spacing: 12) {
+            entryButton(videoMode: false)
+            entryButton(videoMode: true)
+          }.listRowInsets(EdgeInsets())
+          if job.importingPhoto {
+            ProgressView(job.cancellingImport ? "正在取消导入；旧文件任务将独立清理…" : "正在分块复制并检查音视频文件，云端文件可能需要下载")
+            Button("取消导入", role: .destructive) { job.cancelPhotoImport() }.disabled(job.cancellingImport)
+          } else if job.hasFile {
+            Text(job.selectedName).font(.caption).textSelection(.enabled)
+          }
+          if video {
+            PhotosPicker(selection: $photoSelection, matching: .videos, preferredItemEncoding: .current) {
+              Label("从相册选择视频", systemImage: "photo.on.rectangle").font(.caption)
+            }.disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil)
+          }
+          Button("边播放边翻译") { showLiveAudio = true }
+            .font(.caption).disabled(job.hasFile || job.busy || job.importingPhoto)
         }
         if let resumable = job.resumable {
           Section("未完成任务") {
@@ -2051,22 +2098,17 @@ enum MediaTranslationInitialMode: Sendable {
             Text(job.resumeError).foregroundStyle(.red).font(.caption)
           }
         }
-        Section(video ? "实时视频声音翻译" : "实时音频翻译") {
-          Button("边播放边翻译（实验版）") { showLiveAudio = true }.disabled(job.hasFile || job.busy || job.importingPhoto)
-          Text(video ? "独立于下方批量翻译及区域 OCR；无需提前处理完整影片。" : "选择本地音频或已存入“文件”的 WhatsApp 语音；无需提前处理完整音频。与视频及区域 OCR 独立。") .font(.caption).foregroundStyle(.secondary)
-        }
-        Section(video ? "视频音轨翻译（批量）" : "音频翻译（批量）") {
-          Button { importing = true } label: { Label(video ? "选择视频文件" : "选择音频 / WhatsApp 语音", systemImage: "folder") }.disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil)
-          if video { PhotosPicker(selection: $photoSelection, matching: .videos, preferredItemEncoding: .current) {
-            Label("从相册选择视频", systemImage: "photo.on.rectangle")
-          }.disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil) }
-          if job.importingPhoto {
-            ProgressView(job.cancellingImport ? "正在取消导入；旧文件任务将独立清理…" : "正在分块复制并检查音视频文件，云端文件可能需要下载")
-            Button("取消导入", role: .destructive) { job.cancelPhotoImport() }.disabled(job.cancellingImport)
-          }
-          Text(job.selectedName).font(.caption).textSelection(.enabled)
-          Text("批量导入最多64 GiB，需在设备上保留额外512 MiB空间；单次导入最多等待10分钟，可随时取消。边播放边翻译仍可直接选择外部文件。").font(.caption).foregroundStyle(.secondary)
-          Text(video ? "支持 Apple 原生可解码的视频及音轨；批量处理按每2小时一段自动续跑，无总时长上限（最长7天）。不支持的格式会提示。未加入第三方解码器。" : "WhatsApp：长按语音 → 转发/分享 → 存储到“文件” → 在此选择。支持系统可解码的音轨；OGG/Opus 将自动转换。批量处理按每2小时一段自动续跑，无总时长上限（最长7天）。不支持直接分享到本 App。") .font(.caption).foregroundStyle(.secondary)
+        Section {
+          if !job.hasStarted {
+            MediaEnginePicker(providers: store.providers, selection: engineSelection).disabled(job.busy)
+            if MediaEnginePicker.isUnselected(engineSelection.wrappedValue) {
+              Text("请选择识别引擎后再开始。").font(.caption).foregroundStyle(.secondary)
+            }
+          } else { Text(job.providerName).font(.caption) }
+          Picker("识别精度", selection: $recognitionMode) { ForEach(MediaRecognitionMode.allCases) { Text($0.label).tag($0) } }.disabled(job.hasStarted || job.busy)
+          Text(recognitionMode.explanation).font(.caption).foregroundStyle(.secondary)
+          MediaSubtitleFormatPicker(format: $format)
+          Picker("字幕语言", selection: $language) { ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) } }
           Picker("原始语音语言", selection: $fromID) { ForEach(Language.all.filter { $0.id != toID }) { Text($0.name).tag($0.id) } }.disabled(job.hasStarted || job.busy)
           if job.identifyingLanguage {
             HStack { ProgressView(); Text("正在自动识别源语言…").font(.caption) }
@@ -2076,20 +2118,17 @@ enum MediaTranslationInitialMode: Sendable {
             Text(job.languageIDNote).font(.caption).foregroundStyle(.secondary)
           }
           Picker("翻译语言", selection: $toID) { ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) } }.disabled(job.hasStarted || job.busy)
-          if job.hasStarted ? job.usesApple : resolvedEngine == .apple {
-            Label("Apple 离线模式：仅设备端语音识别", systemImage: "lock.shield").font(.caption)
-          } else {
+          if job.hasStarted ? job.usesOnDeviceEngine : resolvedEngine?.isOnDevice == true {
+            Label((job.hasStarted ? job.usesApple : resolvedEngine == .apple)
+                  ? "Apple 离线模式：仅设备端语音识别"
+                  : "苹果AI（免费·端侧）：仅设备端语音识别，不发送至云端",
+                  systemImage: "lock.shield").font(.caption)
+          } else if job.hasStarted || !MediaEnginePicker.isUnselected(engineSelection.wrappedValue) {
             Toggle("仅设备端语音识别", isOn: $onDevice).disabled(job.hasStarted || job.busy)
           }
-          Picker("识别精度", selection: $recognitionMode) { ForEach(MediaRecognitionMode.allCases) { Text($0.label).tag($0) } }.disabled(job.hasStarted || job.busy)
-          Text(recognitionMode.explanation + " 二次识别使用相同的 Apple 引擎，可能增加翻译调用；置信度不足时保留首遍结果。切换到其他 App 会暂停。") .font(.caption).foregroundStyle(.secondary)
-          Text("Apple 离线模式强制本机语音识别及离线翻译。选择其他引擎时，关闭仅设备端识别才允许 Apple 联网识别音频；云端文字翻译可能产生费用。识别按40秒分段。当前为预处理后播放，并非实时边播边译。") .font(.caption).foregroundStyle(.secondary)
-          if !job.hasStarted {
-            FeatureEnginePicker(providers: store.providers, selection: engineSelection).disabled(job.busy)
-            if let engine = resolvedEngine, case .cloud = engine {
-              Toggle("允许发送识别文字至所选服务商（可能计费）", isOn: Binding(get: { consentedEngine == engine }, set: { consentedEngine = $0 ? engine : nil })).disabled(job.busy)
-            }
-          } else { Text(job.providerName).font(.caption) }
+          if !job.hasStarted, let engine = resolvedEngine, case .cloud = engine, !engine.isOnDevice {
+            Toggle("允许发送识别文字至所选服务商（可能计费）", isOn: Binding(get: { consentedEngine == engine }, set: { consentedEngine = $0 ? engine : nil })).disabled(job.busy)
+          }
           if job.hasStarted ? job.usesApple : engineSelection.wrappedValue == FeatureTranslationEngine.appleID {
             Button("检查 / 下载 Apple 语言包") { showPacks = true }.disabled(job.busy)
             Text("使用已安装语言包，不需要第三方 API Key。Apple 翻译不使用云端术语提示。") .font(.caption).foregroundStyle(.secondary)
@@ -2103,17 +2142,21 @@ enum MediaTranslationInitialMode: Sendable {
             Button(job.hasStarted ? "继续处理" : "开始识别及翻译") {
               guard phase == .active else { return }
               if job.hasStarted { job.resume(); return }
+              guard !MediaEnginePicker.isUnselected(engineSelection.wrappedValue) else {
+                job.setError("请选择识别引擎"); return
+              }
               do {
                 let selection = engineSelection.wrappedValue
                 let engine = try FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current)
                 job.start(from: from, to: to, engine: engine, onDevice: onDevice, custom: UserDefaults.standard.string(forKey: "translationPrompt") ?? "", mode: recognitionMode,
-                          cloudConsent: consentedEngine == engine, currentEngine: { [store] in
+                          cloudConsent: engine.isOnDevice || consentedEngine == engine, currentEngine: { [store] in
                   guard let current = try? FeatureTranslationEngine.resolve(selection, providers: store.providers, current: store.current),
-                      current == .apple || store.configurationWritable else { return nil }
+                      current.isOnDevice || store.configurationWritable else { return nil }
                 return current
                 })
               } catch { job.setError(error.localizedDescription) }
-            }.disabled(!job.hasFile || from.id == to.id || job.importingPhoto || phase != .active || job.cueStoreRecoveryRequired)
+            }.disabled(!job.hasFile || from.id == to.id || job.importingPhoto || phase != .active || job.cueStoreRecoveryRequired
+                       || (!job.hasStarted && MediaEnginePicker.isUnselected(engineSelection.wrappedValue)))
           }
           if job.durationMS > 0 { ProgressView(value: Double(job.cursorMS), total: Double(job.durationMS)) }
           if job.segmentCount > 1 { Text("分段进度：第 \(job.segmentIndex)/\(job.segmentCount) 段（每段最长2小时，自动续跑）").font(.caption).foregroundStyle(.secondary) }
@@ -2132,8 +2175,8 @@ enum MediaTranslationInitialMode: Sendable {
           if job.hasFailedSpeech && !job.busy && !job.draining { Button("确认无语音，跳过本段", role: .destructive) { confirmSkip = true }.disabled(job.busy) }
           if !job.skipped.isEmpty { Text("已手动跳过 \(job.skipped.count) 段，导出的字幕可能不完整。") .foregroundStyle(.orange).font(.caption) }
         }
-        if job.segmentNavigation.isSectionVisible {
-          Section("字幕结果 · 共 \(job.totalCueCount) 条") {
+        if job.segmentNavigation.isSectionVisible || job.hasStarted {
+          Section(video ? "当前一句 · 共 \(job.totalCueCount) 条" : "译文 · 共 \(job.totalCueCount) 条") {
             if job.segmentNavigation.isNavigationVisible {
               HStack {
                 Button("上一段") { job.showSegment(job.shownSegmentIndex - 1) }
@@ -2150,18 +2193,46 @@ enum MediaTranslationInitialMode: Sendable {
             if job.segmentNavigation.showsEmptySegmentNote {
               Text("本段暂无字幕（静音或已跳过的片段）；可使用上一段 / 下一段继续浏览其他段。").font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(job.shownCues) { cue in
-              VStack(alignment: .leading, spacing: 5) {
-                Text("\(MediaSubtitle.clock(cue.startMS)) – \(MediaSubtitle.clock(cue.endMS))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Text(cue.original).textSelection(.enabled)
-                Text(cue.translated.isEmpty ? "待翻译" : cue.translated).foregroundStyle(.indigo).textSelection(.enabled)
-                if job.finished { Button("编辑字幕及时间") { editing = cue }.buttonStyle(.borderless).disabled(job.cueStoreRecoveryRequired) }
+            if video {
+              // One sentence at a time; earlier sentences are not
+              // accumulated on screen (they are in history / the saved
+              // subtitle file below).
+              if let cue = job.shownCues.last {
+                VStack(alignment: .leading, spacing: 5) {
+                  Text("\(MediaSubtitle.clock(cue.startMS)) – \(MediaSubtitle.clock(cue.endMS))").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                  Text(cue.original).textSelection(.enabled)
+                  Text(cue.translated.isEmpty ? "待翻译" : cue.translated).foregroundStyle(.indigo).textSelection(.enabled)
+                  if job.finished { Button("编辑字幕及时间") { editing = cue }.buttonStyle(.borderless).disabled(job.cueStoreRecoveryRequired) }
+                }
+              } else if !job.segmentNavigation.showsEmptySegmentNote {
+                Text("处理后这里逐句显示译文。").font(.caption).foregroundStyle(.secondary)
+              }
+            } else {
+              // One box: the translation accumulates continuously.
+              ScrollViewReader { proxy in
+                ScrollView {
+                  Text(job.shownCues.isEmpty ? "处理后译文会在这里连续累加显示。"
+                       : job.shownCues.map { $0.translated.isEmpty ? "待翻译" : $0.translated }.joined(separator: "\n"))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .id("batchAccumulatedTranslationEnd")
+                }.frame(minHeight: 120, maxHeight: 280)
+                  .onChange(of: job.shownCues.count) { _, _ in
+                    withAnimation { proxy.scrollTo("batchAccumulatedTranslationEnd", anchor: .bottom) }
+                  }
+              }
+              if job.finished, !job.shownCues.isEmpty {
+                Menu("编辑字幕及时间") {
+                  ForEach(job.shownCues) { cue in
+                    Button("\(MediaSubtitle.clock(cue.startMS)) \(cue.translated.isEmpty ? cue.original : cue.translated)") { editing = cue }
+                  }
+                }.disabled(job.cueStoreRecoveryRequired)
               }
             }
           }
         }
         if job.finished && job.totalCueCount > 0 {
-          Section("同步字幕播放") {
+          Section {
             Button {
               do { playback = MediaPlaybackRequest(url: try job.playbackSource(), lease: job.importedLease, source: try job.cueSource(), durationMS: job.durationMS, language: language) }
               catch { job.setError(error.localizedDescription) }
@@ -2186,17 +2257,14 @@ enum MediaTranslationInitialMode: Sendable {
                 } catch { job.setError(error.localizedDescription) }
               } label: { Label("生成带字幕的 MP4 视频", systemImage: "film") }
               .disabled(job.cueStoreRecoveryRequired)
-              Text("使用下方选择的字幕语言。重新编码为最高1080p级别、30帧/秒；实验版限30分钟、600条字幕，原文件不变。导出后请检查画面、声音与字幕。") .font(.caption).foregroundStyle(.secondary)
+              Text("使用上方设置的字幕语言。重新编码为最高1080p级别、30帧/秒；实验版限30分钟、600条字幕，原文件不变。导出后请检查画面、声音与字幕。") .font(.caption).foregroundStyle(.secondary)
             }
           }
-          Section("导出字幕文件") {
-            Picker("格式", selection: $format) { ForEach(MediaSubtitleFormat.allCases) { Text($0.label).tag($0) } }
-            Picker("字幕语言", selection: $language) { ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) } }
-            Button { prepareExport() } label: { Label("保存 / 导出字幕", systemImage: "square.and.arrow.up") }.disabled(job.cueStoreRecoveryRequired)
-            Button("保存文字到历史记录") {
+          Section("历史 / 保存") {
+            Button("保存到历史记录") {
               // History-off is decided before any entry is built, and the
               // saved wording waits for the store's commit confirmation
-              // for this revision (R2-06).
+              // for this revision (R2-06). Audio and video alike.
               guard store.keepHistory else { job.noteHistoryUnavailable(); return }
               guard let entries = job.historyEntries() else { return }
               let revision = job.saveRevision
@@ -2206,18 +2274,39 @@ enum MediaTranslationInitialMode: Sendable {
               }
             }.disabled(!job.canSave || job.cueStoreRecoveryRequired || job.historySave.isSaving || store.pendingHistoryWrites > 0)
             if !job.historyNote.isEmpty { Text(job.historyNote).font(.caption).foregroundStyle(.orange) }
-            Text("历史记录保存文字与字幕时间轴；也可导出字幕文件。") .font(.caption).foregroundStyle(.secondary)
+            Text("历史记录保存文字与字幕时间轴；也可导出字幕文件。").font(.caption).foregroundStyle(.secondary)
+            Button { prepareExport() } label: {
+              Label("保存字幕文件（\(format.label)）", systemImage: "square.and.arrow.up")
+            }.disabled(job.cueStoreRecoveryRequired)
           }
         }
         if job.hasFile { Button("清除并选择新文件", role: .destructive) { confirmReset = true }.disabled(job.busy || job.importingPhoto) }
-      }.navigationTitle(video ? "视频翻译" : "音频翻译").navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { if job.hasStarted { confirmExit = true } else { dismiss() } } } }
+      }.navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+          ToolbarItem(placement: .primaryAction) {
+            Menu {
+              Button { showHistory = true } label: { Label("历史记录", systemImage: "clock") }
+              Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
+            } label: {
+              Image(systemName: "ellipsis.circle")
+            }.accessibilityLabel("更多")
+          }
+          ToolbarItem(placement: .confirmationAction) {
+            if !embedded {
+              Button("完成") { if job.hasStarted { confirmExit = true } else { dismiss() } }
+            }
+          }
+        }
         .interactiveDismissDisabled(job.hasStarted)
         .onChange(of: photoSelection) { _, item in
           if let item { job.importPhoto(item); photoSelection = nil }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .audio, .movie]) { result in
-          switch result { case .success(let url): job.choose(url, expectsVideo: video); case .failure: job.setError("无法导入文件") }
+        .fileImporter(isPresented: $importing, allowedContentTypes: video ? MediaFileTypes.video : MediaFileTypes.audio) { result in
+          switch result {
+          case .success(let url): job.choose(url, expectsVideo: video)
+          case .failure(let error):
+            if !MediaFileTypes.isUserCancellation(error) { job.setError("无法导入文件") }
+          }
         }
         .fileExporter(isPresented: $exporting, document: document, contentType: exportType, defaultFilename: exportName) { result in
           if case .failure = result { job.setError("字幕导出失败，请检查存储空间和文件权限") }
@@ -2227,6 +2316,8 @@ enum MediaTranslationInitialMode: Sendable {
         .background { AppleFeatureTranslationHost(translator: job.appleTranslator) }
         .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: from.id, toID: to.id).environmentObject(store) }
         .sheet(isPresented: $showLiveAudio) { LiveVideoAudioView(kind: video ? .video : .audio).environmentObject(store) }
+        .sheet(isPresented: $showHistory) { HistoryView().environmentObject(store) }
+        .sheet(isPresented: $showSettings) { SettingsView(fontSize: $fontSize).environmentObject(store) }
         .sheet(item: $playback) { request in
           MediaSubtitlePlaybackView(request: request)
         }
@@ -2259,8 +2350,46 @@ enum MediaTranslationInitialMode: Sendable {
           fromID = autoID
         }
         .onChange(of: phase) { _, value in if value == .background && (job.busy || job.importingPhoto) { job.cancel() } }
-        .onAppear { job.checkForResumable(expectsVideo: video) }
-        .onDisappear { job.cancel() }
+        .onAppear {
+          job.checkForResumable(expectsVideo: video)
+          // A mode switch recreated this view; now that the new mode's
+          // fileImporter is in the hierarchy, present it exactly once.
+          if pendingImport { pendingImport = false; importing = true }
+        }
+        // Embedded (tab): switching tabs must not cancel the batch job.
+        // Sheet presentation keeps the old cancel-on-disappear behavior.
+        .onDisappear { if !embedded { job.cancel() } }
+    }
+  }
+  // Audio/video entry: tapping either opens that kind's file picker
+  // directly; there is no separate file area below.
+  @ViewBuilder private func entryButton(videoMode: Bool) -> some View {
+    let selected = video == videoMode
+    Button { pickFile(videoMode: videoMode) } label: {
+      VStack(spacing: 6) {
+        Image(systemName: videoMode ? "film" : "waveform").font(.title3)
+        Text(videoMode ? "视频" : "音频").font(.headline)
+        Text(videoMode ? "点按选择视频文件" : "点按选择音频文件").font(.caption2)
+      }.frame(maxWidth: .infinity).padding(.vertical, 12)
+        .background(selected ? Color.accentColor.opacity(0.16) : Color(uiColor: .secondarySystemBackground),
+                    in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12)
+          .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5))
+    }.buttonStyle(.plain)
+      .disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil
+                || (job.hasFile && !selected))
+  }
+  private func pickFile(videoMode: Bool) {
+    if videoMode == video {
+      pendingImport = false
+      importing = true
+    } else {
+      // Switching mode recreates this view (.id(video)); hand the
+      // request to the new view via pendingImport, which it consumes
+      // in onAppear, so the picker (and its file types) is the new
+      // mode's. No timer/run-loop guess about when recreation lands.
+      pendingImport = true
+      video = videoMode
     }
   }
   private func originalConfigText(_ manifest: MediaJobManifest) -> String {
@@ -2298,7 +2427,8 @@ enum MediaTranslationInitialMode: Sendable {
     recognitionMode = MediaRecognitionMode(rawValue: manifest.plan.mode) ?? .balanced
     job.resumeFromManifest(selection: selection, providers: store.providers, current: store.current,
                            configurationWritable: store.configurationWritable,
-                           cloudConsent: consentedEngine != nil && consentedEngine == resolvedEngine,
+                           cloudConsent: resolvedEngine?.isOnDevice == true
+                             || (consentedEngine != nil && consentedEngine == resolvedEngine),
                            choice: choice, confirmation: confirmation,
                            liveEngine: { [store] liveSelection in
       MediaResumeOrchestrator.resolveSelection(liveSelection, providers: store.providers,
@@ -2422,6 +2552,7 @@ private struct MediaBurnRequest: Identifiable {
   @State private var piPController: MediaPiPController?
   @State private var piPActive = false
   @State private var captionBox = MediaWindowedCaptionBox()
+  @AppStorage(MediaCaptionPlacement.storageKey) private var captionPlacement = MediaCaptionPlacement.overlay
   @AppStorage(MediaCaptionStyle.positionKey) private var captionPositionRaw = MediaCaptionPosition.bottom.rawValue
   @AppStorage(MediaCaptionStyle.fontSizeKey) private var captionFontSize = MediaCaptionStyle.standard.fontSize
   @AppStorage(MediaCaptionStyle.opacityKey) private var captionOpacity = MediaCaptionStyle.standard.backgroundOpacity
@@ -2445,12 +2576,33 @@ private struct MediaBurnRequest: Identifiable {
               Image(systemName: "waveform").font(.system(size: 44)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(uiColor: .secondarySystemBackground))
             }
-            TimelineView(.periodic(from: .now, by: 0.1)) { _ in
-              let ms = MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds,
-                ready: player.currentItem?.status == .readyToPlay, durationMS: request.durationMS) ?? -1
-              MediaCaptionOverlay(text: captionBox.text(atMS: ms) ?? "", style: captionStyle)
+            if !video || captionPlacement == .overlay {
+              TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                let ms = MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds,
+                  ready: player.currentItem?.status == .readyToPlay, durationMS: request.durationMS) ?? -1
+                MediaCaptionOverlay(text: captionBox.text(atMS: ms) ?? "", style: captionStyle)
+              }
             }
           }.frame(maxHeight: video ? 360 : 180).accessibilityLabel(video ? "视频播放器" : "音频播放器")
+          if video {
+            if captionPlacement == .below {
+              TimelineView(.periodic(from: .now, by: 0.1)) { _ in
+                let ms = MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds,
+                  ready: player.currentItem?.status == .readyToPlay, durationMS: request.durationMS) ?? -1
+                Text(captionBox.text(atMS: ms) ?? " ")
+                  .frame(maxWidth: .infinity, minHeight: 52)
+                  .multilineTextAlignment(.center)
+                  .padding(.horizontal, 10).padding(.vertical, 6)
+                  .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                  .textSelection(.enabled)
+              }
+            }
+            Button { captionPlacement = captionPlacement.toggled } label: {
+              Label(captionPlacement.label + "（点按切换）",
+                    systemImage: captionPlacement == .overlay ? "captions.bubble" : "rectangle.bottomthird.inset.filled")
+                .font(.caption)
+            }
+          }
           if player.currentItem?.status == .failed { Text("播放失败，请检查原文件和格式").foregroundStyle(.red) }
           TimelineView(.periodic(from: .now, by: 0.1)) { _ in
             let ms = MediaPlaybackClock.displayMS(seconds: player.currentTime().seconds,
@@ -2475,17 +2627,18 @@ private struct MediaBurnRequest: Identifiable {
             Button { togglePlay(player) } label: {
               Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 40))
             }.accessibilityLabel(isPlaying ? "暂停" : "播放")
-            Button { showFullscreen = true } label: { Label("全屏", systemImage: "arrow.up.left.and.arrow.down.right") }
+            // Landscape fullscreen is video-only.
+            if video {
+              Button { showFullscreen = true } label: { Label("横屏", systemImage: "arrow.up.left.and.arrow.down.right") }
+            }
             Button { togglePiP(player) } label: { Label(piPActive ? "退出画中画" : "画中画", systemImage: "pip") }
               .disabled(!MediaPiPController.isSupported)
           }
-          MediaCaptionStyleControls()
-          Text("字幕跟随本页播放时间；全屏与画中画均保留字幕。")
-            .font(.caption).foregroundStyle(.secondary)
+          if video { MediaCaptionStyleControls() }
         } else if errorMessage.isEmpty { ProgressView("正在读取原文件") }
         if !errorMessage.isEmpty { Text(errorMessage).foregroundStyle(.red) }
         Spacer(minLength: 0)
-      }.padding().navigationTitle("同步字幕播放").navigationBarTitleDisplayMode(.inline)
+      }.padding().navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { close(); dismiss() } } }
         .task { await open() }
         .onChange(of: language) { _, value in captionBox.language = value }
@@ -2530,7 +2683,7 @@ private struct MediaBurnRequest: Identifiable {
               onClose: { showFullscreen = false })
           }
         }
-        .onDisappear { close() }
+        .onDisappear { if !showFullscreen { close() } }
     }
   }
   private func togglePlay(_ player: AVPlayer) {
