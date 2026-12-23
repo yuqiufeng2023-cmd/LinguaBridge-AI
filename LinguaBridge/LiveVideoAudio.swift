@@ -46,6 +46,7 @@ enum MediaFileTypes {
     selection.isEmpty || selection == unselectedID
   }
   var body: some View {
+    let selectionBinding = $selection
     Picker("识别引擎", selection: Binding(
       get: {
         if Self.isUnselected(selection) { return Self.unselectedID }
@@ -57,7 +58,7 @@ enum MediaFileTypes {
         }
         return selection
       },
-      set: { selection.wrappedValue = $0 })) {
+      set: { selectionBinding.wrappedValue = $0 })) {
       Text("请选择").tag(Self.unselectedID)
       Text("Apple 离线翻译").tag(FeatureTranslationEngine.appleID)
       Text("苹果AI（免费·端侧）").tag(FeatureTranslationEngine.appleFoundationModelsID)
