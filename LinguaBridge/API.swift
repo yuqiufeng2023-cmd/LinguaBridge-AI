@@ -875,7 +875,11 @@ enum CredentialLookupIssue: Equatable, Sendable {
     case .invalidEndpoint: return "服务商接口无效，请先核对地址。"
     case .invalidItem: return "密钥记录格式无法识别，请在设置中检查。"
     case .scopeMismatch: return "原密钥与当前接口不匹配，请核对后重新填写。"
-    case .systemStatus(let status): return "无法访问钥匙串（OSStatus \(status)）；请解锁或检查签名权限，勿重复填写。"
+    case .systemStatus(let status):
+      if status == -34018 {
+        return "重签名后钥匙串组已变化（OSStatus -34018），旧 API Key 读不到。请到设置里重新填写一次 API Key，之后会保存在本机默认钥匙串组；或先改用 Apple 离线翻译。"
+      }
+      return "无法访问钥匙串（OSStatus \(status)）；请解锁或检查签名权限。"
     }
   }
   var error: AppError { AppError(message: message, code: .credential) }
@@ -939,7 +943,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
         q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+        guard copyMatching(q, &out) == errSecSuccess,
           let attrs = out as? [String: Any],
           let group = attrs[kSecAttrAccessGroup as String] as? String,
           let dot = group.firstIndex(of: ".")
@@ -967,8 +971,48 @@ enum CredentialLookupIssue: Equatable, Sendable {
       ]
       // Pin main-app reads/writes to the default group so a mirror item can
       // never shadow the authoritative credential (or its transaction ID).
-      if let group = defaultAccessGroup() { q[kSecAttrAccessGroup as String] = group }
+      // After re-signing (全能签 etc.) that group may no longer be in the
+      // entitlements: every pinned query then fails errSecMissingEntitlement
+      // (-34018) and cloud keys look unreadable. The wrappers below detect
+      // that once, drop the pin, and use the app's default keychain group.
+      if pinnedGroupUsable, let group = defaultAccessGroup() { q[kSecAttrAccessGroup as String] = group }
       return q
+    }
+    private static var pinnedGroupUsable = true
+    private static func unpinned(_ q: [String: Any]) -> [String: Any] {
+      var copy = q; copy.removeValue(forKey: kSecAttrAccessGroup as String); return copy
+    }
+    private static func copyMatching(_ q: [String: Any], _ out: inout CFTypeRef?) -> OSStatus {
+      var status = SecItemCopyMatching(q as CFDictionary, &out)
+      if status == errSecMissingEntitlement, q[kSecAttrAccessGroup as String] != nil {
+        pinnedGroupUsable = false
+        status = SecItemCopyMatching(unpinned(q) as CFDictionary, &out)
+      }
+      return status
+    }
+    private static func updateItem(_ q: [String: Any], _ attrs: [String: Any]) -> OSStatus {
+      var status = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+      if status == errSecMissingEntitlement, q[kSecAttrAccessGroup as String] != nil {
+        pinnedGroupUsable = false
+        status = SecItemUpdate(unpinned(q) as CFDictionary, attrs as CFDictionary)
+      }
+      return status
+    }
+    private static func deleteItem(_ q: [String: Any]) -> OSStatus {
+      var status = SecItemDelete(q as CFDictionary)
+      if status == errSecMissingEntitlement, q[kSecAttrAccessGroup as String] != nil {
+        pinnedGroupUsable = false
+        status = SecItemDelete(unpinned(q) as CFDictionary)
+      }
+      return status
+    }
+    private static func addItem(_ q: [String: Any]) -> OSStatus {
+      var status = SecItemAdd(q as CFDictionary, nil)
+      if status == errSecMissingEntitlement, q[kSecAttrAccessGroup as String] != nil {
+        pinnedGroupUsable = false
+        status = SecItemAdd(unpinned(q) as CFDictionary, nil)
+      }
+      return status
     }
     private static func mirrorQuery(_ id: UUID, group: String) -> [String: Any] {
       [
@@ -1124,7 +1168,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       q[kSecReturnData as String] = true
       q[kSecMatchLimit as String] = kSecMatchLimitOne
       var out: CFTypeRef?
-      let status = SecItemCopyMatching(q as CFDictionary, &out)
+      let status = copyMatching(q, &out)
       if status == errSecItemNotFound { return .absent }
       guard status == errSecSuccess else { return .inaccessible(.systemStatus(status)) }
       guard let d = out as? Data, let item = try? JSONDecoder().decode(Credential.self, from: d) else { return .invalid(.invalidItem) }
@@ -1176,7 +1220,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
           q[kSecReturnData as String] = true
           q[kSecMatchLimit as String] = kSecMatchLimitOne
           var out: CFTypeRef?
-          guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+          guard copyMatching(q, &out) == errSecSuccess,
             let d = out as? Data, let existing = try? JSONDecoder().decode(Credential.self, from: d),
             existing.key == key else { return nil }
           let minted = UUID().uuidString
@@ -1187,7 +1231,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
           ]
-          guard SecItemUpdate(query(p.id) as CFDictionary, attrs as CFDictionary) == errSecSuccess else { return nil }
+          guard updateItem(query(p.id), attrs) == errSecSuccess else { return nil }
           return minted
         case .absent: return ""
         case .inaccessible, .invalid: return nil
@@ -1253,7 +1297,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
         }
         var removed = 0
         for id in expected.sorted(by: { $0.uuidString < $1.uuidString }) {
-          let status = SecItemDelete(query(id) as CFDictionary)
+          let status = deleteItem(query(id))
           guard status == errSecSuccess || status == errSecItemNotFound else {
             throw AppError(message: "已清理 \(removed) 项，剩余项目未确认删除，请重新检查")
           }
@@ -1278,7 +1322,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       q[kSecReturnData as String] = true
       q[kSecMatchLimit as String] = kSecMatchLimitOne
       var out: CFTypeRef?
-      let status = SecItemCopyMatching(q as CFDictionary, &out)
+      let status = copyMatching(q, &out)
       if status == errSecItemNotFound { return clears }
       guard status == errSecSuccess else { throw AppError(message: "暂时无法核对钥匙串事务，请解锁设备") }
       if clears { return false }
@@ -1293,7 +1337,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       if p.isAppleFoundationModels { return }
       let q = query(p.id)
       if value.isEmpty {
-        let s = SecItemDelete(q as CFDictionary)
+        let s = deleteItem(q)
         guard s == errSecSuccess || s == errSecItemNotFound else {
           throw AppError(message: "无法清除钥匙串")
         }
@@ -1311,7 +1355,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       read[kSecReturnData as String] = true
       read[kSecMatchLimit as String] = kSecMatchLimitOne
       var existingOut: CFTypeRef?
-      if SecItemCopyMatching(read as CFDictionary, &existingOut) == errSecSuccess,
+      if copyMatching(read, &existingOut) == errSecSuccess,
         let existingData = existingOut as? Data,
         let existing = try? JSONDecoder().decode(Credential.self, from: existingData),
         existing.key == value, existing.scope == scope, let existingRevision = existing.revision {
@@ -1323,13 +1367,13 @@ enum CredentialLookupIssue: Equatable, Sendable {
         kSecValueData as String: data,
         kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
       ]
-      let s = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
+      let s = updateItem(q, attrs)
       if s == errSecItemNotFound {
         var a = q
         for (k, v) in attrs { a[k] = v }
-        let added = SecItemAdd(a as CFDictionary, nil)
+        let added = addItem(a)
         if added == errSecDuplicateItem {
-          guard SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecSuccess else {
+          guard updateItem(q, attrs) == errSecSuccess else {
             throw AppError(message: "无法更新密钥")
           }
         } else if added != errSecSuccess { throw AppError(message: "无法保存密钥") }

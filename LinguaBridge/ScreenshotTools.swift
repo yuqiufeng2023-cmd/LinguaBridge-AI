@@ -1776,7 +1776,7 @@ struct ExportedScreenshot: Transferable {
       Text("支持 PDF、txt、md、docx、rtf：先提取可读文字，选好上方语言和引擎后点开始翻译。扫描版 PDF 等没有文字层的文件无法提取，会明确提示。")
         .font(.caption).foregroundStyle(.secondary)
       Button {
-        DocumentPickerPresenter.present(types: [.item]) { importFile($0) }
+        DocumentPickerPresenter.present(types: [.item, .data, .content]) { importFile($0) }
       } label: {
         Label(fileName.isEmpty ? "选择文件" : "换一个文件", systemImage: "doc.badge.plus")
       }.disabled(fileTask != nil)

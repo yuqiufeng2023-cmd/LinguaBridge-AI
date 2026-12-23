@@ -19,8 +19,8 @@ enum MediaFileTypes {
   // type lists (even with .data) greyed real videos out on device;
   // the existing import validation still rejects a wrong kind with a
   // clear message after selection.
-  static var audio: [UTType] { [.item] }
-  static var video: [UTType] { [.item] }
+  static var audio: [UTType] { [.item, .data, .audio, .content] }
+  static var video: [UTType] { [.item, .data, .movie, .content] }
   // Cancelling the picker is not an import failure.
   static func isUserCancellation(_ error: Error) -> Bool {
     (error as NSError).code == NSUserCancelledError
@@ -47,19 +47,38 @@ enum MediaFileTypes {
   }
   private static var coordinator: Coordinator?
   static func present(types: [UTType], onPick: @escaping (URL) -> Void) {
-    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+    // asCopy: the system copies the picked file into our container
+    // (downloading iCloud files first). asCopy:false handed back a
+    // security-scoped URL that could silently fail to read after
+    // re-signing / for cloud files, which looked like "cannot select".
+    // No permission is needed for the document picker itself.
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
     picker.allowsMultipleSelection = false
+    picker.shouldShowFileExtensions = true
     let coordinator = Coordinator(onPick: onPick)
     self.coordinator = coordinator
     picker.delegate = coordinator
-    guard let scene = UIApplication.shared.connectedScenes
-      .compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
-      ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
-      var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
-        ?? scene.windows.first?.rootViewController
-    else { self.coordinator = nil; return }
-    while let presented = top.presentedViewController { top = presented }
-    top.present(picker, animated: true)
+    // Present on the next run loop and retry while a menu/dialog/sheet
+    // is still dismissing: presenting in the same run loop as a
+    // confirmationDialog dismissal silently does nothing on device.
+    present(picker, attempt: 0)
+  }
+  private static func present(_ picker: UIDocumentPickerViewController, attempt: Int) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.05 : 0.35)) {
+      guard let scene = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
+        ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+        var top = scene.windows.first(where: { $0.isKeyWindow && !$0.isHidden })?.rootViewController
+          ?? scene.windows.first(where: { !$0.isHidden })?.rootViewController
+      else { if attempt < 6 { present(picker, attempt: attempt + 1) } else { coordinator = nil }; return }
+      while let presented = top.presentedViewController, !presented.isBeingDismissed { top = presented }
+      if top.isBeingDismissed || top.isBeingPresented
+        || top.presentedViewController?.isBeingDismissed == true {
+        if attempt < 6 { present(picker, attempt: attempt + 1) } else { coordinator = nil }
+        return
+      }
+      top.present(picker, animated: true)
+    }
   }
 }
 

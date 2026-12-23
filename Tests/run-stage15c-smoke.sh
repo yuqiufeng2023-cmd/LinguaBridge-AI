@@ -104,7 +104,10 @@ checks = {
  'text composing guard wired': 'InterpreterInput(value: source' in s and 'TextComposingGuard.permitsAutomatic(composing: sourceComposing)' in s,
  'return key translates': 'onSubmit: { dismissEditor(); submit() }' in s and 'onSubmit: { sendDraft(up: up) }' in s and 'shouldChangeTextIn' in Path('LinguaBridge/ScreenshotTools.swift').read_text(),
  'media engine shared': 'mediaEngineSharedV1' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'audioEngineV110' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('engineSelection')[0].split('MediaTranslationModeView')[1],
- 'media picker item': 'static var video: [UTType] { [.item] }' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
+ 'media picker item': '[.item, .data, .movie, .content]' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'asCopy: true' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
+ 'picker present retry': 'isBeingDismissed' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'attempt < 6' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
+ 'resumable does not block picker': 'job.resumable != nil' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('entryButton')[1].split('pickFile')[0] and 'if job.resumable != nil { job.abandonResumable() }' in Path('LinguaBridge/MediaTranslationView.swift').read_text(),
+ 'keychain group fallback': 'errSecMissingEntitlement' in Path('LinguaBridge/API.swift').read_text() and 'pinnedGroupUsable = false' in Path('LinguaBridge/API.swift').read_text(),
  'offline direct session': 'TranslationSession(installedSource:' in Path('LinguaBridge/OfflineTranslation.swift').read_text(),
 }
 for label, ok in checks.items():

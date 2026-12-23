@@ -2044,7 +2044,7 @@ enum MediaTranslationInitialMode: Sendable {
           if video {
             PhotosPicker(selection: $photoSelection, matching: .videos, preferredItemEncoding: .current) {
               Label("从相册选择视频", systemImage: "photo.on.rectangle").font(.caption)
-            }.disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil)
+            }.disabled(job.busy || job.hasStarted || job.importingPhoto)
           }
           Button("边播放边翻译") { showLiveAudio = true }
             .font(.caption).disabled(job.hasFile || job.busy || job.importingPhoto)
@@ -2377,10 +2377,12 @@ enum MediaTranslationInitialMode: Sendable {
         .overlay(RoundedRectangle(cornerRadius: 12)
           .stroke(selected ? Color.accentColor : Color.clear, lineWidth: 1.5))
     }.buttonStyle(.plain)
-      .disabled(job.busy || job.hasStarted || job.importingPhoto || job.resumable != nil
-                || (job.hasFile && !selected))
+      .disabled(job.busy || job.hasStarted || job.importingPhoto)
   }
   private func pickFile(videoMode: Bool) {
+    // A stale resumable job must not grey out file selection: picking
+    // a new file abandons it (same as the 放弃任务 button).
+    if job.resumable != nil { job.abandonResumable() }
     if videoMode == video {
       pendingImport = false
       let job = job
