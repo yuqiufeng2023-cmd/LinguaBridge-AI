@@ -58,10 +58,12 @@ private enum ApplePackState { case installed, supported, unsupported, unknown }
   struct Response { let targetText: String }
   var calls = 0, installs = 0
   var pending: SuspendedTranslation?
+  var fail = false
   func prepareTranslation() async throws { installs += 1 }
   func translate(_ text: String) async throws -> Response {
     precondition(text == "ciao")
     calls += 1
+    if fail { throw AppError(message: "session unavailable") }
     if let pending { return Response(targetText: await pending.wait()) }
     return Response(targetText: "  你好  ")
   }
@@ -84,31 +86,51 @@ private enum ApplePackState { case installed, supported, unsupported, unknown }
         await prepared.translate?(session)
         await prepared.translate?(session)
         precondition(replies.count == 1)
-        if pack == .installed || (pack == .supported && install) {
+        // Translate-first: non-install jobs attempt translation regardless of
+        // probed pack state (false not-downloaded prompts are gone); install
+        // jobs prepare then require a fresh installed probe.
+        if !install || pack == .installed || pack == .supported {
           let output = try replies[0].get()
           precondition(output == (install ? "" : "你好"))
           precondition(session.installs == (install ? 1 : 0) && session.calls == (install ? 0 : 1))
         } else {
           guard case .failure(let error) = replies[0], error is AppError else { fatalError("pack accepted") }
-          precondition(session.installs == 0 && session.calls == 0)
+          precondition(session.installs == 1 && session.calls == 0)
         }
       }
     }
     // A preparation can return before the download finishes; a pack may also
     // disappear between initial probe and native session callback.
-    for (install, initial) in [(true, ApplePackState.supported), (false, .installed)] {
-      for post in [ApplePackState.supported, .unsupported, .unknown] {
-        ApplePackProbe.result = initial; ApplePackProbe.freshResult = post
-        ApplePackProbe.freshCalls = 0
-        let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: install)
-        let session = TranslationSession()
-        var replies = [Result<String, Error>]()
-        let worker = OfflineTranslationWorker(job: job, isCurrent: { true }) { _, result in replies.append(result) }
-        await (worker.body as! Color).probe?()
-        await (worker.body as! Color).translate?(session)
-        precondition(replies.count == 1 && ApplePackProbe.freshCalls == 1 && session.calls == 0)
-        guard case .failure(let error) = replies[0], error is AppError else { fatalError("unconfirmed pack accepted") }
-        precondition(session.installs == (install ? 1 : 0))
+    // Install postcondition: fresh probe must confirm installed.
+    for post in [ApplePackState.supported, .unsupported, .unknown] {
+      ApplePackProbe.result = .supported; ApplePackProbe.freshResult = post
+      ApplePackProbe.freshCalls = 0
+      let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: true)
+      let session = TranslationSession()
+      var replies = [Result<String, Error>]()
+      let worker = OfflineTranslationWorker(job: job, isCurrent: { true }) { _, result in replies.append(result) }
+      await (worker.body as! Color).translate?(session)
+      precondition(replies.count == 1 && ApplePackProbe.freshCalls == 1 && session.calls == 0 && session.installs == 1)
+      guard case .failure(let error) = replies[0], error is AppError else { fatalError("unconfirmed pack accepted") }
+    }
+    // Translate-first failure classification: only a real failure plus a
+    // supported/unsupported fresh probe rewrites the error; installed or
+    // unknown keeps the original session error.
+    for post in [ApplePackState.supported, .unsupported, .unknown, .installed] {
+      ApplePackProbe.result = .installed; ApplePackProbe.freshResult = post
+      ApplePackProbe.freshCalls = 0
+      let job = OfflineTranslationJob(text: "ciao", sourceID: "it-IT", targetID: "zh-CN", install: false)
+      let session = TranslationSession(); session.fail = true
+      var replies = [Result<String, Error>]()
+      let worker = OfflineTranslationWorker(job: job, isCurrent: { true }) { _, result in replies.append(result) }
+      await (worker.body as! Color).translate?(session)
+      precondition(replies.count == 1 && ApplePackProbe.freshCalls == 1 && session.calls == 1 && session.installs == 0)
+      guard case .failure(let error) = replies[0],
+            let appError = error as? AppError else { fatalError("failure swallowed") }
+      switch post {
+      case .supported: precondition(appError.message.contains("尚未下载"))
+      case .unsupported: precondition(appError.message.contains("暂不支持"))
+      case .unknown, .installed: precondition(appError.message == "session unavailable")
       }
     }
     ApplePackProbe.freshResult = nil
@@ -169,7 +191,7 @@ private enum ApplePackState { case installed, supported, unsupported, unknown }
     do { try await installTask.value; fatalError("cancelled prepare succeeded") } catch is CancellationError {}
     try await gate.prepare(id: UUID(), isCurrent: { true }) {}
     translateWait.resume(); _ = try await translateTask.value
-    print("PASS Stage 11C: 6 unconfirmed postconditions, fresh probe, shared preparation/translation capacity, 2000 rejected preparations during cancelled native drain")
+    print("PASS Stage 11C: 7 pack postcondition/failure classifications, fresh probe, shared preparation/translation capacity, 2000 rejected preparations during cancelled native drain")
     let a = SuspendedTranslation(), b = SuspendedTranslation()
     let first = Task {
       try await gate.translate(id: job.id, deadline: job.deadline, isCurrent: { a.current }) { await a.wait() }

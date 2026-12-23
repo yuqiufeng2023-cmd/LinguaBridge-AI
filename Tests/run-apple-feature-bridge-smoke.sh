@@ -17,9 +17,19 @@ enum ApplePackProbe {
       (from == Locale.Language(identifier: "en-US") ? .supported : .unsupported)
   }
 }
+// iOS 26 direct-session stub: not ready by default, so the host bridge
+// below remains the path under test; ready mode exercises the direct path.
+@MainActor final class TranslationSession {
+  struct Response { let targetText: String }
+  static var ready = false
+  var isReady: Bool { Self.ready }
+  init(installedSource: Locale.Language, target: Locale.Language) {}
+  func translate(_ text: String) async throws -> Response { Response(targetText: "直连译文") }
+}
 SWIFT
 sed -n '/^private struct OfflineTranslationJob {/,/^}/p' LinguaBridge/OfflineTranslation.swift >> "$work/Bridge.swift"
 sed -n '/^@MainActor final class ApplePackProbeGate</,/^private enum ApplePackState:/p' LinguaBridge/OfflineTranslation.swift | sed '$d' >> "$work/Bridge.swift"
+sed -n '/^@MainActor final class AppleTranslationCallGate {/,/^}/p' LinguaBridge/OfflineTranslation.swift >> "$work/Bridge.swift"
 sed -n '/^@MainActor final class AppleFeatureTranslator:/,/^@MainActor struct AppleFeatureTranslationHost:/p' LinguaBridge/OfflineTranslation.swift | sed '$d' >> "$work/Bridge.swift"
 cat >> "$work/Bridge.swift" <<'SWIFT'
 @MainActor final class SuspendedProbe {
@@ -80,7 +90,10 @@ cat >> "$work/Bridge.swift" <<'SWIFT'
     try await testProbeGate()
     let b = AppleFeatureTranslator()
     try await b.requireInstalled(from: "it-IT", to: "zh-CN")
-    for from in ["en-US", "zz", "auto", "zh-CN"] {
+    // No status pre-gate: supported/unknown pairs pass requireInstalled and
+    // are only rejected after a real translate failure; auto/same still throw.
+    for from in ["en-US", "zz"] { try await b.requireInstalled(from: from, to: "zh-CN") }
+    for from in ["auto", "zh-CN"] {
       do { try await b.requireInstalled(from: from, to: "zh-CN"); fatalError("unavailable pair") } catch is AppError {}
     }
     let first = Task { try await b.translate("ciao", from: "it-IT", to: "zh-CN") }
@@ -127,6 +140,11 @@ cat >> "$work/Bridge.swift" <<'SWIFT'
     bounded.finish(raceID, .success("completed")); race.cancel()
     do { _ = try await race.value; fatalError("cancelled success escaped") } catch is CancellationError {}
     print("PASS: missing Apple worker timeout, late result rejection, retry isolation, deadline despite delayed timer, cancellation after completion")
+    TranslationSession.ready = true
+    let direct = try await b.translate("ciao", from: "it-IT", to: "zh-CN")
+    precondition(direct == "直连译文" && b.request == nil)
+    TranslationSession.ready = false
+    print("PASS: iOS26 ready direct session bypasses host, not-ready falls through")
     print("PASS: production Apple request bridge serialization, completion, stale callbacks, cancellation, pack error propagation and invalid input (mock worker)")
   }
 }
