@@ -1440,7 +1440,6 @@ struct ExportedScreenshot: Transferable {
   @State private var activeRoute: ScreenResultRoute?
   @State private var activeAutomaticAttempt = false
   @State private var showTranslationOverlay = false
-  @State private var showFileImporter = false
   @State private var fileName = ""
   @State private var fileOriginal = ""
   @State private var fileResult = ""
@@ -1722,12 +1721,6 @@ struct ExportedScreenshot: Transferable {
             Button("完成") { inboxActive = false; cancel(); cancelFileTranslation(); dismiss() }
           }
         }
-        .fileImporter(isPresented: $showFileImporter, allowedContentTypes: [.item]) { outcome in
-          switch outcome {
-          case .success(let url): importFile(url)
-          case .failure(let failure): fileError = failure.localizedDescription
-          }
-        }
         .onAppear { inboxActive = true; receive() }
         .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in receive() }
         .onChange(of: photo) { _, item in
@@ -1760,7 +1753,9 @@ struct ExportedScreenshot: Transferable {
     Section("文件翻译") {
       Text("支持 PDF、txt、md、docx、rtf：先提取可读文字，选好上方语言和引擎后点开始翻译。扫描版 PDF 等没有文字层的文件无法提取，会明确提示。")
         .font(.caption).foregroundStyle(.secondary)
-      Button { showFileImporter = true } label: {
+      Button {
+        DocumentPickerPresenter.present(types: [.item]) { importFile($0) }
+      } label: {
         Label(fileName.isEmpty ? "选择文件" : "换一个文件", systemImage: "doc.badge.plus")
       }.disabled(fileTask != nil)
       if !fileName.isEmpty { Text(fileName).font(.subheadline) }

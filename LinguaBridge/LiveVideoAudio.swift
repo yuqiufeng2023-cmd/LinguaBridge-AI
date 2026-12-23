@@ -22,15 +22,51 @@ enum MediaFileTypes {
   }
   static var audio: [UTType] {
     types(extensions: ["mp3", "m4a", "wav", "ogg", "opus", "oga", "aac", "flac", "caf", "aiff", "aif", "amr", "m4b"],
-          conformingTo: .audio)
+          conformingTo: .audio) + [.data]
   }
   static var video: [UTType] {
     types(extensions: ["mp4", "mov", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "3gp", "3gpp", "ts", "m2ts", "wmv", "flv"],
-          conformingTo: .movie) + [.audiovisualContent]
+          conformingTo: .movie) + [.audiovisualContent, .data]
   }
   // Cancelling the picker is not an import failure.
   static func isUserCancellation(_ error: Error) -> Bool {
     (error as NSError).code == NSUserCancelledError
+  }
+}
+
+// Present the system document picker directly through UIKit. SwiftUI's
+// fileImporter silently failed to present (or greyed files out) on the
+// media and file-translation pages after mode/page switches; presenting
+// from the top view controller is deterministic. asCopy stays false so
+// the picked URL keeps its security-scoped grant for the existing
+// startAccessingSecurityScopedResource handling.
+@MainActor enum DocumentPickerPresenter {
+  private final class Coordinator: NSObject, UIDocumentPickerDelegate {
+    var onPick: (URL) -> Void
+    init(onPick: @escaping (URL) -> Void) { self.onPick = onPick }
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+      if let url = urls.first { onPick(url) }
+      DocumentPickerPresenter.coordinator = nil
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+      DocumentPickerPresenter.coordinator = nil
+    }
+  }
+  private static var coordinator: Coordinator?
+  static func present(types: [UTType], onPick: @escaping (URL) -> Void) {
+    let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: false)
+    picker.allowsMultipleSelection = false
+    let coordinator = Coordinator(onPick: onPick)
+    self.coordinator = coordinator
+    picker.delegate = coordinator
+    guard let scene = UIApplication.shared.connectedScenes
+      .compactMap({ $0 as? UIWindowScene }).first(where: { $0.activationState == .foregroundActive })
+      ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first,
+      var top = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController
+        ?? scene.windows.first?.rootViewController
+    else { self.coordinator = nil; return }
+    while let presented = top.presentedViewController { top = presented }
+    top.present(picker, animated: true)
   }
 }
 
@@ -1245,6 +1281,12 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
   var body: some View {
     NavigationStack { mediaLifecycle }
   }
+  private func presentPicker() {
+    let job = job, kind = kind
+    DocumentPickerPresenter.present(types: kind == .video ? MediaFileTypes.video : MediaFileTypes.audio) {
+      job.open($0)
+    }
+  }
   private var mediaContent: some View {
       ScrollView {
         VStack(alignment: .leading, spacing: 12) {
@@ -1264,7 +1306,7 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
         .toolbar { mediaToolbar }
         .interactiveDismissDisabled(job.transcriptDirty || job.running || exportingTranscript)
         .confirmationDialog("本次字幕尚未保存，确定放弃并选择新文件？", isPresented: $confirmReplace, titleVisibility: .visible) {
-          Button("放弃未保存字幕并选择文件", role: .destructive) { importing = true }
+          Button("放弃未保存字幕并选择文件", role: .destructive) { presentPicker() }
         }
         .confirmationDialog("本次字幕尚未保存，确定退出？", isPresented: $confirmExit, titleVisibility: .visible) {
           Button("放弃并退出", role: .destructive) { job.close(); dismiss() }
@@ -1280,13 +1322,6 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
           transcriptDocument = nil; transcriptExportRevision = nil
         }
         .background { AppleFeatureTranslationHost(translator: job.apple) }
-        .fileImporter(isPresented: $importing, allowedContentTypes: kind == .video ? MediaFileTypes.video : MediaFileTypes.audio) { result in
-          switch result {
-          case .success(let url): job.open(url)
-          case .failure(let error):
-            if !MediaFileTypes.isUserCancellation(error) { job.report("无法选择文件") }
-          }
-        }
         .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: fromID, toID: toID).environmentObject(store) }
         .fullScreenCover(isPresented: $showFullscreen) {
           if let player = job.player {
@@ -1354,7 +1389,7 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
         .onDisappear { if !showFullscreen { piPController?.stop(); piPController = nil; job.close() } }
   }
   @ViewBuilder private var fileControls: some View {
-          Button { if job.transcriptDirty { confirmReplace = true } else { importing = true } } label: {
+          Button { if job.transcriptDirty { confirmReplace = true } else { presentPicker() } } label: {
             Label(kind == .video ? "选择视频文件" : "选择音频文件", systemImage: kind == .video ? "film" : "waveform")
               .frame(maxWidth: .infinity)
           }.buttonStyle(.borderedProminent)

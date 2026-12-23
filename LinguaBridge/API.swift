@@ -1099,6 +1099,11 @@ enum CredentialLookupIssue: Equatable, Sendable {
       LocalJSONStorage.shared.withTransaction { lookupLocked(p) }
     }
     private static func lookupLocked(_ p: Provider) -> Lookup {
+      // Apple AI is on-device and has no credential: never touch the
+      // Keychain for it. Re-signing can change the keychain access group,
+      // and a lookup then fails with errSecMissingEntitlement (-34018),
+      // which previously blocked the free engine entirely.
+      if p.isAppleFoundationModels { return .absent }
       // Block ordinary credential use while a durable cross-store intent exists.
       // Errors checking the intent also fail closed (e.g. device locked).
       guard (try? LocalJSONStorage.shared.hasPendingCredentialIntent()) == false else { return .inaccessible(.pendingOrUnreadableIntent) }

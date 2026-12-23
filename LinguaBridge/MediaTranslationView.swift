@@ -2301,13 +2301,6 @@ enum MediaTranslationInitialMode: Sendable {
         .onChange(of: photoSelection) { _, item in
           if let item { job.importPhoto(item); photoSelection = nil }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: video ? MediaFileTypes.video : MediaFileTypes.audio) { result in
-          switch result {
-          case .success(let url): job.choose(url, expectsVideo: video)
-          case .failure(let error):
-            if !MediaFileTypes.isUserCancellation(error) { job.setError("无法导入文件") }
-          }
-        }
         .fileExporter(isPresented: $exporting, document: document, contentType: exportType, defaultFilename: exportName) { result in
           if case .failure = result { job.setError("字幕导出失败，请检查存储空间和文件权限") }
           if let url = document?.fileURL { try? FileManager.default.removeItem(at: url) }
@@ -2354,7 +2347,15 @@ enum MediaTranslationInitialMode: Sendable {
           job.checkForResumable(expectsVideo: video)
           // A mode switch recreated this view; now that the new mode's
           // fileImporter is in the hierarchy, present it exactly once.
-          if pendingImport { pendingImport = false; importing = true }
+          if pendingImport {
+            pendingImport = false
+            let job = job, video = video
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+              DocumentPickerPresenter.present(types: video ? MediaFileTypes.video : MediaFileTypes.audio) {
+                job.choose($0, expectsVideo: video)
+              }
+            }
+          }
         }
         // Embedded (tab): switching tabs must not cancel the batch job.
         // Sheet presentation keeps the old cancel-on-disappear behavior.
@@ -2382,7 +2383,10 @@ enum MediaTranslationInitialMode: Sendable {
   private func pickFile(videoMode: Bool) {
     if videoMode == video {
       pendingImport = false
-      importing = true
+      let job = job
+      DocumentPickerPresenter.present(types: videoMode ? MediaFileTypes.video : MediaFileTypes.audio) {
+        job.choose($0, expectsVideo: videoMode)
+      }
     } else {
       // Switching mode recreates this view (.id(video)); hand the
       // request to the new view via pendingImport, which it consumes
