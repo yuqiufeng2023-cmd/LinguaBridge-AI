@@ -18,7 +18,7 @@ swiftc -swift-version 5 -O -strict-concurrency=complete -warnings-as-errors \
 python3 - <<'PY'
 from pathlib import Path
 s = Path('LinguaBridge/MediaTranslationView.swift').read_text()
-button = s[s.index('Button("保存文字到历史记录")'):]
+button = s[s.index('Button("保存到历史记录")'):]
 checks = [
   ('keepHistory checked before building entries', button.index('store.keepHistory') < button.index('job.historyEntries()')),
   ('confirm bound to revision', 'job.confirmHistorySave(revision: revision)' in button),

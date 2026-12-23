@@ -1,3 +1,4 @@
+import NaturalLanguage
 import SwiftUI
 import Translation
 import UIKit
@@ -454,11 +455,130 @@ private struct OfflineTranslationJob {
     Picker("翻译引擎", selection: $selection) {
       Text("跟随全局翻译引擎").tag(FeatureTranslationEngine.currentID)
       Text("Apple 离线翻译").tag(FeatureTranslationEngine.appleID)
+      Text("苹果AI（免费·端侧）").tag(FeatureTranslationEngine.appleFoundationModelsID)
       ForEach(providers) { Text("\($0.name) · \($0.model)").tag($0.id.uuidString) }
-      if selection != FeatureTranslationEngine.appleID && selection != FeatureTranslationEngine.currentID &&
+      if selection != FeatureTranslationEngine.appleID && selection != FeatureTranslationEngine.appleFoundationModelsID && selection != FeatureTranslationEngine.currentID &&
         !providers.contains(where: { $0.id.uuidString == selection }) {
         Text("已选引擎不可用，请重新选择").tag(selection)
       }
+    }
+  }
+}
+
+// Shared automatic source-language detection for every page, backed by
+// NLLanguageRecognizer constrained to the app's supported languages.
+// Detection is a heuristic: callers must keep a manual override and treat
+// nil (below the confidence threshold) as "ask the user", never as a guess.
+enum AutoLanguageDetection {
+  struct Hypothesis: Equatable {
+    let languageID: String
+    let confidence: Double
+  }
+  struct Result: Equatable {
+    let languageID: String
+    let confidence: Double
+    let hypotheses: [Hypothesis]
+    var language: Language? { Language.all.first { $0.id == languageID } }
+  }
+  // Matches the threshold the text page already used for auto detection.
+  static let defaultMinimumConfidence = 0.75
+  static let defaultSampleLimit = 1_000
+
+  // Ranked hypotheses within `candidateIDs`, without any threshold. Use for
+  // UI hints; use detect() when a single committed answer is needed.
+  static func hypotheses(
+    _ text: String, candidateIDs: [String] = Language.all.map(\.id),
+    sampleLimit: Int = defaultSampleLimit, maximum: Int = 3
+  ) -> [Hypothesis] {
+    let sample = String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(max(1, sampleLimit)))
+    guard sample.count >= 2, sample.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) })
+    else { return [] }
+    let candidates = candidateIDs.isEmpty ? Language.all.map(\.id) : candidateIDs
+    let recognizer = NLLanguageRecognizer()
+    recognizer.languageConstraints = candidates.map(naturalLanguage(forID:))
+    recognizer.processString(sample)
+    var bestByID: [String: Double] = [:]
+    for (language, confidence) in recognizer.languageHypotheses(withMaximum: max(1, maximum)) {
+      guard let id = languageID(for: language, candidates: candidates) else { continue }
+      bestByID[id] = max(bestByID[id] ?? 0, confidence)
+    }
+    return bestByID
+      .map { Hypothesis(languageID: $0.key, confidence: $0.value) }
+      .sorted { $0.confidence > $1.confidence }
+  }
+
+  // Single committed detection, or nil when the top hypothesis is below
+  // `minimumConfidence` (short, mixed or ambiguous text).
+  static func detect(
+    _ text: String, candidateIDs: [String] = Language.all.map(\.id),
+    minimumConfidence: Double = defaultMinimumConfidence,
+    sampleLimit: Int = defaultSampleLimit
+  ) -> Result? {
+    let ranked = hypotheses(text, candidateIDs: candidateIDs, sampleLimit: sampleLimit)
+    guard let top = ranked.first,
+      top.confidence >= min(max(minimumConfidence, 0), 1) else { return nil }
+    return Result(languageID: top.languageID, confidence: top.confidence, hypotheses: ranked)
+  }
+
+  static func language(
+    for text: String, candidateIDs: [String] = Language.all.map(\.id),
+    minimumConfidence: Double = defaultMinimumConfidence
+  ) -> Language? {
+    detect(text, candidateIDs: candidateIDs, minimumConfidence: minimumConfidence)?.language
+  }
+
+  // Resolve a page's source selection: an explicit ID passes through, while
+  // "auto"/"" is detected from the text and falls back only if the caller
+  // supplied a fallback. Nil means the page must ask the user to choose.
+  static func resolvedSourceID(
+    _ selectedID: String, text: String,
+    candidateIDs: [String] = Language.all.map(\.id),
+    minimumConfidence: Double = defaultMinimumConfidence,
+    fallbackID: String? = nil
+  ) -> String? {
+    let selected = selectedID.trimmingCharacters(in: .whitespacesAndNewlines)
+    if !selected.isEmpty, selected.lowercased() != "auto" { return selected }
+    return detect(text, candidateIDs: candidateIDs, minimumConfidence: minimumConfidence)?.languageID
+      ?? fallbackID
+  }
+
+  private static func naturalLanguage(forID id: String) -> NLLanguage {
+    switch id {
+    case "zh-CN": return .simplifiedChinese
+    case "zh-TW": return .traditionalChinese
+    default: return NLLanguage(rawValue: id.split(separator: "-").first.map(String.init) ?? id)
+    }
+  }
+  private static func languageID(for language: NLLanguage, candidates: [String]) -> String? {
+    switch language {
+    case .simplifiedChinese: return candidates.contains("zh-CN") ? "zh-CN" : nil
+    case .traditionalChinese: return candidates.contains("zh-TW") ? "zh-TW" : nil
+    default:
+      let base = language.rawValue.split(separator: "-").first.map(String.init) ?? language.rawValue
+      return candidates.first { $0.split(separator: "-").first.map(String.init) == base }
+    }
+  }
+}
+
+// Runtime orientation control. Info.plist declares portrait + landscape so
+// the video page may rotate; every other page must stay portrait, which
+// only code can enforce: the app delegate returns mask(allowLandscape:)
+// based on the visible page, and the video page calls request(...) on
+// appear/disappear. Declaring landscape in the plist alone would let all
+// pages rotate.
+enum InterfaceOrientationPolicy {
+  static let portraitMask: UIInterfaceOrientationMask = .portrait
+  static let videoMask: UIInterfaceOrientationMask = [.portrait, .landscapeLeft, .landscapeRight]
+  static func mask(allowLandscape: Bool) -> UIInterfaceOrientationMask {
+    allowLandscape ? videoMask : portraitMask
+  }
+  @MainActor static func request(allowLandscape: Bool) {
+    let mask = mask(allowLandscape: allowLandscape)
+    for scene in UIApplication.shared.connectedScenes {
+      guard let windowScene = scene as? UIWindowScene else { continue }
+      windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+      windowScene.windows.first { $0.isKeyWindow }?.rootViewController?
+        .setNeedsUpdateOfSupportedInterfaceOrientations()
     }
   }
 }

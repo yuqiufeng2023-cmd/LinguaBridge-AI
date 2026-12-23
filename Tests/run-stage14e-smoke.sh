@@ -11,7 +11,9 @@ from pathlib import Path
 s = Path('LinguaBridge/LinguaBridgeApp.swift').read_text()
 p = s[s.index('@MainActor struct TextTranslationPage:'):s.index('@MainActor struct InterpreterView:')]
 assert 'Binding(get: { selection == 0 && !showScreenTranslation }' in s
-assert 'visible && !showOffline && !showMediaTranslation && comparison == nil' in p
+# Five-tab layout: media moved to its own tab; history/settings sheets now
+# gate page availability instead of the old media-translation sheet.
+assert 'visible && !showOffline && !showHistory && !showSettings && comparison == nil' in p
 assert 'captured.canAutomaticallySubmit(current: requestContext' in p and p.count('captured.canAutomaticallySubmit(current: requestContext') == 2
 assert 'guard accepts(captured, id: id), phase == .active else { return }' in p
 assert 'guard accepts(captured, id: id) else { return }\n        result = translated' in p

@@ -69,6 +69,14 @@ private struct RegionCapturePollKey: Equatable {
   @AppStorage("regionEngineV110") private var regionEngineID = FeatureTranslationEngine.currentID
   @AppStorage("broadcastRegionEngineV110") private var independentEngineID = FeatureTranslationEngine.appleID
   @AppStorage("broadcastFollowsRegionV110") private var followsRegion = true
+  // Subtitle settings are adjusted on the region page; same keys as the
+  // region mode page so both places stay in sync.
+  @AppStorage("screenSubtitleSizeV110") private var subtitleSize = 20.0
+  @AppStorage("screenSubtitleWidthV110") private var subtitleWidth = 0.94
+  @AppStorage("screenSubtitleHeightV110") private var subtitleHeight = 0.13
+  @AppStorage("screenSubtitleOpacityV110") private var subtitleOpacity = 0.8
+  @AppStorage(RegionPiPCaptionStyle.sizeKey) private var pipSubtitleSize = RegionPiPCaptionStyle.Size.automatic.rawValue
+  @AppStorage(RegionPiPCaptionStyle.themeKey) private var pipSubtitleTheme = RegionPiPCaptionStyle.Theme.whiteOnBlack.rawValue
   private var engineID: String {
     RegionEngineLink.selection(region: regionEngineID, independent: independentEngineID, followsRegion: followsRegion)
   }
@@ -143,8 +151,14 @@ private struct RegionCapturePollKey: Equatable {
   // P2-E: nil keeps the screenshot-calibrated crop; a preset overrides it
   // for the next armed session only (the screenshot page is untouched).
   @State private var cropPreset: RegionCropPreset?
+  // Dragged frame (move inside / resize by corners) overrides presets.
+  @State private var customCropRect: CGRect?
   private var effectiveCropRect: CGRect {
-    cropPreset?.rect ?? CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+    customCropRect ?? cropPreset?.rect ?? CGRect(x: crop.x, y: crop.y, width: crop.width, height: crop.height)
+  }
+  private var cropRectBinding: Binding<CGRect> {
+    Binding(get: { effectiveCropRect },
+            set: { customCropRect = PhotoCropGeometry.clampedNormalized($0); cropPreset = nil })
   }
   // P2-E: host-side broadcast lifecycle sync + bounded frame consumption.
   @State private var broadcastTracker = RegionBroadcastStateTracker()
@@ -176,6 +190,7 @@ private struct RegionCapturePollKey: Equatable {
       Form {
         captureSection
         foregroundSection
+        subtitleSection
         offlineReturnSection
         livePiPSection
         independentPiPSection
@@ -353,14 +368,25 @@ private struct RegionCapturePollKey: Equatable {
           Text("仅用于普通区域和跨应用字幕的快速识别。字幕稳定且选区像素摘要相同时，最多跳过一次识别。画面持续变化时，暂停比对最长 2 秒，照常识别。摘要仅留在扩展内存中。").font(.caption)
           Text("识别区域预设").font(.caption)
           HStack {
-            Button("沿用校准") { cropPreset = nil }
+            Button("沿用校准") { cropPreset = nil; customCropRect = nil }
               .disabled(armed != nil || pipSelection != nil)
             ForEach(RegionCropPreset.allCases, id: \.self) { preset in
-              Button(preset.label) { cropPreset = preset }
+              Button(preset.label) { cropPreset = preset; customCropRect = nil }
                 .disabled(armed != nil || pipSelection != nil)
             }
           }.buttonStyle(.borderless)
           Text(cropPreset.map { "当前预设：\($0.label)（区域 \(Int(effectiveCropRect.width * 100))% × \(Int(effectiveCropRect.height * 100))%）。方向不匹配时暂停识别。原文：\(sourceID)" } ?? "区域沿用截图校准；方向不匹配时暂停识别。原文：\(sourceID)").font(.caption)
+          DragCropFrameView(normalizedRect: cropRectBinding, aspectRatio: landscape ? 16.0 / 9.0 : 9.0 / 16.0, maxHeight: 320) {
+            ZStack {
+              RoundedRectangle(cornerRadius: 12).fill(Color.gray.opacity(0.16))
+              VStack(spacing: 6) {
+                Image(systemName: landscape ? "rectangle" : "iphone").font(.largeTitle).foregroundStyle(.secondary)
+                Text("目标画面示意 · 框内为识别区域").font(.caption).foregroundStyle(.secondary)
+              }
+            }
+          }.disabled(armed != nil || pipSelection != nil)
+          Text("拖动框内移动位置，拖动四角缩放。区域 \(Int(effectiveCropRect.width * 100))% × \(Int(effectiveCropRect.height * 100))%。")
+            .font(.caption).foregroundStyle(.secondary)
           Button("准备系统广播") { prepare() }.disabled(channel == nil || !foregroundActive || sceneCaptured || armed != nil || pipSelection != nil)
           if armed != nil, let bundle = Bundle.main.bundleIdentifier {
             HStack {
@@ -374,7 +400,18 @@ private struct RegionCapturePollKey: Equatable {
         }
   }
   @ViewBuilder private var foregroundSection: some View {
-        Section("前台区域翻译 · 引擎") {
+        Section("前台区域翻译 · 语言和引擎") {
+          Picker("原文语言", selection: $sourceID) {
+            Text("自动检测").tag("auto")
+            ForEach(Language.all.filter { $0.id != targetID }) { Text($0.name).tag($0.id) }
+          }.disabled(armed != nil || translationEnabled || translationTask != nil)
+          Picker("目标语言", selection: $targetID) {
+            ForEach(Language.all.filter { $0.id != sourceID }) { Text($0.name).tag($0.id) }
+          }.disabled(armed != nil || translationEnabled || translationTask != nil)
+          if sourceID == "auto" {
+            Text("自动检测适用于截图区域翻译；跨应用广播识别需要明确的原文语言，启动前请改选具体语言。")
+              .font(.caption).foregroundStyle(.orange)
+          }
           Toggle("跟随区域翻译引擎", isOn: $followsRegion)
             .disabled(returnTicket != nil || translationEnabled || cloudConfirmation || translationTask != nil || pipSelection != nil)
           if !followsRegion {
@@ -403,6 +440,30 @@ private struct RegionCapturePollKey: Equatable {
               Text(displayText).font(.title3).textSelection(.enabled)
             }
           } else if translationEnabled { Text("等待新鲜译文").font(.caption).foregroundStyle(.secondary) }
+        }
+  }
+  @ViewBuilder private var subtitleSection: some View {
+        Section("字幕设置") {
+          Text("字幕字号 \(Int(SafeNumericPreference.bounded(subtitleSize, in: 10...36, fallback: 20.0)))")
+          Slider(value: $subtitleSize.boundedPreference(in: 10...36, fallback: 20.0), in: 10...36, step: 1)
+          Text("字幕窗口宽度 \(Int(SafeNumericPreference.bounded(subtitleWidth, in: 0.5...1, fallback: 0.94) * 100))%")
+          Slider(value: $subtitleWidth.boundedPreference(in: 0.5...1, fallback: 0.94), in: 0.5...1)
+          Text("字幕窗口高度 \(Int(SafeNumericPreference.bounded(subtitleHeight, in: 0.13...0.35, fallback: 0.13) * 100))%")
+          Slider(value: $subtitleHeight.boundedPreference(in: 0.13...0.35, fallback: 0.13), in: 0.13...0.35)
+          Text("背景不透明度 \(Int(SafeNumericPreference.bounded(subtitleOpacity, in: 0.1...1, fallback: 0.8) * 100))%")
+          Slider(value: $subtitleOpacity.boundedPreference(in: 0.1...1, fallback: 0.8), in: 0.1...1)
+          Picker("画中画字幕字号上限", selection: $pipSubtitleSize) {
+            ForEach(RegionPiPCaptionStyle.Size.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+          }
+          Picker("画中画字幕配色", selection: $pipSubtitleTheme) {
+            ForEach(RegionPiPCaptionStyle.Theme.allCases, id: \.rawValue) { Text($0.label).tag($0.rawValue) }
+          }
+          Button("恢复默认字幕设置") {
+            subtitleSize = 20; subtitleWidth = 0.94; subtitleHeight = 0.13; subtitleOpacity = 0.8
+            pipSubtitleSize = RegionPiPCaptionStyle.Size.automatic.rawValue
+            pipSubtitleTheme = RegionPiPCaptionStyle.Theme.whiteOnBlack.rawValue
+          }
+          Text("字幕设置全部在区域翻译页调整并自动保存。").font(.caption).foregroundStyle(.secondary)
         }
   }
   @ViewBuilder private var livePiPSection: some View {
@@ -1158,6 +1219,9 @@ private struct RegionCapturePollKey: Equatable {
   }
   private func prepare() {
     cancelDynamicPackCheck()
+    guard sourceID != "auto", Language.all.contains(where: { $0.id == sourceID }) else {
+      error = "跨应用广播识别需要明确的原文语言，请先把原文语言从自动检测改选为具体语言。"; return
+    }
     guard foregroundActive, armed == nil, pipSelection == nil, let channel else { error = "请在前台结束现有会话并确认共享容器可用。"; return }
     guard channel.configurationIsAbsent, RegionSceneCaptureStatus.permitsIndependentCapture else { error = "请先停止其他系统广播或投屏并清理配置"; return }
     do {

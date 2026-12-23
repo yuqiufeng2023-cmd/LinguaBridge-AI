@@ -2441,6 +2441,9 @@ private final class LiveViewLifetime: ObservableObject {
 }
 
 @MainActor struct LiveView: View {
+  // Embedded in the interpreter page: no own title/close button, the
+  // parent page owns the realtime/continuous switch.
+  var embedded = false
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @Environment(\.scenePhase) var phase
@@ -3190,13 +3193,13 @@ private final class LiveViewLifetime: ObservableObject {
           }
         }
       }.padding(10).background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-        .navigationTitle("实时同传 · 实验版").navigationBarTitleDisplayMode(.inline)
+        .navigationTitle(embedded ? "" : "实时同传").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) {
-          Button("关闭") {
+          if !embedded { Button("关闭") {
             guard !historySaving else { return }
             if unsaved || activeOrLaunching || typingBusy || editing != nil { confirmClose = true }
             else { stopAll(); dismiss() }
-          }
+          } }
         } }
         .interactiveDismissDisabled(historySaving || activeOrLaunching || typingBusy || editing != nil)
         .sheet(isPresented: $showConfig) { configuration }

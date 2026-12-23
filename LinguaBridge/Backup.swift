@@ -422,7 +422,7 @@ struct ConfigurationSnapshot: Codable, Equatable {
       phrases.allSatisfy(\.valid), favorites.count <= 50
     else { throw AppError(message: "备份版本或内容无效") }
     for p in providers {
-      guard TranslationAPI.endpoint(p) != nil,
+      guard p.isAppleFoundationModels || TranslationAPI.endpoint(p) != nil,
         !p.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
         p.name.count <= 100, p.base.count <= 500, p.model.count <= 250,
         p.temperature.map({ (0...1).contains($0) }) ?? true,
