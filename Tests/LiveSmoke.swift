@@ -53,6 +53,14 @@ import Foundation
     precondition(!LiveSessionPolicy.usesAutomaticPair(embedded: false, fixedLanguage: true, automaticPair: false))
     precondition(!LiveSessionPolicy.usesAutomaticPair(embedded: false, fixedLanguage: false, automaticPair: true))
     print("PASS: single-mic session states and automatic-pair routing")
+    // Apple AI unavailable downgrades to Apple offline; available or
+    // non-Apple engines never do.
+    precondition(AppleAIFallbackPolicy.shouldFallback(isAppleAI: true, modelAvailable: false))
+    precondition(!AppleAIFallbackPolicy.shouldFallback(isAppleAI: true, modelAvailable: true))
+    precondition(!AppleAIFallbackPolicy.shouldFallback(isAppleAI: false, modelAvailable: false))
+    precondition(Provider.appleFoundationModelsPreset.isAppleFoundationModels)
+    precondition(Provider(id: Provider.appleFoundationModelsID, name: "x", base: "", model: "y", mode: .chat).isAppleFoundationModels)
+    print("PASS: Apple AI fallback policy and identity")
     let o = LiveBackend.openAI
     let g = LiveBackend.gemini
     func candidate(_ base: String, _ mode: Provider.Mode) -> Provider {

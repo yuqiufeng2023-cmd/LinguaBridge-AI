@@ -1875,7 +1875,9 @@ struct TranslationStatusView: View {
     let input = source, p = store.current, to = target
     let captured = requestContext
     let actual = from ?? detect(input)
-    if captured.appleOffline, let issue = AppleTextRoutePolicy.issue(text: input, from: actual?.id, to: to.id) {
+    // Apple AI model not ready: automatically downgrade to Apple offline.
+    let useOffline = captured.appleOffline || p.appleAIUnavailable
+    if useOffline, let issue = AppleTextRoutePolicy.issue(text: input, from: actual?.id, to: to.id) {
       if !automatic { error = issue } else { progress = issue }
       return
     }
@@ -1890,7 +1892,7 @@ struct TranslationStatusView: View {
     let id = UUID(); operation = id
     streamPreview = ""
     let update: (@MainActor @Sendable (String) -> Void)?
-    if streamTranslation && !captured.appleOffline { update = { @MainActor value in
+    if streamTranslation && !useOffline { update = { @MainActor value in
       if accepts(captured, id: id) && streamPreview != value { streamPreview = value }
     } } else { update = nil }
     task = Task {
@@ -1899,24 +1901,24 @@ struct TranslationStatusView: View {
       do {
         let translated: String
         let model: String
-        if captured.appleOffline {
+        if useOffline {
           guard let actual else { throw AppError(message: "请手动选择原文语言") }
           translated = try await appleTranslator.translate(input, from: actual.id, to: to.id)
           model = "Apple 离线翻译"
         } else {
-          let key = try KeyStore.requireAvailableKey(p)
+          let key = p.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(p)
           translated = try await TranslationAPI(provider: p, key: key).translate(input, from: src, to: to.english,
             custom: custom, preferenceSnapshot: captured.cloudSettings?.preferences, authorizePart: {
-            accepts(captured, id: id) && KeyStore.matches(key, provider: p)
+            accepts(captured, id: id) && (p.isAppleFoundationModels || KeyStore.matches(key, provider: p))
           }, progress: { n, total in
             if accepts(captured, id: id) { progress = "正在翻译第 \(n)/\(total) 段" }
           }, preview: update)
-          guard KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+          guard p.isAppleFoundationModels || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
           model = p.model
         }
         guard accepts(captured, id: id) else { return }
         result = translated
-        resultEngine = captured.appleOffline ? model : "\(p.name) · \(model)"
+        resultEngine = useOffline ? model : "\(p.name) · \(model)"
         store.record(.init(original: input, translated: translated, from: srcName, to: to.name, model: model, kind: .text))
         if store.autoSpeak { speech.speak(translated, locale: to.id) }
       } catch { if accepts(captured, id: id) { self.error = error.localizedDescription } }
@@ -2419,11 +2421,11 @@ struct TranslationStatusView: View {
         starting = true
         let id = UUID()
         loopID = id
-        let offline = appleOffline
+        let offline = appleOffline || store.current.appleAIUnavailable
         captureTask = Task {
           guard await prepareSpeechRoute(up: up, id: id, offline: offline) else { return }
           await speech.start(locale: (up ? local : remote).id, requireOnDevice: offline, tier: recognitionTier) { text in
-            guard loopID == id, offline == appleOffline, !text.isEmpty else { return }
+            guard loopID == id, (offline == appleOffline || offline), !text.isEmpty else { return }
             starting = false
             captureTask = nil
             guard let route = captureRoute, route.permits(current: interpreterRoute) else {
@@ -2458,11 +2460,11 @@ struct TranslationStatusView: View {
   private func prepareSpeechRoute(up: Bool, id: UUID, offline: Bool) async -> Bool {
     do {
       try Task.checkCancellation()
-      guard loopID == id, offline == appleOffline, let route = captureRoute, route.permits(current: interpreterRoute) else { return false }
+      guard loopID == id, (offline == appleOffline || offline), let route = captureRoute, route.permits(current: interpreterRoute) else { return false }
       if offline { try await appleTranslator.requireInstalled(from: (up ? local : remote).id, to: (up ? remote : local).id) }
       try Task.checkCancellation()
       guard loopID == id, route.permits(current: interpreterRoute) else { return false }
-      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline,
+      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline || store.current.appleAIUnavailable,
         active: visible && scenePhase == .active) else { stopContinuous(); return false }
       return true
     } catch {
@@ -2474,13 +2476,13 @@ struct TranslationStatusView: View {
   func startContinuous(up: Bool, id: UUID) {
     guard continuous, !captureClosing, loopID == id else { return }
     starting = true
-    let offline = appleOffline
+    let offline = appleOffline || store.current.appleAIUnavailable
     captureTask = Task {
       guard await prepareSpeechRoute(up: up, id: id, offline: offline) else { return }
       await speech.start(
         locale: (up ? local : remote).id, autoSegment: true, silence: SafeNumericPreference.bounded(segmentSilence, in: 1...3, fallback: 1.5), requireOnDevice: offline, tier: recognitionTier
       ) { text in
-        guard continuous, loopID == id, offline == appleOffline else { return }
+        guard continuous, loopID == id, (offline == appleOffline || offline) else { return }
         if !speech.warning.isEmpty { queueWarning = speech.warning }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
           if !captureClosing { queueWarning = "暂未识别到新语音，已停止录音。" }
@@ -2845,7 +2847,8 @@ struct TranslationStatusView: View {
     let from = up ? local : remote
     let to = up ? remote : local
     let p = store.current
-    let offline = appleOffline
+    // Apple AI model not ready: automatically downgrade to Apple offline.
+    let offline = appleOffline || p.appleAIUnavailable
     let id = operationID ?? UUID()
     if operationID != nil && requestID != id { return false }
     requestID = id
@@ -2870,7 +2873,7 @@ struct TranslationStatusView: View {
         ? segmentContext.begin(route: route, source: text, reverse: !up, committedAt: committedAt) : nil
       let update: (@MainActor @Sendable (String) -> Void)?
       if streamTranslation && !offline { update = { @MainActor value in
-        guard visible, scenePhase != .background, requestID == id, offline == appleOffline, !Task.isCancelled, loop == nil || loop == loopID,
+        guard visible, scenePhase != .background, requestID == id, (offline == appleOffline || offline), !Task.isCancelled, loop == nil || loop == loopID,
           route.permits(current: interpreterRoute),
           editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)) else { return }
         let preview = String(value.suffix(4000))
@@ -2878,7 +2881,7 @@ struct TranslationStatusView: View {
         captionBuffer.setProvisionalTranslated(preview, requestID: id)
       } } else { update = nil }
       let result: String
-      let key = offline ? "" : try KeyStore.requireAvailableKey(p)
+      let key = (offline || p.isAppleFoundationModels) ? "" : try KeyStore.requireAvailableKey(p)
       if offline {
         if let issue = AppleTextRoutePolicy.issue(text: text, from: from.id, to: to.id) { throw AppError(message: issue) }
         result = try await appleTranslator.translate(text, from: from.id, to: to.id)
@@ -2888,16 +2891,16 @@ struct TranslationStatusView: View {
         custom: preferences, contextSource: context?.source ?? "", contextTranslation: context?.target ?? "",
         preferenceSnapshot: route.cloudSettings?.preferences,
         earlierContext: context?.earlier, spokenSegment: context != nil, authorizePart: {
-          visible && scenePhase != .background && requestID == id && route.permits(current: interpreterRoute) && !Task.isCancelled && KeyStore.matches(key, provider: p) &&
+          visible && scenePhase != .background && requestID == id && route.permits(current: interpreterRoute) && !Task.isCancelled && (p.isAppleFoundationModels || KeyStore.matches(key, provider: p)) &&
             (loop == nil || loop == loopID) && (editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)))
         }, progress: { part, total in
-          if visible, scenePhase != .background, requestID == id, offline == appleOffline, route.permits(current: interpreterRoute), !Task.isCancelled { translationProgress = "正在翻译第 \(part)/\(total) 段" }
+          if visible, scenePhase != .background, requestID == id, (offline == appleOffline || offline), route.permits(current: interpreterRoute), !Task.isCancelled { translationProgress = "正在翻译第 \(part)/\(total) 段" }
         }, preview: update)
       }
-      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id, loop == nil || loop == loopID,
+      guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline || store.current.appleAIUnavailable, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id, loop == nil || loop == loopID,
         route.permits(current: interpreterRoute),
         editorSnapshot == nil || (editingSide == (up ? .local : .remote) && !draftComposing && editorSnapshot == draftSnapshot(up: up)) else { return false }
-      guard offline || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+      guard offline || p.isAppleFoundationModels || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
       if editorSnapshot != nil { draftPreviewCredential = offline ? nil : KeyStore.fingerprint(key) }
       if editorSnapshot != nil {
         captionBuffer.setProvisionalTranslated(result, requestID: id)

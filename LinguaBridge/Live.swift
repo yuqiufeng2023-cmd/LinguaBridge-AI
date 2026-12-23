@@ -2458,6 +2458,7 @@ private final class LiveViewLifetime: ObservableObject {
   @State private var lastCaptionScroll = [Bool: TimeInterval]()
   @State private var pendingCaptionScroll = [Bool: UUID]()
   @StateObject private var speech = SpeechController()
+  @StateObject private var appleTranslator = AppleFeatureTranslator()
   @AppStorage(LocalSpeechVAD.preferenceKey) private var professionalVAD = false
   // Shared with the main interpreter tab; legacy live-only keys migrate once.
   @AppStorage(LiveLanguageMigration.localKey) private var localID = "zh-CN"
@@ -2623,7 +2624,7 @@ private final class LiveViewLifetime: ObservableObject {
     let selectedPlayback = !useFixedLanguage && playback
     let prompt = custom, reconnect = !useFixedLanguage && autoReconnect
     let textProvider = store.current
-    guard let textKey = useFixedLanguage ? KeyStore.availableKey(textProvider) : Optional("") else {
+    guard let textKey = useFixedLanguage ? (textProvider.isAppleFoundationModels ? "" : KeyStore.availableKey(textProvider)) : Optional("") else {
       error = "无法安全读取文字翻译服务密钥，请检查钥匙串及配置恢复状态。"; return
     }
     let sourceLanguage = from(up), targetLanguage = to(up)
@@ -2828,7 +2829,7 @@ private final class LiveViewLifetime: ObservableObject {
         enabled: interpreterAutoTranslate, active: autoKey(up: up).active, busy: typingBusy,
         composing: draftComposing, mismatch: !draftWarning.isEmpty) else { return }
     } else if draftPreview == captured && draftPreviewRoute == route &&
-      KeyStore.matchesFingerprint(draftPreviewCredential, provider: store.current) {
+      (store.current.isAppleFoundationModels || KeyStore.matchesFingerprint(draftPreviewCredential, provider: store.current)) {
       cancelEditing()
       if store.autoSpeak { speech.speak(typedTarget, locale: to(up).id) }
       return
@@ -2852,16 +2853,23 @@ private final class LiveViewLifetime: ObservableObject {
       defer { if typingID == id { typingBusy = false; typingTask = nil } }
       guard typingID == id, !Task.isCancelled, phase == .active, route.permits(current: typedRoute) else { return }
       do {
-        let key = try KeyStore.requireAvailableKey(p)
-        let result = try await TranslationAPI(provider: p, key: key).translate(
+        // Apple AI model not ready: automatically downgrade to Apple
+        // offline; never touch the Keychain for Apple AI.
+        let key = p.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(p)
+        let result: String
+        if p.appleAIUnavailable {
+          result = try await appleTranslator.translate(text, from: sourceLanguage.id, to: targetLanguage.id)
+        } else {
+          result = try await TranslationAPI(provider: p, key: key).translate(
           text, from: sourceLanguage.english, to: targetLanguage.english, custom: prompt,
           preferenceSnapshot: route.cloudSettings?.preferences, authorizePart: {
-            typingID == id && !Task.isCancelled && phase != .background && route.permits(current: typedRoute) && KeyStore.matches(key, provider: p) &&
-              (!automatic || (editing == (up ? .local : .remote) && !draftComposing && draftSnapshot(up: up) == captured))
+            typingID == id && !Task.isCancelled && phase != .background && route.permits(current: typedRoute) &&
+              (!automatic || (editing == (up ? .local : .remote) && !draftComposing && draftSnapshot(up: up) == captured)) && (p.isAppleFoundationModels || KeyStore.matches(key, provider: p))
           })
+        }
         guard typingID == id, !Task.isCancelled, route.permits(current: typedRoute),
           !automatic || (editing == (up ? .local : .remote) && !draftComposing && draftSnapshot(up: up) == captured) else { return }
-        guard KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+        guard p.isAppleFoundationModels || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
         typedTarget = result
         if automatic { draftPreview = captured; draftPreviewRoute = route; draftPreviewCredential = KeyStore.fingerprint(key); draftBaseline = captured.input }
         store.record(.init(original: text, translated: result, from: sourceLanguage.name,
@@ -3224,6 +3232,7 @@ private final class LiveViewLifetime: ObservableObject {
           }
         }
       }.padding(10).background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .navigationTitle(embedded ? "" : "实时同传").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) {
           if !embedded { Button("关闭") {

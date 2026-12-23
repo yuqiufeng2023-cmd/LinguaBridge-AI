@@ -78,7 +78,7 @@ checks = {
  'interpreter disappear shutdown': '.onDisappear { leaveInterpreter() }' in a,
  'interpreter visible draft preserved': 'if !continuous && speech.recording' in a and 'preserveDraft(); stopContinuous(); speech.stopPlayback()' in a,
  'interpreter auto-submit gated': a.count('active: visible && scenePhase == .active && sheet == nil') == 2,
- 'interpreter final and preview gated': 'guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id' in a and 'guard visible, scenePhase != .background, requestID == id, offline == appleOffline, !Task.isCancelled' in a,
+ 'interpreter final and preview gated': 'guard InterpreterOfflinePolicy.permits(capturedOffline: offline, currentOffline: appleOffline || store.current.appleAIUnavailable, active: visible && scenePhase != .background), !Task.isCancelled, requestID == id' in a and 'guard visible, scenePhase != .background, requestID == id, (offline == appleOffline || offline), !Task.isCancelled' in a,
  # Fullscreen preview button was replaced by in-place pinch zoom
  # (ZoomedScreenshotCanvas), so !fullPreview is gone; region framing
  # (!regionMode, in both inboxReady and receive) gates delivery instead.
@@ -88,7 +88,7 @@ checks = {
  # Photo engine is page-local now: changing it (not the global active
  # provider) cancels an in-flight photo translation.
  'photo provider and language cancel': '.onChange(of: languagePair) { _, _ in cancel()' in p and '.onChange(of: photoEngineID) { _, _ in cancel()' in p and 'photoEngineID = provider.id.uuidString' in p and 'store.active = provider.id' not in p,
- 'photo result request check before publish': 'context.permits(current: translationContext(positioned: context.positioned), available: available)' in p and 'guard acceptsTranslation(context, id: id) else { return }\n        guard KeyStore.matches(key, provider: p)' in p and p.index('guard KeyStore.matches(key, provider: p)') < p.index('let t: String', p.index('let key = try KeyStore.requireAvailableKey(p)')),
+ 'photo result request check before publish': 'context.permits(current: translationContext(positioned: context.positioned), available: available)' in p and 'guard acceptsTranslation(context, id: id) else { return }\n        guard p.isAppleFoundationModels || KeyStore.matches(key, provider: p)' in p and p.index('guard p.isAppleFoundationModels || KeyStore.matches(key, provider: p)') < p.index('let t: String', p.index('let key = p.isAppleFoundationModels')),
  'positioned input checked': 'source == lines.map(\\.text).joined(separator: "\\n") else' in p,
  'positioned output checked': 'guard source == captured.map(\\.text).joined(separator: "\\n") else { return }' in p,
  'interpreter captions accumulate': 'captionBuffer.appendFinal' in a and 'ScrollViewReader' in a and 'proxy.scrollTo' in a,

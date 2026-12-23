@@ -706,17 +706,8 @@ enum PhotoLanguagePolicy {
         .onChange(of: photoTargetID) { _, _ in invalidateTranslation() }
         // Runs after the invalidation handlers above, once OCR state settled:
         // in-app imports translate automatically through the normal entry.
-        .onChange(of: autoTranslateToken) { _, token in
-          guard let token, token == requestID, store.configurationWritable else { return }
-          guard PhotoAutoTranslatePolicy.shouldAutoTranslate(inAppImport: true,
-            sourceEmpty: source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-            busy: busy, sameLanguage: sameLanguage) else { return }
-          // Capture auto-translates in place: positioned overlay when the
-          // OCR lines still match the source, plain translation otherwise.
-          let canPosition = !lines.isEmpty && lines.count <= PositionedTranslation.maxLines
-            && source == lines.map(\.text).joined(separator: "\n")
-          translate(positioned: canPosition)
-        }
+        .onChange(of: autoTranslateToken) { _, _ in attemptAutoTranslate() }
+        .onChange(of: busy) { _, _ in attemptAutoTranslate() }
         .alert("提示", isPresented: Binding(get: { !error.isEmpty }, set: { if !$0 { error = "" } }))
       {
         Button("好", role: .cancel) { error = "" }
@@ -724,6 +715,18 @@ enum PhotoLanguagePolicy {
         Text(error)
       }
     }
+  }
+  // OCR sets the token while busy is still true; the attempt must also
+  // run when busy clears, otherwise album/camera imports never translate.
+  private func attemptAutoTranslate() {
+    guard let token = autoTranslateToken, token == requestID, store.configurationWritable else { return }
+    guard PhotoAutoTranslatePolicy.shouldAutoTranslate(inAppImport: true,
+      sourceEmpty: source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+      busy: busy, sameLanguage: sameLanguage) else { return }
+    autoTranslateToken = nil
+    let canPosition = !lines.isEmpty && lines.count <= PositionedTranslation.maxLines
+      && source == lines.map(\.text).joined(separator: "\n")
+    translate(positioned: canPosition)
   }
   // Direct camera on entry (not live mode), once per entry and only when
   // there is no image or pending shortcut screenshot to show instead.
@@ -892,7 +895,10 @@ enum PhotoLanguagePolicy {
         // Local first when the page toggle is on: Apple on-device
         // translation per OCR line (so the overlay still works), and
         // only fall through to the selected engine if local fails.
-        if photoLocalFirst {
+        // Apple AI model not ready: automatically downgrade to Apple
+        // offline (in-place per line) instead of repeating the prompt.
+        let appleFallback = p.appleAIUnavailable
+        if photoLocalFirst || appleFallback {
           do {
             try await appleTranslator.requireInstalled(from: src.id, to: dst.id)
             let t: String
@@ -920,19 +926,22 @@ enum PhotoLanguagePolicy {
             return
           } catch {
             guard acceptsTranslation(context, id: id) else { return }
+            // Apple AI unavailable and offline also failed: surface the
+            // offline error once, do not fall through to the model prompt.
+            if appleFallback { throw error }
             // Local unavailable (pack missing etc.): use the engine.
           }
         }
-        let key = try KeyStore.requireAvailableKey(p)
+        let key = p.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(p)
         let api = TranslationAPI(provider: p, key: key)
         let raw = try await api.translate(
           positioned ? PositionedTranslation.payload(captured) : text, from: src.english,
           to: dst.english, custom: context.cloudSettings?.prompt ?? "", positioned: positioned,
           preferenceSnapshot: context.cloudSettings?.preferences, authorizePart: {
-            acceptsTranslation(context, id: id) && KeyStore.matches(key, provider: p)
+            acceptsTranslation(context, id: id) && (p.isAppleFoundationModels || KeyStore.matches(key, provider: p))
           })
         guard acceptsTranslation(context, id: id) else { return }
-        guard KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
+        guard p.isAppleFoundationModels || KeyStore.matches(key, provider: p) else { throw AppError(message: "密钥已变化或无法读取，旧译文未采用。") }
         let t: String
         if positioned {
           guard source == captured.map(\.text).joined(separator: "\n") else { return }

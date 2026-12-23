@@ -146,7 +146,18 @@ struct Provider: Codable, Identifiable, Equatable, Sendable {
     .init(id: appleFoundationModelsID, name: AppleFoundationModelsEngine.displayName, base: "",
       model: AppleFoundationModelsEngine.modelID, mode: .appleFoundationModels)
   }
-  var isAppleFoundationModels: Bool { mode == .appleFoundationModels }
+  // The frozen preset ID / model ID also identify Apple AI: a stored copy
+  // whose mode was edited must still never touch the Keychain.
+  var isAppleFoundationModels: Bool {
+    mode == .appleFoundationModels || id == Self.appleFoundationModelsID
+      || model.trimmingCharacters(in: .whitespacesAndNewlines) == AppleFoundationModelsEngine.modelID
+  }
+  // Apple AI selected but the on-device model is not ready (not downloaded,
+  // not enabled, ineligible): callers automatically downgrade to Apple
+  // offline translation instead of repeating the model prompt.
+  var appleAIUnavailable: Bool {
+    isAppleFoundationModels && !AppleFoundationModelsEngine.availability.isAvailable
+  }
   // Only the official DeepSeek Chat API receives DeepSeek-specific parameters.
   var isOfficialDeepSeekChat: Bool {
     guard mode == .chat, let c = TranslationAPI.endpoint(self), c.scheme == "https",
@@ -1080,6 +1091,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       var versions: [UUID: String] = [:]
       LocalJSONStorage.shared.withTransaction {
         for p in providers {
+          if p.isAppleFoundationModels { continue }
           switch lookupLocked(p) {
           case .found(let key, _):
             if case .mirrored(let version) = mirrorCredential(
@@ -1218,6 +1230,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
           throw AppError(message: "存在无法解析的旧钥匙串项目，请检查并清理后再导出或导入备份")
         }
         for p in providers {
+          if p.isAppleFoundationModels { continue }
           switch lookupLocked(p) {
           case .inaccessible(let issue), .invalid(let issue): throw issue.error
           case .found, .absent: break
@@ -1260,6 +1273,7 @@ enum CredentialLookupIssue: Equatable, Sendable {
       }
     }
     static func transactionApplied(providerID: UUID, transactionID: UUID, clears: Bool) throws -> Bool {
+      if providerID == Provider.appleFoundationModelsID { return true }
       var q = query(providerID)
       q[kSecReturnData as String] = true
       q[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -1274,6 +1288,9 @@ enum CredentialLookupIssue: Equatable, Sendable {
       return credential.transactionID == transactionID
     }
     static func set(_ value: String, _ p: Provider, transactionID: UUID? = nil) throws {
+      // Apple AI has no credential: saving/clearing it must not touch the
+      // Keychain (a re-signed access group fails with -34018).
+      if p.isAppleFoundationModels { return }
       let q = query(p.id)
       if value.isEmpty {
         let s = SecItemDelete(q as CFDictionary)
@@ -3456,6 +3473,11 @@ enum AppleFoundationModelsEngine {
 
 // Feature-specific preference values are not Provider IDs or credential scopes.
 // A missing/deleted explicit selection must never silently select another paid API.
+enum AppleAIFallbackPolicy {
+  static func shouldFallback(isAppleAI: Bool, modelAvailable: Bool) -> Bool {
+    isAppleAI && !modelAvailable
+  }
+}
 enum FeatureTranslationEngine: Equatable {
   static let appleID = "apple-offline"
   // Selection value for the free on-device engine; resolves to the frozen
@@ -3468,17 +3490,22 @@ enum FeatureTranslationEngine: Equatable {
   static func resolve(_ selection: String, providers: [Provider], current: Provider) throws -> Self {
     if selection == appleID { return .apple }
     if selection == appleFoundationModelsID {
-      // Prefer the user's stored copy (e.g. custom temperature) when present.
-      return .cloud(providers.first { $0.isAppleFoundationModels }
-        ?? Provider.appleFoundationModelsPreset)
+      let provider = providers.first { $0.isAppleFoundationModels }
+        ?? Provider.appleFoundationModelsPreset
+      // Model not ready: automatically downgrade to Apple offline
+      // translation rather than repeating the not-downloaded prompt.
+      if provider.appleAIUnavailable { return .apple }
+      return .cloud(provider)
     }
     if selection == currentID {
       guard let configured = providers.first(where: { $0.id == current.id }), configured == current else { throw AppError(message: "全局翻译配置已变化，请重新选择") }
+      if configured.appleAIUnavailable { return .apple }
       return .cloud(configured)
     }
     guard let id = UUID(uuidString: selection), let provider = providers.first(where: { $0.id == id }) else {
       throw AppError(message: "已选翻译引擎不可用，请重新选择；不会自动切换服务商")
     }
+    if provider.appleAIUnavailable { return .apple }
     return .cloud(provider)
   }
   // True when translation itself never leaves the device (Apple offline

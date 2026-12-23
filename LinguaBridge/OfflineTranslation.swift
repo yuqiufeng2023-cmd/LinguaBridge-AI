@@ -307,25 +307,10 @@ private struct OfflineTranslationJob {
   let job: OfflineTranslationJob
   let isCurrent: @MainActor () -> Bool
   let complete: (UUID, Result<String, Error>) -> Void
-  @State private var configuration: TranslationSession.Configuration?
   @State private var delivered = false
   @State private var inFlight = false
   var body: some View {
-    Color.clear.task {
-      guard isCurrent(), !delivered else { return }
-      let status: ApplePackState
-      do { status = try await ApplePackProbe.status(from: job.source, to: job.target) }
-      catch { if !Task.isCancelled { finish(.failure(error)) }; return }
-      guard !Task.isCancelled, isCurrent(), !delivered else { return }
-      switch status {
-      case .installed: configuration = .init(source: job.source, target: job.target)
-      case .supported:
-        if job.install { configuration = .init(source: job.source, target: job.target) }
-        else { finish(.failure(AppError(message: "语言包尚未下载，请先点击下载或检查语言包。"))) }
-      case .unsupported: finish(.failure(AppError(message: "Apple 暂不支持这个离线语言组合。")))
-      case .unknown: finish(.failure(AppError(message: "无法确认语言包状态。")))
-      }
-    }.translationTask(configuration) { session in
+    Color.clear.translationTask(.init(source: job.source, target: job.target)) { session in
       guard !delivered, !inFlight, isCurrent() else { return }
       inFlight = true
       defer { inFlight = false }
@@ -335,8 +320,6 @@ private struct OfflineTranslationJob {
           try await AppleTranslationCallGate.shared.prepare(id: job.id, isCurrent: isCurrent) {
             try await session.prepareTranslation()
           }
-          // prepareTranslation may return while a download is in progress.
-          // Do not join an earlier status probe for this postcondition.
           let status = try await ApplePackProbe.status(from: job.source, to: job.target, fresh: true)
           try Task.checkCancellation()
           guard isCurrent() else { throw CancellationError() }
@@ -346,23 +329,30 @@ private struct OfflineTranslationJob {
           case .unsupported: finish(.failure(AppError(message: "Apple 暂不支持这个离线语言组合。")))
           case .unknown: finish(.failure(AppError(message: "暂时无法确认语言包安装状态，请稍后重新检查。")))
           }
-        }
-        else {
-          let status = try await ApplePackProbe.status(from: job.source, to: job.target, fresh: true)
-          try Task.checkCancellation()
-          guard isCurrent() else { throw CancellationError() }
-          switch status {
-          case .installed: break
-          case .supported: throw AppError(message: "语言包尚未下载，请先点击下载或检查语言包。")
-          case .unsupported: throw AppError(message: "Apple 暂不支持这个离线语言组合。")
-          case .unknown: throw AppError(message: "无法确认语言包状态。")
+        } else {
+          // Translate first: LanguageAvailability can transiently report
+          // .supported for an installed pack, which previously produced a
+          // false "not downloaded" prompt before any attempt. Only a real
+          // failure plus a supported-but-not-installed status means the
+          // pack is actually missing.
+          do {
+            let value = try await AppleTranslationCallGate.shared.translate(
+              id: job.id, deadline: job.deadline, isCurrent: isCurrent
+            ) {
+              try await session.translate(job.text).targetText
+            }
+            finish(.success(value))
+          } catch {
+            if Task.isCancelled || error is CancellationError { throw CancellationError() }
+            let status = try? await ApplePackProbe.status(from: job.source, to: job.target, fresh: true)
+            if status == .supported {
+              throw AppError(message: "语言包尚未下载，请先点击下载或检查语言包。")
+            }
+            if status == .unsupported {
+              throw AppError(message: "Apple 暂不支持这个离线语言组合。")
+            }
+            throw error
           }
-          let value = try await AppleTranslationCallGate.shared.translate(
-            id: job.id, deadline: job.deadline, isCurrent: isCurrent
-          ) {
-            try await session.translate(job.text).targetText
-          }
-          finish(.success(value))
         }
       } catch { if !Task.isCancelled { finish(.failure(error)) } }
     }
@@ -383,15 +373,9 @@ private struct OfflineTranslationJob {
 
   func requireInstalled(from: String, to: String) async throws {
     guard from != to, from != "auto" else { throw AppError(message: "请指定不同的原文和目标语言") }
-    let pair = OfflineTranslationJob(text: "", sourceID: from, targetID: to, install: false)
-    let status = try await ApplePackProbe.status(from: pair.source, to: pair.target)
-    try Task.checkCancellation()
-    switch status {
-    case .installed: return
-    case .supported: throw AppError(message: "语言包尚未下载，请先检查或下载 Apple 语言包")
-    case .unsupported: throw AppError(message: "Apple 暂不支持这个离线语言组合")
-    case .unknown: throw AppError(message: "无法确认语言包状态")
-    }
+    // No status pre-gate: an installed pack can transiently probe as
+    // not-downloaded. translate() attempts first and only reports a
+    // missing pack after a real failure.
   }
 
   func translate(_ text: String, from: String, to: String) async throws -> String {

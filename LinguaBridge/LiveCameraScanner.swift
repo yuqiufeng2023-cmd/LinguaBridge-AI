@@ -27,6 +27,7 @@ import AVFoundation
   @AppStorage(TranslationPreferences.sceneKey) private var translationScene = "general"
   @AppStorage(TranslationPreferences.glossaryKey) private var translationGlossary = ""
   @State private var offline = false
+  @StateObject private var appleTranslator = AppleFeatureTranslator()
   init(from: Language, to: Language, selected: @escaping (String) -> Void) {
     self.selected = selected
     _fromID = State(initialValue: from.id); _toID = State(initialValue: to.id)
@@ -39,6 +40,7 @@ import AVFoundation
         glossary: translationGlossary, credentialRevision: store.credentialRevision))
   }
   private var configurationIssue: String? {
+    if store.current.appleAIUnavailable { return nil }
     guard store.configurationWritable else { return "配置尚未恢复，请先在设置中重新读取配置。" }
     guard !store.current.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "请先配置翻译模型。" }
     if let issue = store.current.textModelIssue { return issue }
@@ -78,6 +80,9 @@ import AVFoundation
           if permitted && !scannerLanguages.isEmpty && failure.isEmpty && phase == .active {
             ScannerRepresentable(languages: scannerLanguages) { text in
               recognized = text; translated = ""; message = ""
+              // Tapping recognized text translates immediately (Apple AI
+              // unavailable downgrades to Apple offline in translate()).
+              DispatchQueue.main.async { translate() }
             } failed: { failure = $0 }
               .id(scannerLanguages)
           } else if !failure.isEmpty {
@@ -91,7 +96,8 @@ import AVFoundation
           } else if phase != .active { Text("返回前台后继续扫描。") }
           else { ProgressView("检查相机权限…") }
         }
-      }.navigationTitle("实时相机翻译").navigationBarTitleDisplayMode(.inline)
+      }.background { AppleFeatureTranslationHost(translator: appleTranslator) }
+        .navigationTitle("实时相机翻译").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { cancel(); dismiss() } } }
         .sheet(isPresented: $offline) { OfflineTranslationView(initial: recognized, fromID: fromID, toID: toID).environmentObject(store) }
         .onChange(of: context) { _, _ in invalidateTranslation() }
@@ -132,7 +138,8 @@ import AVFoundation
     failure = ""; permitted = true
   }
   private func refreshAuthentication() {
-    authenticated = store.configurationWritable && TranslationAPI.canAuthenticate(store.current, key: KeyStore.availableKey(store.current))
+    authenticated = store.current.isAppleFoundationModels
+      || (store.configurationWritable && TranslationAPI.canAuthenticate(store.current, key: KeyStore.availableKey(store.current)))
   }
   private func cancel() {
     operation = UUID()
@@ -149,21 +156,26 @@ import AVFoundation
     let captured = context, input = recognized, src = from, dst = to, provider = captured.provider
     guard let settings = captured.cloudSettings else { return }
     let key: String
-    do { key = try KeyStore.requireAvailableKey(provider) }
+    do { key = provider.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(provider) }
     catch { message = error.localizedDescription; return }
-    guard TranslationAPI.canAuthenticate(provider, key: key) else { message = "请先配置翻译引擎和密钥。"; return }
+    guard provider.isAppleFoundationModels || TranslationAPI.canAuthenticate(provider, key: key) else { message = "请先配置翻译引擎和密钥。"; return }
     let id = UUID()
     guard TranslationRunLease.shared.begin(.camera, id: id) else { message = "上次相机翻译仍在退出，请稍后重试。"; return }
     operation = id; cancelling = false; translated = ""; resultContext = nil; message = ""
     translationTask = Task {
       defer { TranslationRunLease.shared.finish(.camera, id: id); translationTask = nil; cancelling = false }
       do {
-        let output = try await AuthorizedCloudTranslation(provider: provider, key: key, settings: settings).translate(
-          input, from: src.english, to: dst.english, isCurrent: {
-            operation == id && phase == .active && store.configurationWritable && captured == context
-          }, currentKey: { KeyStore.availableKey(provider) })
+        let output: String
+        if provider.appleAIUnavailable {
+          output = try await appleTranslator.translate(input, from: src.id, to: dst.id)
+        } else {
+          output = try await AuthorizedCloudTranslation(provider: provider, key: key, settings: settings).translate(
+            input, from: src.english, to: dst.english, isCurrent: {
+              operation == id && phase == .active && store.configurationWritable && captured == context
+            }, currentKey: { provider.isAppleFoundationModels ? "" : KeyStore.availableKey(provider) })
+        }
         guard operation == id, !Task.isCancelled, phase == .active, store.configurationWritable,
-          captured == context, KeyStore.matches(key, provider: provider) else { return }
+          captured == context, provider.isAppleFoundationModels || KeyStore.matches(key, provider: provider) else { return }
         translated = output; resultContext = captured
         store.record(.init(original: input, translated: output, from: src.name, to: dst.name, model: provider.model, kind: .photo))
       } catch { if operation == id, !Task.isCancelled { message = error.localizedDescription } }
