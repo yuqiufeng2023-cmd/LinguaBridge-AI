@@ -2961,7 +2961,8 @@ private final class LiveViewLifetime: ObservableObject {
         }
       }
       if isEditing {
-        InterpreterInput(value: draft, fontSize: fontSize, label: "输入\(lang.name)文字") { text, composing in
+        InterpreterInput(value: draft, fontSize: fontSize, label: "输入\(lang.name)文字",
+          onSubmit: { sendDraft(up: localSide) }) { text, composing in
           changeDraft(text, composing: composing, up: localSide)
         }.modifier(InterpreterAutoSubmit(key: autoKey(up: localSide)) { key in
           guard key == autoKey(up: localSide) else { return }
@@ -3054,9 +3055,17 @@ private final class LiveViewLifetime: ObservableObject {
           if !fixedLanguage {
             Picker("服务", selection: $backend) { ForEach(LiveBackend.allCases) { Text($0.rawValue).tag($0) } }
           }
-          Picker("语音 API 密钥来源", selection: $selected) {
-            Text("请选择服务商").tag(nil as UUID?)
-            ForEach(candidates) { p in Text(p.name).tag(Optional(p.id)) }
+          if candidates.isEmpty {
+            Text("未配置 OpenAI：实时转写固定使用 OpenAI，请先在设置里添加 OpenAI 服务商与 API Key。文字翻译仍用当前引擎 \(store.current.name)。")
+              .font(.caption).foregroundStyle(.orange)
+          } else {
+            Picker("语音 API 密钥来源（OpenAI）", selection: Binding(
+              get: { selected ?? candidates.first?.id },
+              set: { if let value = $0 { selected = value } })) {
+              ForEach(candidates) { p in Text(p.name).tag(Optional(p.id)) }
+            }
+            Text("实时转写固定使用 OpenAI 密钥；译文由当前文字引擎 \(store.current.name) 生成。")
+              .font(.caption).foregroundStyle(.secondary)
           }
           if fixedLanguage {
             Toggle("自动双向识别（实验）", isOn: $automaticPair)

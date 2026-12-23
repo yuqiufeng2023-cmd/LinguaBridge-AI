@@ -92,6 +92,7 @@ extension TextDirection {
   let value: String
   let fontSize: Double
   let label: String
+  var onSubmit: (() -> Void)? = nil
   let changed: (String, Bool) -> Void
   @MainActor final class InputView: UITextView {
     var report: (() -> Void)?
@@ -120,6 +121,17 @@ extension TextDirection {
       parent.changed(view.text ?? "", view.markedTextRange != nil)
     }
     func textViewDidChange(_ textView: UITextView) { publish(textView) }
+    // Return confirms and translates immediately; it never inserts a
+    // newline. Marked (composing) text keeps the system confirm behavior.
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange,
+                  replacementText text: String) -> Bool {
+      if text == "\n", textView.markedTextRange == nil, let onSubmit = parent.onSubmit {
+        publish(textView)
+        onSubmit()
+        return false
+      }
+      return true
+    }
     func textViewDidChangeSelection(_ textView: UITextView) { publish(textView) }
   }
   func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -128,6 +140,7 @@ extension TextDirection {
     view.backgroundColor = .clear; view.textColor = .label
     view.font = .systemFont(ofSize: CGFloat(fontSize)); view.text = value
     view.accessibilityLabel = label; view.delegate = context.coordinator
+    if onSubmit != nil { view.returnKeyType = .send }
     let coordinator = context.coordinator
     view.report = { [weak view, weak coordinator] in if let view { coordinator?.publish(view) } }
     return view

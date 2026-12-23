@@ -1748,7 +1748,8 @@ struct TranslationStatusView: View {
           Text("原文").font(.caption).foregroundStyle(.secondary)
           ZStack(alignment: .topLeading) {
             if editorActive {
-              InterpreterInput(value: source, fontSize: 17, label: "输入要翻译的文字") { text, composing in
+              InterpreterInput(value: source, fontSize: 17, label: "输入要翻译的文字",
+                onSubmit: { dismissEditor(); submit() }) { text, composing in
                 handleSourceChange(text, composing: composing)
               }.frame(maxHeight: .infinity)
               if source.isEmpty { Text("输入或粘贴要翻译的文字").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) }
@@ -2130,24 +2131,6 @@ struct TranslationStatusView: View {
                 }
                 Text(recognitionTier.explanation)
               } label: { Label("识别精度：\(recognitionTier.label)", systemImage: "slider.horizontal.3") }
-              Button {
-                selectMode(.realtime)
-              } label: { Label(appleOffline ? "云端实时同传" : "实时同传（云端）", systemImage: "waveform.circle") }
-              Button {
-                originalForCompare = bottom
-                compareLanguages = .init(input: bottom, sourceID: local.id, targetID: remote.id)
-                compareUp = true
-                sheet = .compare
-              } label: { Label("多模型对比：自己 → 对方", systemImage: "square.split.2x1") }
-              Button {
-                originalForCompare = top
-                compareLanguages = .init(input: top, sourceID: remote.id, targetID: local.id)
-                compareUp = false
-                sheet = .compare
-              } label: { Label("多模型对比：对方 → 自己", systemImage: "square.split.2x1") }
-              Button { sheet = .screenshot } label: { Label("截图 / WhatsApp 翻译", systemImage: "viewfinder") }
-              Button { showCamera = true } label: { Label("拍照翻译", systemImage: "camera") }
-              Button { showPhotoPicker = true } label: { Label("相册翻译", systemImage: "photo") }
             } label: {
               Image(systemName: "gearshape").font(.system(size: 27, weight: .medium))
                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -2773,7 +2756,8 @@ struct TranslationStatusView: View {
         }
       }.font(.system(size: 17)).foregroundStyle(accent).buttonStyle(.borderless)
       if editing {
-        InterpreterInput(value: draft, fontSize: SafeNumericPreference.font(fontSize), label: "输入\(up ? local.name : remote.name)") { text, composing in
+        InterpreterInput(value: draft, fontSize: SafeNumericPreference.font(fontSize), label: "输入\(up ? local.name : remote.name)",
+          onSubmit: { sendDraft(up: up) }) { text, composing in
           changeDraft(text, composing: composing, up: up)
         }.frame(maxHeight: .infinity)
           .modifier(InterpreterAutoSubmit(key: autoKey(up: up)) { key in
@@ -2781,6 +2765,11 @@ struct TranslationStatusView: View {
             sendDraft(up: up, automatic: true)
           })
         if busy { ProgressView("正在翻译…").font(.caption2) }
+        else if draftPreview == draftSnapshot(up: up),
+                let translated = captionBuffer.provisional?.translated, !translated.isEmpty {
+          Text(translated).font(.subheadline).foregroundStyle(Color.indigo)
+            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+        }
         Toggle("同传自动翻译", isOn: $interpreterAutoTranslate).font(.caption2)
         if interpreterAutoTranslate { Text(appleOffline ? "停顿后自动离线翻译。发送可结束输入。" : "停顿后自动翻译，可能产生 API 费用。发送可结束输入。").font(.caption2).foregroundStyle(.secondary) }
         if !draftWarning.isEmpty { Text(draftWarning).font(.caption2).foregroundStyle(.orange) }

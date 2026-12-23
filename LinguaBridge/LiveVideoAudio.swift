@@ -15,19 +15,12 @@ import UniformTypeIdentifiers
 // listed format selectable; native decodability is still validated after
 // import, exactly as before.
 enum MediaFileTypes {
-  private static func types(extensions: [String], conformingTo parent: UTType) -> [UTType] {
-    var seen = Set<String>()
-    return ([parent] + extensions.compactMap { UTType(filenameExtension: $0, conformingTo: parent) })
-      .filter { seen.insert($0.identifier).inserted }
-  }
-  static var audio: [UTType] {
-    types(extensions: ["mp3", "m4a", "wav", "ogg", "opus", "oga", "aac", "flac", "caf", "aiff", "aif", "amr", "m4b"],
-          conformingTo: .audio) + [.data]
-  }
-  static var video: [UTType] {
-    types(extensions: ["mp4", "mov", "m4v", "avi", "mkv", "webm", "mpg", "mpeg", "3gp", "3gpp", "ts", "m2ts", "wmv", "flv"],
-          conformingTo: .movie) + [.audiovisualContent, .data]
-  }
+  // .item makes every file selectable in the system picker. Narrower
+  // type lists (even with .data) greyed real videos out on device;
+  // the existing import validation still rejects a wrong kind with a
+  // clear message after selection.
+  static var audio: [UTType] { [.item] }
+  static var video: [UTType] { [.item] }
   // Cancelling the picker is not an import failure.
   static func isUserCancellation(_ error: Error) -> Bool {
     (error as NSError).code == NSUserCancelledError
@@ -76,6 +69,18 @@ enum MediaFileTypes {
 // is displayed as 请选择 and treated as unselected).
 @MainActor struct MediaEnginePicker: View {
   static let unselectedID = "media-engine-unselected"
+  // One engine choice for the whole 音视频 page (audio, video and the
+  // live-playback sheet share it), so switching kind never flips the
+  // picker between 请选择 and a previously chosen engine.
+  static let sharedKey = "mediaEngineSharedV1"
+  static var migratedSelection: String {
+    let defaults = UserDefaults.standard
+    for key in ["videoEngineV110", "audioEngineV110",
+                "liveVideoAudioEngineV110", "liveStandaloneAudioEngineV110"] {
+      if let value = defaults.string(forKey: key), !isUnselected(value) { return value }
+    }
+    return unselectedID
+  }
   let providers: [Provider]
   @Binding var selection: String
   static func isUnselected(_ selection: String) -> Bool {
@@ -1241,7 +1246,7 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
     _job = StateObject(wrappedValue: LiveVideoAudioJob(kind: kind))
     _fromID = AppStorage(wrappedValue: "it-IT", kind.settingKey("From"))
     _toID = AppStorage(wrappedValue: "zh-CN", kind.settingKey("To"))
-    _engineID = AppStorage(wrappedValue: MediaEnginePicker.unselectedID, kind.settingKey("Engine"))
+    _engineID = AppStorage(wrappedValue: MediaEnginePicker.migratedSelection, MediaEnginePicker.sharedKey)
     _localSpeech = AppStorage(wrappedValue: true, kind.settingKey("LocalSpeech"))
   }
   @State private var consent = false

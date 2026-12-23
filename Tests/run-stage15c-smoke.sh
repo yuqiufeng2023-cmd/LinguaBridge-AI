@@ -102,6 +102,10 @@ checks = {
  'interpreter visible entries kept': 'clearInterpreterScreen()' in a and 'beginEditing(up:' in a,
  'appearance defaults light': '@AppStorage("appearanceV092") private var appearance = "light"' in s and 'AppearanceDefaultPolicy.migrate()' in s,
  'text composing guard wired': 'InterpreterInput(value: source' in s and 'TextComposingGuard.permitsAutomatic(composing: sourceComposing)' in s,
+ 'return key translates': 'onSubmit: { dismissEditor(); submit() }' in s and 'onSubmit: { sendDraft(up: up) }' in s and 'shouldChangeTextIn' in Path('LinguaBridge/ScreenshotTools.swift').read_text(),
+ 'media engine shared': 'mediaEngineSharedV1' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'audioEngineV110' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('engineSelection')[0].split('MediaTranslationModeView')[1],
+ 'media picker item': 'static var video: [UTType] { [.item] }' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
+ 'offline direct session': 'TranslationSession(installedSource:' in Path('LinguaBridge/OfflineTranslation.swift').read_text(),
 }
 for label, ok in checks.items():
     assert ok, label

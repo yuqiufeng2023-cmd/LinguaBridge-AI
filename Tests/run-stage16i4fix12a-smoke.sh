@@ -13,7 +13,7 @@ for file,count in [('LiveCameraScanner',1),('LinguaBridgeApp',2),('ScreenshotToo
  assert sources[file].count('KeyStore.requireAvailableKey(')==count, file
 assert sources['RegionCaptureView'].count('key: KeyStore.availableKey(provider)')>=4
 assert 'guard let key = KeyStore.availableKey(p)' in sources['Live']
-assert 'guard let textKey = useFixedLanguage ? KeyStore.availableKey(textProvider)' in sources['Live']
+assert 'guard let textKey = useFixedLanguage ? (textProvider.isAppleFoundationModels ? "" : KeyStore.availableKey(textProvider))' in sources['Live']
 assert 'guard let effective = isApple ? Optional("") : (entered.isEmpty' in sources['Settings']
 assert sources['Extras'].count('key: KeyStore.availableKey($0)')==2
 print('PASS 10 source integration checks (not native runtime)')

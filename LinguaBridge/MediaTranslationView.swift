@@ -1982,8 +1982,8 @@ enum MediaTranslationInitialMode: Sendable {
   @Binding var importing: Bool
   @Binding var pendingImport: Bool
   let embedded: Bool
-  @AppStorage("audioEngineV110") private var audioEngine = ""
-  @AppStorage("videoEngineV110") private var videoEngine = ""
+  @AppStorage(wrappedValue: MediaEnginePicker.migratedSelection, MediaEnginePicker.sharedKey)
+  private var sharedEngine
   @State private var showPacks = false
   @State private var showLiveAudio = false
   @State private var showHistory = false
@@ -1991,7 +1991,7 @@ enum MediaTranslationInitialMode: Sendable {
   @AppStorage("fontSize") private var fontSize = 23.0
   @State private var consentedEngine: FeatureTranslationEngine?
   private var resolvedEngine: FeatureTranslationEngine? { try? FeatureTranslationEngine.resolve(engineSelection.wrappedValue, providers: store.providers, current: store.current) }
-  private var engineSelection: Binding<String> { video ? $videoEngine : $audioEngine }
+  private var engineSelection: Binding<String> { $sharedEngine }
   @EnvironmentObject private var store: Store
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase

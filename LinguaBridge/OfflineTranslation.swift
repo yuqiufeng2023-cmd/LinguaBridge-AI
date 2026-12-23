@@ -386,6 +386,19 @@ private struct OfflineTranslationJob {
     let clock = ContinuousClock()
     let expires = clock.now.advanced(by: requestTimeout)
     let next = OfflineTranslationJob(text: text, sourceID: from, targetID: to, install: false, deadline: expires)
+    // iOS 26+: translate directly with an installed-language session.
+    // The hidden SwiftUI translationTask host could fail to fire while
+    // typing (busy forever, no result); a ready direct session cannot.
+    // Not-ready pairs fall through to the host, which can prompt for
+    // the language-pack download.
+    if #available(iOS 26.0, *) {
+      let session = TranslationSession(installedSource: next.source, target: next.target)
+      if session.isReady {
+        return try await AppleTranslationCallGate.shared.translate(
+          id: next.id, deadline: expires, isCurrent: { true }
+        ) { try await session.translate(text).targetText }
+      }
+    }
     let value = try await withTaskCancellationHandler(operation: {
       try await withCheckedThrowingContinuation { (reply: CheckedContinuation<String, Error>) in
         if Task.isCancelled { reply.resume(throwing: CancellationError()); return }
