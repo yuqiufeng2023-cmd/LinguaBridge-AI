@@ -1375,6 +1375,115 @@ extension Store {
   }
 }
 
+
+// MARK: - Shared translation page components
+// Display/interaction only; realtime and continuous keep separate speech
+// business logic in LiveView and InterpreterView respectively.
+enum InterpretationMode: Equatable { case realtime, continuous }
+
+struct InterpretationModePicker: View {
+  @Binding var mode: InterpretationMode
+  var disabled = false
+  var onSelect: (InterpretationMode) -> Void = { _ in }
+  var body: some View {
+    HStack(spacing: 12) {
+      ForEach([InterpretationMode.realtime, .continuous], id: \.self) { item in
+        Button {
+          guard mode != item else { return }
+          onSelect(item)
+        } label: {
+          Text(item == .realtime ? "实时同传" : "连续听译")
+            .font(.subheadline.bold())
+            .frame(width: 112, height: 38)
+            .background(mode == item ? Color.indigo.opacity(0.20) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+            .foregroundStyle(mode == item ? Color.indigo : Color.primary)
+        }.buttonStyle(.plain).disabled(disabled)
+      }
+    }.frame(maxWidth: .infinity, alignment: .center)
+  }
+}
+
+struct TranslationCard<Content: View>: View {
+  var height: CGFloat?
+  @ViewBuilder var content: Content
+  var body: some View {
+    content
+      .padding(16)
+      .frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .topLeading)
+      .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 18))
+  }
+}
+
+struct LanguageSelectionBar<Left: View, Right: View>: View {
+  var swapDisabled = false
+  var swapLabel = "互换语言"
+  var onSwap: () -> Void
+  @ViewBuilder var left: Left
+  @ViewBuilder var right: Right
+  var body: some View {
+    HStack(spacing: 8) {
+      left.frame(maxWidth: .infinity)
+      Button(action: onSwap) {
+        Image(systemName: "arrow.left.arrow.right")
+          .font(.system(size: 18, weight: .semibold))
+          .frame(width: 44, height: 44)
+          .contentShape(Rectangle())
+      }.buttonStyle(.plain).foregroundStyle(Color.indigo)
+        .disabled(swapDisabled).accessibilityLabel(swapLabel)
+      right.frame(maxWidth: .infinity)
+    }.padding(.horizontal, 8).padding(.vertical, 4)
+      .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+  }
+}
+
+struct TranslationActionButton: View {
+  let icon: String
+  let label: String
+  var disabled = false
+  var selected = false
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      Image(systemName: icon)
+        .font(.system(size: 25, weight: .medium))
+        .frame(width: 48, height: 48)
+        .background(selected ? Color.indigo.opacity(0.16) : Color.clear, in: Circle())
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(Color.indigo)
+      .disabled(disabled).accessibilityLabel(label)
+  }
+}
+
+struct MicrophoneControlButton: View {
+  let icon: String
+  let title: String
+  let label: String
+  var active = false
+  var warning = false
+  var disabled = false
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      VStack(spacing: 3) {
+        Image(systemName: icon).font(.system(size: 26, weight: .semibold))
+        Text(title).font(.caption2.weight(.semibold)).lineLimit(1)
+      }.foregroundStyle(.white)
+        .frame(width: 72, height: 72)
+        .background(active ? Color.red : (warning ? Color.orange : Color.indigo), in: Circle())
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).disabled(disabled).accessibilityLabel(label)
+  }
+}
+
+struct TranslationStatusView: View {
+  let text: String
+  var body: some View {
+    Text(text).font(.caption).foregroundStyle(.secondary)
+      .lineLimit(2).multilineTextAlignment(.center)
+      .frame(maxWidth: .infinity, alignment: .center)
+  }
+}
+
 @MainActor struct TextTranslationPage: View {
   // Read through the parent state even inside an older asynchronous view closure.
   @Binding private var visible: Bool
@@ -1506,28 +1615,32 @@ extension Store {
     appleOffline = false
   }
   var body: some View {
+    GeometryReader { geo in
     ScrollView {
-      VStack(alignment: .leading, spacing: 12) {
+      // Equal-height cards sized from available height (not a fixed device
+      // height); the page still scrolls for keyboard/long text.
+      let cardHeight = max(190, min(360, (geo.size.height - 215) / 2))
+      VStack(alignment: .leading, spacing: 10) {
         // Translation on top (no page title); 180° flips this card for the
         // person opposite.
-        VStack(alignment: .leading, spacing: 10) {
+        TranslationCard(height: cardHeight) { VStack(alignment: .leading, spacing: 10) {
           Text(target.name + (resultEngine.isEmpty ? "" : " · " + resultEngine)).font(.caption).foregroundStyle(.secondary)
           if !qualityWarning.isEmpty { Text(qualityWarning).font(.caption).foregroundStyle(.orange) }
           if busy {
             if streamPreview.isEmpty {
               ProgressView(progress.isEmpty ? "正在翻译…" : progress).font(.footnote)
-                .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             } else {
               Text("正在生成 · 未确认译文").font(.caption).foregroundStyle(.secondary)
-              Text(streamPreview).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+              ScrollView { Text(streamPreview).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .topLeading) }
             }
           } else {
-            Text(result.isEmpty ? "译文将显示在这里" : result)
+            ScrollView { Text(result.isEmpty ? "译文将显示在这里" : result)
               .font(.title3)
               .foregroundStyle(result.isEmpty ? Color.secondary : Color.primary)
               .textSelection(.enabled)
-              .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+              .frame(maxWidth: .infinity, alignment: .topLeading) }
           }
           if !busy && !progress.isEmpty { Text(progress).font(.caption).foregroundStyle(.orange) }
           HStack(spacing: 22) {
@@ -1544,40 +1657,33 @@ extension Store {
             Button("多模型对比") { openComparison() }.font(.footnote)
               .disabled(busy || result.isEmpty || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || resolvedSource?.id == targetID)
           }.foregroundStyle(Color.indigo)
-        }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
-          .rotationEffect(.degrees(flipResult ? 180 : 0))
+        } }.rotationEffect(.degrees(flipResult ? 180 : 0))
         // Middle, row 1: language choice (source may be automatic).
-        HStack {
+        LanguageSelectionBar(swapDisabled: sourceComposing || resolvedSource == nil || resolvedSource?.id == targetID, onSwap: {
+            guard let actual = resolvedSource, actual.id != targetID else { return }
+            cancel(); speech.stopPlayback()
+            // Swapping direction never clears/replaces the user's original.
+            sourceID = targetID; targetID = actual.id
+            swapAutoSnapshot = snapshot
+            result = ""; resultEngine = ""
+          }, left: {
           Picker("原文语言", selection: $sourceID) {
             Text("自动").tag("auto")
             ForEach(Language.all.filter { $0.id != targetID }) { Text($0.name).tag($0.id) }
-          }.labelsHidden().frame(maxWidth: .infinity)
-          Button {
-            guard let actual = resolvedSource, actual.id != targetID else { return }
-            let previousTranslation = result
-            cancel(); speech.stopPlayback()
-            sourceID = targetID; targetID = actual.id
-            if !previousTranslation.isEmpty { source = previousTranslation; swapAutoSnapshot = snapshot }
-            else { swapAutoSnapshot = nil }
-            result = ""; resultEngine = ""
-          } label: { Image(systemName: "arrow.left.arrow.right").foregroundStyle(.secondary) }
-            .disabled(sourceComposing || resolvedSource == nil || resolvedSource?.id == targetID)
-            .accessibilityLabel("互换语言")
+          }.labelsHidden()
+          }, right: {
           Picker("译文语言", selection: $targetID) {
             ForEach(Language.all.filter { $0.id != sourceID }) { Text($0.name).tag($0.id) }
-          }.labelsHidden().frame(maxWidth: .infinity)
-        }.disabled(busy).padding(.vertical, 8).background(card, in: RoundedRectangle(cornerRadius: 16))
+          }.labelsHidden()
+        }).disabled(busy)
         // Middle, row 2: camera / 180° flip / settings menu, small icons.
-        HStack {
-          Spacer()
-          Button { cancel(); speech.stopPlayback(); dismissEditor(); openCamera() } label: {
-            Image(systemName: "camera").frame(width: 44, height: 36)
-          }.accessibilityLabel("拍照翻译").disabled(busy)
-          Spacer()
-          Button { flipResult.toggle() } label: {
-            Image(systemName: "arrow.trianglehead.clockwise.rotate.90").frame(width: 44, height: 36)
-          }.accessibilityLabel("180 度翻转译文")
-          Spacer()
+        HStack(spacing: 28) {
+          TranslationActionButton(icon: "camera", label: "拍照翻译", disabled: busy) {
+            cancel(); speech.stopPlayback(); dismissEditor(); openCamera()
+          }
+          TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90", label: "180 度翻转译文", selected: flipResult) {
+            flipResult.toggle()
+          }
           Menu {
             Button { showHistory = true } label: { Label("历史记录", systemImage: "clock") }
             Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
@@ -1621,12 +1727,10 @@ extension Store {
             Toggle("输入后自动翻译", isOn: $autoTranslate)
             Toggle("流式文字翻译（实验）", isOn: $streamTranslation).disabled(busy || appleOffline)
           } label: {
-            Image(systemName: "gearshape").frame(width: 44, height: 36)
+            Image(systemName: "gearshape").font(.system(size: 25, weight: .medium)).frame(width: 48, height: 48).contentShape(Rectangle())
           }.accessibilityLabel("设置菜单").disabled(busy)
-          Spacer()
-        }.foregroundStyle(Color.indigo)
-        Text(appleOffline ? "Apple 离线翻译（本页引擎）" : "\(store.current.name) · \(store.current.model.isEmpty ? "请在设置中选择模型" : store.current.model)")
-          .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .center)
+        }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.indigo)
+        TranslationStatusView(text: (appleOffline ? "Apple 离线翻译（本页引擎）" : "\(store.current.name) · \(store.current.model.isEmpty ? "请在设置中选择模型" : store.current.model)") + (autoTranslate ? " · 自动翻译开" : " · 自动翻译关"))
         if appleOffline {
           Text("使用已安装的 Apple 语言包；不使用云端提示词、流式输出或收费 API。未安装请在设置菜单里打开语言包页面。")
             .font(.caption).foregroundStyle(.secondary)
@@ -1635,20 +1739,20 @@ extension Store {
         if autoTranslate { Text(appleOffline ? "停止输入后自动使用 Apple 离线翻译。关闭后可手动翻译。" : "停止输入后自动提交，可能产生 API 费用。关闭后可手动翻译。")
           .font(.caption2).foregroundStyle(.secondary) }
         if streamTranslation && !appleOffline { Text("部分服务不支持流式接口；失败不自动重试。临时译文不会保存或朗读。").font(.caption2).foregroundStyle(.secondary) }
-        // Original below.
-        VStack(alignment: .leading, spacing: 10) {
+        // Original below, same base height/radius/margins as above.
+        TranslationCard(height: cardHeight) { VStack(alignment: .leading, spacing: 10) {
           Text("原文").font(.caption).foregroundStyle(.secondary)
           ZStack(alignment: .topLeading) {
             if editorActive {
               InterpreterInput(value: source, fontSize: 17, label: "输入要翻译的文字") { text, composing in
                 handleSourceChange(text, composing: composing)
-              }.frame(minHeight: 120)
+              }.frame(maxHeight: .infinity)
               if source.isEmpty { Text("输入或粘贴要翻译的文字").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) }
             } else {
               Button { editorActive = true } label: {
                 Text(source.isEmpty ? "输入或粘贴要翻译的文字" : source)
                   .foregroundStyle(source.isEmpty ? Color.secondary : Color.primary)
-                  .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+                  .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                   .padding(.top, 8).padding(.leading, 5)
               }.buttonStyle(.plain).accessibilityLabel("编辑原文")
             }
@@ -1665,8 +1769,9 @@ extension Store {
             if busy { Button("取消") { cancel() }.buttonStyle(.bordered) }
             else { Button("翻译") { submit() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(!canSend) }
           }
-        }.padding(16).background(card, in: RoundedRectangle(cornerRadius: 18))
-      }.padding(16).frame(maxWidth: 850).frame(maxWidth: .infinity)
+        } }
+      }.padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: 850).frame(maxWidth: .infinity)
+    }
     }.background { AppleFeatureTranslationHost(translator: appleTranslator) }.scrollDismissesKeyboard(.interactively)
       .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
       .onChange(of: snapshot) { old, next in
@@ -1891,7 +1996,7 @@ extension Store {
   @State private var sheet: Sheet?
   // Realtime interpreting switches in place on this page (same page as
   // continuous listening), it no longer presents a separate sheet.
-  @State private var realtimeMode = false
+  @State private var mode: InterpretationMode = .continuous
   @State private var photo: PhotosPickerItem?
   @State private var showCamera = false
   @State private var showPhotoPicker = false
@@ -1925,23 +2030,18 @@ extension Store {
     if appleOffline { appleOffline = false }
     if store.active != id { store.active = id }
   }
+  private func selectMode(_ next: InterpretationMode) {
+    guard next != mode else { return }
+    // End the current capture before switching so no recording task or
+    // paid request survives into the other mode. LiveView stops its own
+    // session in onDisappear when leaving realtime.
+    if mode == .continuous { stopContinuous(); speech.stopPlayback() }
+    if next == .continuous { autoSegment = true; flip = true }
+    mode = next
+  }
   var body: some View {
-    if realtimeMode {
-      VStack(spacing: 6) {
-        HStack(spacing: 8) {
-          Text("实时同传").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 7)
-            .background(accent.opacity(0.18), in: Capsule())
-          Button {
-            realtimeMode = false
-            autoSegment = true
-            flip = true
-          } label: {
-            Text("连续听译").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 7)
-              .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-          }.foregroundStyle(Color.primary)
-        }.padding(.top, 6)
-        LiveView(embedded: true).environmentObject(store)
-      }.background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+    if mode == .realtime {
+      LiveView(embedded: true, mode: $mode, onSelectMode: selectMode).environmentObject(store)
     } else {
       continuousBody
     }
@@ -1956,47 +2056,22 @@ extension Store {
         // mode: the 180° button is that mode.
         ZStack(alignment: .bottom) {
           panel(up: false).rotationEffect(.degrees(flip && editingSide != .remote ? 180 : 0))
-          if autoSegment && !typing { mic(up: false, large: false).padding(.bottom, 10) }
+          if !typing { mic(up: false, large: false).padding(.bottom, 10) }
         }.frame(maxHeight: editingSide == .local ? 70 : .infinity).layoutPriority(editingSide == .remote ? 1 : 0)
         if !typing {
-          // Middle: language row, then 180° / realtime / continuous / … .
-          HStack(spacing: 10) {
-            languageMenu($localID, excluding: remote.id)
-            Button {
+          // Middle: language row, action row, then mode row on its own.
+          LanguageSelectionBar(swapDisabled: locked, swapLabel: "互换双方语言", onSwap: {
               speech.stopPlayback()
               let old = localID
               localID = remoteID
               remoteID = old
               captionBuffer.flipDirections()
-            } label: {
-              Image(systemName: "arrow.left.arrow.right").font(.system(size: 16, weight: .bold))
-                .padding(9).background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle()).foregroundColor(accent)
-            }.disabled(locked).accessibilityLabel("互换双方语言")
-            languageMenu($remoteID, excluding: local.id)
-          }
-          HStack(spacing: 8) {
-            Button { flip.toggle() } label: {
-              Image(systemName: "arrow.trianglehead.clockwise.rotate.90").font(.caption.bold())
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(flip ? accent.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            }.disabled(locked).accessibilityLabel("180 度翻转对方屏幕")
-            // Realtime and continuous switch in place on this page.
-            Button {
-              autoSegment = false
-              speech.stopPlayback()
-              realtimeMode = true
-            } label: {
-              Text("实时同传").font(.caption.bold()).padding(.horizontal, 10).padding(.vertical, 7)
-                .background(!autoSegment ? accent.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            }.disabled(locked)
-            Button {
-              if continuous { finishCapture() } else { autoSegment = true; flip = true }
-            } label: {
-              Text(continuous ? (captureClosing ? "正在完成译文" : "停止录音") : "连续听译").font(.caption.bold())
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(continuous ? Color.red : (autoSegment ? accent.opacity(0.18) : Color(uiColor: .secondarySystemGroupedBackground)), in: Capsule())
-                .foregroundStyle(continuous ? Color.white : Color.primary)
-            }.disabled(captureClosing || (!continuous && locked))
+            }, left: { languageMenu($localID, excluding: remote.id) },
+               right: { languageMenu($remoteID, excluding: local.id) })
+          HStack(spacing: 18) {
+            TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90", label: "180 度翻转对方屏幕", selected: flip) { flip.toggle() }
+            TranslationActionButton(icon: "trash", label: "清屏") { clearInterpreterScreen() }
+            TranslationActionButton(icon: "gearshape", label: "设置", disabled: locked) { sheet = .settings }
             Menu {
               Button { sheet = .history } label: { Label("历史记录", systemImage: "clock") }
               Button { sheet = .settings } label: { Label("设置", systemImage: "gearshape") }
@@ -2043,8 +2118,7 @@ extension Store {
                 Text(recognitionTier.explanation)
               } label: { Label("识别精度：\(recognitionTier.label)", systemImage: "slider.horizontal.3") }
               Button {
-                speech.stopPlayback()
-                realtimeMode = true
+                selectMode(.realtime)
               } label: { Label(appleOffline ? "云端实时同传" : "实时同传（云端）", systemImage: "waveform.circle") }
               Button {
                 originalForCompare = bottom
@@ -2062,13 +2136,11 @@ extension Store {
               Button { showCamera = true } label: { Label("拍照翻译", systemImage: "camera") }
               Button { showPhotoPicker = true } label: { Label("相册翻译", systemImage: "photo") }
             } label: {
-              Image(systemName: "ellipsis").font(.caption.bold())
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+              Image(systemName: "ellipsis").font(.system(size: 25, weight: .medium)).frame(width: 48, height: 48).contentShape(Rectangle())
             }.accessibilityLabel("更多功能").disabled(locked)
-            Spacer()
-            if continuous { Text("待译 \(segments.count) 段").font(.caption2).monospacedDigit() }
-          }.foregroundStyle(Color.primary)
+          }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.primary)
+          InterpretationModePicker(mode: $mode, onSelect: selectMode)
+          if continuous { Text(captureClosing ? "正在完成译文" : "连续听译中 · 待译 \(segments.count) 段").font(.caption2).foregroundStyle(.secondary) }
         }
         ZStack(alignment: .bottom) {
           panel(up: true)
@@ -2737,7 +2809,7 @@ extension Store {
     }.padding(typing ? 8 : 13)
       // Reserve room inside the card for the microphone overlaid at its
       // bottom center, so captions are not hidden behind it.
-      .padding(.bottom, editingSide == nil && !editing && (up || autoSegment) ? 54 : 0)
+      .padding(.bottom, editingSide == nil && !editing ? 54 : 0)
       .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
   }
   func submitText(_ text: String, up: Bool, recognizedSpeech: Bool = false) {

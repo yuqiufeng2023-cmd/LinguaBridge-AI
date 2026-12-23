@@ -37,6 +37,22 @@ import Foundation
     let ids = LiveEventIDs(capacity: 2)
     precondition(ids.accept("a") && !ids.accept("a") && ids.accept("b") && ids.accept("c") && ids.accept("a"))
     print("PASS: microphone handoff and bounded event ID de-duplication")
+    // Single-mic realtime state machine: positive and negative cases.
+    precondition(LiveSessionPolicy.state(launching: false, active: false, ready: false, finishing: false, hasError: false) == .idle)
+    precondition(LiveSessionPolicy.state(launching: true, active: false, ready: false, finishing: false, hasError: false) == .connecting)
+    precondition(LiveSessionPolicy.state(launching: false, active: true, ready: false, finishing: false, hasError: false) == .connecting)
+    precondition(LiveSessionPolicy.state(launching: false, active: true, ready: true, finishing: false, hasError: false) == .recording)
+    precondition(LiveSessionPolicy.state(launching: false, active: true, ready: true, finishing: true, hasError: false) == .stopping)
+    precondition(LiveSessionPolicy.state(launching: false, active: false, ready: false, finishing: false, hasError: true) == .error)
+    precondition(LiveSessionPolicy.tapAction(.idle) == .start && LiveSessionPolicy.tapAction(.error) == .start)
+    precondition(LiveSessionPolicy.tapAction(.connecting) == .stop && LiveSessionPolicy.tapAction(.recording) == .stop)
+    precondition(LiveSessionPolicy.tapAction(.stopping) == .ignore)
+    // Embedded realtime always automatic pair; legacy/manual stays opt-in.
+    precondition(LiveSessionPolicy.usesAutomaticPair(embedded: true, fixedLanguage: false, automaticPair: false))
+    precondition(LiveSessionPolicy.usesAutomaticPair(embedded: false, fixedLanguage: true, automaticPair: true))
+    precondition(!LiveSessionPolicy.usesAutomaticPair(embedded: false, fixedLanguage: true, automaticPair: false))
+    precondition(!LiveSessionPolicy.usesAutomaticPair(embedded: false, fixedLanguage: false, automaticPair: true))
+    print("PASS: single-mic session states and automatic-pair routing")
     let o = LiveBackend.openAI
     let g = LiveBackend.gemini
     func candidate(_ base: String, _ mode: Provider.Mode) -> Provider {

@@ -2444,6 +2444,12 @@ private final class LiveViewLifetime: ObservableObject {
   // Embedded in the interpreter page: no own title/close button, the
   // parent page owns the realtime/continuous switch.
   var embedded = false
+  @Binding var mode: InterpretationMode
+  var onSelectMode: (InterpretationMode) -> Void = { _ in }
+  init(embedded: Bool = false, mode: Binding<InterpretationMode> = .constant(.realtime),
+       onSelectMode: @escaping (InterpretationMode) -> Void = { _ in }) {
+    self.embedded = embedded; self._mode = mode; self.onSelectMode = onSelectMode
+  }
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @Environment(\.scenePhase) var phase
@@ -2526,11 +2532,19 @@ private final class LiveViewLifetime: ObservableObject {
   @State private var typingBusy = false
   private enum Side: Equatable { case local, remote }
 
-  private var effectiveBackend: LiveBackend { fixedLanguage ? .openAI : backend }
+  private var sessionFixedLanguage: Bool { embedded || fixedLanguage }
+  private var sessionAutomaticPair: Bool {
+    LiveSessionPolicy.usesAutomaticPair(embedded: embedded, fixedLanguage: fixedLanguage, automaticPair: automaticPair)
+  }
+  private var sessionState: LiveSessionState {
+    LiveSessionPolicy.state(launching: launching, active: live.active, ready: live.ready,
+      finishing: live.finishing, hasError: !error.isEmpty)
+  }
+  private var effectiveBackend: LiveBackend { sessionFixedLanguage ? .openAI : backend }
   var candidates: [Provider] {
     store.providers.filter { effectiveBackend.acceptsCredentialProvider($0) }
   }
-  var model: String { fixedLanguage ? LockedTranscriptionProtocol.model : (backend == .openAI ? openAIModel : geminiModel) }
+  var model: String { sessionFixedLanguage ? LockedTranscriptionProtocol.model : (backend == .openAI ? openAIModel : geminiModel) }
   private var canStart: Bool {
     candidates.contains(where: { $0.id == selected }) && !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
@@ -2604,8 +2618,8 @@ private final class LiveViewLifetime: ObservableObject {
       showConfig = true; return
     }
     guard let key = KeyStore.availableKey(p) else { error = "无法安全读取实时服务密钥，请检查钥匙串及配置恢复状态。"; return }
-    let selectedBackend = effectiveBackend, selectedModel = model, useFixedLanguage = fixedLanguage
-    let useAutomatic = useFixedLanguage && automaticPair
+    let selectedBackend = effectiveBackend, selectedModel = model, useFixedLanguage = sessionFixedLanguage
+    let useAutomatic = sessionAutomaticPair
     let selectedPlayback = !useFixedLanguage && playback
     let prompt = custom, reconnect = !useFixedLanguage && autoReconnect
     let textProvider = store.current
@@ -2723,7 +2737,18 @@ private final class LiveViewLifetime: ObservableObject {
       if editing == (localSide ? .local : .remote) { sendDraft(up: localSide) }
       return
     }
-    guard !launching, !typingBusy else { return }
+    guard !typingBusy else { return }
+    if embedded {
+      // One microphone owns the whole bidirectional session. State policy
+      // makes connecting/stopping taps safe: no second capture or socket.
+      switch LiveSessionPolicy.tapAction(sessionState) {
+      case .start: error = ""; reverseAfterFinish = nil; startSession(up: true)
+      case .stop: reverseAfterFinish = nil; live.finish()
+      case .ignore: break
+      }
+      return
+    }
+    guard !launching else { return }
     if live.active && !live.ready && pendingAudioUp != nil {
       reverseAfterFinish = nil; live.finish(); return
     }
@@ -2740,7 +2765,7 @@ private final class LiveViewLifetime: ObservableObject {
       startSession(up: side)
     case .finish: live.finish()
     case .queue(let side):
-      if !fixedLanguage {
+      if !sessionFixedLanguage {
         do { try effectiveBackend.validateTarget(locale: to(side).id, model: model) }
         catch { self.error = error.localizedDescription; return }
       }
@@ -2908,7 +2933,7 @@ private final class LiveViewLifetime: ObservableObject {
     let isOtherSideEditing = editing != nil && !isEditing
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 4) {
-        languagePicker(localSide: localSide)
+        if embedded { Text(lang.name).font(.headline) } else { languagePicker(localSide: localSide) }
         Text(isEditing ? (lang.id.hasPrefix("it") ? "Testo" : "输入") : (autoDisplay ? (lang.id.hasPrefix("it") ? "Sottotitoli" : "双向字幕") : (lang.id.hasPrefix("it") ? (isSource ? "Originale" : "Traduzione") : (isSource ? "原文" : "译文"))))
           .font(.caption).foregroundStyle(.secondary)
         Spacer(minLength: 0)
@@ -2990,17 +3015,15 @@ private final class LiveViewLifetime: ObservableObject {
           beginEditing(localSide)
         }
         Spacer()
-        Button { mic(localSide) } label: {
-          VStack(spacing: 3) {
-            Image(systemName: micIcon).font(.system(size: 26, weight: .semibold))
-            Text(visibleMicTitle).font(.caption2.weight(.semibold)).lineLimit(1)
-          }.foregroundStyle(.white)
-            .frame(width: 72, height: 72)
-            .background(isRecording ? Color.red : (isQueued || isConnecting ? Color.orange : Color.indigo), in: Circle())
-            .contentShape(Rectangle())
-        }.buttonStyle(.plain).disabled(launching || typingBusy || (resultAutomatic && live.finishing && !isEditing) || isOtherSideEditing ||
-          (isEditing && (draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
-          .accessibilityLabel("\(lang.name) · \(visibleMicTitle)")
+        if !embedded || localSide {
+          MicrophoneControlButton(icon: micIcon, title: visibleMicTitle,
+            label: "\(lang.name) · \(visibleMicTitle)",
+            active: isRecording, warning: isQueued || isConnecting,
+            disabled: typingBusy || (embedded && sessionState == .stopping && !isEditing) || isOtherSideEditing ||
+              (isEditing && (draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))) {
+            mic(localSide)
+          }
+        }
         Spacer()
         // Equal spacer keeps the microphone in the center.
         Color.clear.frame(width: 44, height: 44)
@@ -3015,6 +3038,7 @@ private final class LiveViewLifetime: ObservableObject {
     NavigationStack {
       Form {
         Section("实时接口") {
+          if embedded { Text("实时同传固定使用自动双向识别：中文自动译意大利语，意大利语自动译中文，无需手动切换方向。").font(.caption).foregroundStyle(.secondary) }
           Picker("语音模式", selection: $fixedLanguage) {
             Text("指定语种 · 原文优先（推荐）").tag(true)
             Text("旧版实时音频翻译（自动识别）").tag(false)
@@ -3113,12 +3137,17 @@ private final class LiveViewLifetime: ObservableObject {
       VStack(spacing: 8) {
         if editing == .local { compactTranslation(localSide: false) }
         else { panel(localSide: false) }
-        HStack(spacing: 10) {
-          control("arrow.left.arrow.right", "互换双方语言", caption: "互换", disabled: !canChangeLanguages) { swapLanguages() }
-          control("arrow.clockwise", flip ? "对方屏幕180度，点击恢复0度" : "对方屏幕0度，点击旋转180度", caption: flip ? "180°" : "0°", disabled: editing != nil) { flip.toggle() }
-          control("trash", "清除当前屏幕字幕", caption: "清屏") { clearScreen() }
-          control("gearshape", "实时同传设置", caption: "设置", disabled: activeOrLaunching || typingBusy || editing != nil) { showConfig = true }
-        }
+        LanguageSelectionBar(swapDisabled: !canChangeLanguages, swapLabel: "互换双方语言", onSwap: { swapLanguages() },
+          left: { languagePicker(localSide: true) }, right: { languagePicker(localSide: false) })
+        HStack(spacing: 18) {
+          TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90",
+            label: flip ? "对方屏幕180度，点击恢复0度" : "对方屏幕0度，点击旋转180度",
+            disabled: editing != nil, selected: flip) { flip.toggle() }
+          TranslationActionButton(icon: "trash", label: "清除当前屏幕字幕") { clearScreen() }
+          TranslationActionButton(icon: "gearshape", label: "实时同传设置",
+            disabled: activeOrLaunching || typingBusy || editing != nil) { showConfig = true }
+        }.frame(maxWidth: .infinity, alignment: .center)
+        if embedded { InterpretationModePicker(mode: $mode, onSelect: onSelectMode) }
         if editing == .remote { compactTranslation(localSide: true) }
         else { panel(localSide: true) }
         if editing == nil {
@@ -3129,7 +3158,7 @@ private final class LiveViewLifetime: ObservableObject {
           }
           HStack(spacing: 5) {
             Circle().fill(live.active ? (live.ready && !live.finishing ? Color.green : Color.orange) : Color.secondary).frame(width: 7, height: 7)
-            Text(reverseAfterFinish != nil ? (live.capturingNextTurn ? "旧方向翻译中 · 新方向本地收音" : "正在收尾，尚未切换收音") : (typingBusy ? "正在翻译文字…" : (live.active ? live.displayStatus : (typedMode ? "文字翻译" : live.displayStatus))))
+            Text(embedded && sessionState == .stopping ? "正在停止 · 保留尾音处理" : (embedded && sessionState == .connecting ? "正在连接…" : (reverseAfterFinish != nil ? (live.capturingNextTurn ? "旧方向翻译中 · 新方向本地收音" : "正在收尾，尚未切换收音") : (typingBusy ? "正在翻译文字…" : (live.active ? live.displayStatus : (typedMode ? "文字翻译" : live.displayStatus))))))
               .lineLimit(2)
             Spacer(minLength: 2)
             Text("\(from(live.active ? activeAudioUp : preferredUp).name) → \(to(live.active ? activeAudioUp : preferredUp).name)")
@@ -3162,7 +3191,7 @@ private final class LiveViewLifetime: ObservableObject {
           HStack {
             Text(!typedMode && !resultModel.isEmpty && (activeOrLaunching || !live.visibleSource.isEmpty || !live.visibleTarget.isEmpty)
               ? (resultFixedLanguage ? "指定语种 · " + resultModel : resultModel)
-              : (fixedLanguage ? "指定语种 · \(model)" : "\(backend == .openAI ? "OpenAI" : "Gemini") · \(model)"))
+              : (sessionFixedLanguage ? "自动双向 · \(model)" : "\(backend == .openAI ? "OpenAI" : "Gemini") · \(model)"))
               .lineLimit(1).font(.caption2).foregroundStyle(.secondary)
             Spacer()
             if live.active {

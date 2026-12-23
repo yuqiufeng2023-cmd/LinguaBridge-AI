@@ -500,6 +500,35 @@ final class LiveEventIDs {
 }
 
 enum LiveMicAction: Equatable { case start(Bool), finish, queue(Bool), cancelQueue }
+
+// Single-microphone realtime session state. The view derives this from the
+// controller's published flags; tap policy is pure so duplicate taps can
+// never launch a second capture/socket while connecting or stopping.
+enum LiveSessionState: Equatable { case idle, connecting, recording, stopping, error }
+enum LiveSessionTapAction: Equatable { case start, stop, ignore }
+enum LiveSessionPolicy {
+  static func state(launching: Bool, active: Bool, ready: Bool, finishing: Bool, hasError: Bool) -> LiveSessionState {
+    if finishing { return .stopping }
+    if launching || (active && !ready) { return .connecting }
+    if active { return .recording }
+    return hasError ? .error : .idle
+  }
+  static func tapAction(_ state: LiveSessionState) -> LiveSessionTapAction {
+    switch state {
+    case .idle, .error: return .start
+    case .connecting, .recording: return .stop
+    case .stopping: return .ignore
+    }
+  }
+  // Embedded realtime always uses the locked-transcription pair route:
+  // both expected languages are sent to the transcription service and each
+  // finalized segment is routed by detected language. The legacy native
+  // realtime route has a single fixed target language, so it cannot honor
+  // bidirectional auto-detection and is not used for this page.
+  static func usesAutomaticPair(embedded: Bool, fixedLanguage: Bool, automaticPair: Bool) -> Bool {
+    embedded || (fixedLanguage && automaticPair)
+  }
+}
 enum LiveMicPolicy {
   static func action(active: Bool, finishing: Bool, current: Bool, pending: Bool?, tapped: Bool) -> LiveMicAction {
     if !active { return .start(tapped) }
