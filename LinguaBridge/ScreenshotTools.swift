@@ -498,7 +498,8 @@ enum PhotoLanguagePolicy {
           }
         }.padding(.horizontal, 24).padding(.vertical, 10)
   }
-  @ViewBuilder private var photoContent: some View {
+  private var photoContent: some View { AnyView(photoContentInner) }
+  @ViewBuilder private var photoContentInner: some View {
       VStack(spacing: 0) {
         ZStack {
           Color.black.opacity(0.04)
