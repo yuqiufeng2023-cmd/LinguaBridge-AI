@@ -498,8 +498,7 @@ enum PhotoLanguagePolicy {
           }
         }.padding(.horizontal, 24).padding(.vertical, 10)
   }
-  var body: some View {
-    NavigationStack {
+  @ViewBuilder private var photoContent: some View {
       VStack(spacing: 0) {
         ZStack {
           Color.black.opacity(0.04)
@@ -536,6 +535,10 @@ enum PhotoLanguagePolicy {
           }.padding(.horizontal).padding(.vertical, 8)
         }
         photoBottomBar
+  }
+  var body: some View {
+    NavigationStack {
+      photoContent
       }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .fullScreenCover(isPresented: $showLiveCamera) {
