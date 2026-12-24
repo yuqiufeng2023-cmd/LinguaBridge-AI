@@ -536,11 +536,13 @@ enum PhotoLanguagePolicy {
           }.padding(.horizontal).padding(.vertical, 8)
         }
         photoBottomBar
+      }
   }
-  var body: some View {
+  var body: some View { AnyView(screenshotBody) }
+  @ViewBuilder private var screenshotBody: some View {
     NavigationStack {
       photoContent
-      }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
+    }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .fullScreenCover(isPresented: $showLiveCamera) {
           LiveCameraScanner(from: from, to: to, provider: photoProvider, localFirst: photoLocalFirst) { text in
@@ -700,7 +702,6 @@ enum PhotoLanguagePolicy {
         Text(error)
       }
     }
-  }
   // OCR sets the token while busy is still true; the attempt must also
   // run when busy clears, otherwise album/camera imports never translate.
   private func attemptAutoTranslate() {
@@ -1258,7 +1259,8 @@ struct ShortcutGuideView: View {
   let translations: [Int: String]
   @State private var renderedPNG: Data?
   @State private var renderFinished = false
-  var body: some View {
+  var body: some View { AnyView(screenshotBody) }
+  @ViewBuilder private var screenshotBody: some View {
     NavigationStack {
       VStack {
         ZoomedScreenshotCanvas(image: image, lines: lines, translations: translations).padding()
@@ -1330,7 +1332,8 @@ struct ExportedScreenshot: Transferable {
   let lines: [PositionedLine]
   let translations: [Int: String]
   @State private var overlay = true
-  var body: some View {
+  var body: some View { AnyView(screenshotBody) }
+  @ViewBuilder private var screenshotBody: some View {
     NavigationStack {
       VStack {
         if !translations.isEmpty { Toggle("显示译文", isOn: $overlay).padding(.horizontal) }
