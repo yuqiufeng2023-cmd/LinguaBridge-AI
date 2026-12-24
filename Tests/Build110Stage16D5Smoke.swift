@@ -3,7 +3,7 @@ extension LiveController {
   @MainActor static func smokeInterruptions() async throws {
     var checks = 0
     func check(_ condition: @autoclosure () -> Bool, _ label: String) {
-      precondition(condition(), label); checks += 1
+      if !condition() { print("FAIL", label); Foundation.exit(1) }; checks += 1
     }
     let zh = Language(id: "zh-CN", name: "中文", english: "Chinese")
     let it = Language(id: "it-IT", name: "Italiano", english: "Italian")
