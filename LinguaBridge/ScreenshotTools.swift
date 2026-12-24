@@ -460,6 +460,44 @@ enum PhotoLanguagePolicy {
     autoDirection = false
     up = currentTo.id == local.id
   }
+  @ViewBuilder private var photoBottomBar: some View {
+        // Photo page bottom row only: album / shutter / live / original-
+        // translation toggle. Everything else lives in the top-right menu.
+        HStack(alignment: .center, spacing: 28) {
+          PhotosPicker(selection: $photo, matching: .images) {
+            VStack(spacing: 4) {
+              Image(systemName: "photo.on.rectangle").font(.title2)
+              Text("相册").font(.caption)
+            }
+          }.disabled(busy).accessibilityLabel("相册")
+          Spacer()
+          Button { showCamera = true } label: {
+            VStack(spacing: 4) {
+              ZStack {
+                Circle().strokeBorder(Color.primary, lineWidth: 3).frame(width: 64, height: 64)
+                Circle().fill(Color.primary).frame(width: 52, height: 52)
+              }
+              Text("快门").font(.caption)
+            }
+          }.disabled(busy).accessibilityLabel("拍照")
+          Spacer()
+          HStack(spacing: 18) {
+            Button { showLiveCamera = true } label: {
+              VStack(spacing: 4) {
+                Image(systemName: "viewfinder").font(.title3)
+                Text("实时").font(.caption2)
+              }
+            }.disabled(busy).accessibilityLabel("实时相机")
+            Button { showOverlay.toggle() } label: {
+              VStack(spacing: 4) {
+                Image(systemName: showOverlay ? "character.bubble.fill" : "character.bubble").font(.title3)
+                Text(showOverlay ? "译文" : "原文").font(.caption2)
+              }
+            }.disabled(busy || translations.isEmpty)
+              .accessibilityLabel("切换原文译文显示，当前显示\(showOverlay ? "译文" : "原文")")
+          }
+        }.padding(.horizontal, 24).padding(.vertical, 10)
+  }
   var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
@@ -497,42 +535,7 @@ enum PhotoLanguagePolicy {
             }.accessibilityLabel("复制译文")
           }.padding(.horizontal).padding(.vertical, 8)
         }
-        // Photo page bottom row only: album / shutter / live / original-
-        // translation toggle. Everything else lives in the top-right menu.
-        HStack(alignment: .center, spacing: 28) {
-          PhotosPicker(selection: $photo, matching: .images) {
-            VStack(spacing: 4) {
-              Image(systemName: "photo.on.rectangle").font(.title2)
-              Text("相册").font(.caption)
-            }
-          }.disabled(busy).accessibilityLabel("相册")
-          Spacer()
-          Button { showCamera = true } label: {
-            VStack(spacing: 4) {
-              ZStack {
-                Circle().strokeBorder(Color.primary, lineWidth: 3).frame(width: 64, height: 64)
-                Circle().fill(Color.primary).frame(width: 52, height: 52)
-              }
-              Text("快门").font(.caption)
-            }
-          }.disabled(busy).accessibilityLabel("拍照")
-          Spacer()
-          HStack(spacing: 18) {
-            Button { showLiveCamera = true } label: {
-              VStack(spacing: 4) {
-                Image(systemName: "viewfinder").font(.title3)
-                Text("实时").font(.caption2)
-              }
-            }.disabled(busy).accessibilityLabel("实时相机")
-            Button { showOverlay.toggle() } label: {
-              VStack(spacing: 4) {
-                Image(systemName: showOverlay ? "character.bubble.fill" : "character.bubble").font(.title3)
-                Text(showOverlay ? "译文" : "原文").font(.caption2)
-              }
-            }.disabled(busy || translations.isEmpty)
-              .accessibilityLabel("切换原文译文显示，当前显示\(showOverlay ? "译文" : "原文")")
-          }
-        }.padding(.horizontal, 24).padding(.vertical, 10)
+        photoBottomBar
       }.navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .background { AppleFeatureTranslationHost(translator: appleTranslator) }
         .fullScreenCover(isPresented: $showLiveCamera) {
