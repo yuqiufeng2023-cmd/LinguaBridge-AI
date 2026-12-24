@@ -9,7 +9,11 @@ workflows:
     scripts:
       - name: Build unsigned IPA
         script: |
-          bash Scripts/build-ios.sh "$CM_BUILD_DIR/build-output"
+          if ! bash Scripts/build-ios.sh "$CM_BUILD_DIR/build-output"; then
+            echo "===== SWIFT ERRORS ====="
+            grep -h -E "error:|fatal error" build-output/*.log | head -n 100 || true
+            exit 1
+          fi
     artifacts:
       - build-output/*.ipa
       - build-output/*.app.zip
