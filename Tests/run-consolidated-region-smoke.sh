@@ -45,7 +45,7 @@ assert 'lockWait: 1.0' in handler
 assert 'priorChannel.publishTerminal(for: priorSession' in handler
 assert handler.index('endSession()',handler.index('private func terminateSession')) < handler.index('priorChannel.publishTerminal')
 assert view.count('channel.arm(config, requireAbsent: true)')==2
-assert '返回屏幕翻译页仍可使用截图区域翻译或本机视频区域翻译' in view
+assert '返回屏幕翻译页仍可使用截图区域翻译' in view
 assert all('RegionCaptureChannel.sharedContainer' in src for src in (handler,view))
 channel=Path('LinguaBridge/RegionCaptureChannel.swift').read_text()
 assert 'while lifecycleOrder.first != ticket { admission.wait() }' in channel

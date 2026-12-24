@@ -70,10 +70,10 @@ checks = {
  # Photo is now a sheet inside the region tab (selection 1), opened via
  # the showRegionPhoto signal; manual inbox delivery still waits out the
  # root screen-translation modal (checks below).
- 'photo tab excludes root screen modal': 'RegionTranslationTabView(local: local, remote: remote, showPhoto: $showRegionPhoto)' in s and '.sheet(isPresented: $showPhoto)' in s and 'ScreenshotView(local: local, remote: remote, visible: .constant(true))' in s,
+ 'photo tab excludes root screen modal': 'RegionTranslationTabView(local: local, remote: remote, showPhoto: $showRegionPhoto)' in s and '.fullScreenCover(isPresented: $showRegionPhoto)' in s and 'Label("拍照翻译", systemImage: "camera.fill")' not in s and 'ScreenshotView(local: local, remote: remote, visible: .constant(true))' in s,
  'interpreter tab excludes root screen modal': 'selection == 2 && !showScreenTranslation' in s,
  'manual inbox not selected during root modal': 'else if !showScreenTranslation && ScreenshotInbox.hasImage' in s,
- 'manual inbox recovered on dismiss': 'onDismiss: {\n        if ScreenshotInbox.hasImage { selection = 1; showRegionPhoto = true }' in s,
+ 'manual inbox recovered on dismiss': 'onDismiss: {\n        if ScreenshotInbox.hasImage { showRegionPhoto = true }' in s,
  'interpreter explicit visibility shutdown': '.onChange(of: visible) { _, available in\n        if available { applyPageEngine(); if autoSegment { flip = true } } else { leaveInterpreter() }\n      }' in a,
  'interpreter disappear shutdown': '.onDisappear { leaveInterpreter() }' in a,
  'interpreter visible draft preserved': 'if !continuous && speech.recording' in a and 'preserveDraft(); stopContinuous(); speech.stopPlayback()' in a,
@@ -106,7 +106,7 @@ checks = {
  'media engine shared': 'mediaEngineSharedV1' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'audioEngineV110' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('engineSelection')[0].split('MediaTranslationModeView')[1],
  'media picker item': '[.item, .data, .movie, .content]' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'asCopy: true' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
  'picker present retry': 'isBeingDismissed' in Path('LinguaBridge/LiveVideoAudio.swift').read_text() and 'attempt < 6' in Path('LinguaBridge/LiveVideoAudio.swift').read_text(),
- 'resumable does not block picker': 'job.resumable != nil' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('entryButton')[1].split('pickFile')[0] and 'if job.resumable != nil { job.abandonResumable() }' in Path('LinguaBridge/MediaTranslationView.swift').read_text(),
+ 'resumable does not block picker': 'job.resumable != nil' not in Path('LinguaBridge/MediaTranslationView.swift').read_text().split('entryButton')[1].split('pickFile')[0] and 'abandonCurrentForNewFile()' in Path('LinguaBridge/MediaTranslationView.swift').read_text() and 'abandonResumable' in Path('LinguaBridge/MediaTranslationView.swift').read_text(),
  'keychain group fallback': 'errSecMissingEntitlement' in Path('LinguaBridge/API.swift').read_text() and 'pinnedGroupUsable = false' in Path('LinguaBridge/API.swift').read_text(),
  'offline direct session': 'TranslationSession(installedSource:' in Path('LinguaBridge/OfflineTranslation.swift').read_text(),
 }

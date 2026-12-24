@@ -48,6 +48,10 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @Binding var fontSize: Double
+  // 苹果翻译 (Apple offline) selection, shared with the text page: the
+  // language-pack download lives inside 翻译引擎 under this choice.
+  @AppStorage("textAppleOfflineV110") private var appleOffline = false
+  @AppStorage("textPageEngineV1") private var textPageEngineID = ""
   var embedded = false
   init(fontSize: Binding<Double>, embedded: Bool = false) {
     _fontSize = fontSize
@@ -143,18 +147,18 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   // title, everything else lives on subpages. The engine row shows only
   // the current engine; tapping it manages keys/accounts.
   private func settingsRow(icon: String, color: Color, title: String, subtitle: String = "") -> some View {
-    HStack(spacing: 14) {
-      Image(systemName: icon).font(.title2).foregroundStyle(.white)
-        .frame(width: 44, height: 44)
-        .background(color, in: RoundedRectangle(cornerRadius: 11))
-      VStack(alignment: .leading, spacing: 2) {
-        Text(title).font(.title3).fontWeight(.semibold).foregroundStyle(.primary)
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.body).foregroundStyle(.white)
+        .frame(width: 34, height: 34)
+        .background(color, in: RoundedRectangle(cornerRadius: 9))
+      VStack(alignment: .leading, spacing: 1) {
+        Text(title).font(.body).fontWeight(.semibold).foregroundStyle(.primary)
         if !subtitle.isEmpty {
-          Text(subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+          Text(subtitle).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
         }
       }
       Spacer()
-    }.padding(.vertical, 4)
+    }.padding(.vertical, 2)
   }
   private var appearanceLabel: String {
     appearance == "dark" ? "黑暗" : (appearance == "system" ? "跟随系统" : "白天")
@@ -164,7 +168,8 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
       Section {
         NavigationLink { engineManagePage } label: {
           settingsRow(icon: "cpu", color: .indigo, title: "翻译引擎",
-                      subtitle: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
+                      subtitle: appleOffline ? "苹果翻译（离线语言包）"
+                        : "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
         }
         Button { showHistory = true } label: {
           settingsRow(icon: "clock.arrow.circlepath", color: .orange, title: "历史记录")
@@ -176,9 +181,6 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
         }
         NavigationLink { appearancePage } label: {
           settingsRow(icon: "circle.lefthalf.filled", color: .gray, title: "外观", subtitle: appearanceLabel)
-        }
-        Button { showOfflinePacks = true } label: {
-          settingsRow(icon: "arrow.down.circle.fill", color: .green, title: "离线语言包", subtitle: "下载后无网也能翻译")
         }
         NavigationLink { browserPluginPage } label: {
           settingsRow(icon: "safari.fill", color: .blue, title: "浏览器插件", subtitle: "尚未开放，插件后做")
@@ -222,12 +224,12 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   }
   private func appearanceOption(value: String, title: String, icon: String) -> some View {
     Button { appearance = value } label: {
-      HStack(spacing: 14) {
-        Image(systemName: icon).font(.title2).frame(width: 36)
-        Text(title).font(.title3).foregroundStyle(.primary)
+      HStack(spacing: 12) {
+        Image(systemName: icon).font(.body).frame(width: 28)
+        Text(title).font(.body).foregroundStyle(.primary)
         Spacer()
-        if appearance == value { Image(systemName: "checkmark").font(.title3).foregroundStyle(.blue) }
-      }.padding(.vertical, 4)
+        if appearance == value { Image(systemName: "checkmark").font(.body).foregroundStyle(.blue) }
+      }.padding(.vertical, 2)
     }
   }
   private var appearancePage: some View {
@@ -237,16 +239,18 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
         appearanceOption(value: "dark", title: "黑暗", icon: "moon.fill")
         appearanceOption(value: "system", title: "跟随系统", icon: "circle.lefthalf.filled")
       }
-      Section("文字大小") {
-        Text("文字大小：\(Int(SafeNumericPreference.font(fontSize)))").font(.title3)
+      Section("同传字号") {
+        Text("同传 / 连续听译原文与译文字号：\(Int(SafeNumericPreference.font(fontSize)))").font(.body)
         Slider(value: $fontSize.boundedPreference(in: 16...40, fallback: 23), in: 16...40, step: 1)
+        Text("只影响同传与连续听译页面的原文、译文字号，不改变其他页面文字。")
+          .font(.footnote).foregroundStyle(.secondary)
       }
     }.navigationTitle("外观").navigationBarTitleDisplayMode(.inline)
   }
   private var browserPluginPage: some View {
     Form {
       Section {
-        Label("浏览器插件尚未开放", systemImage: "safari").font(.title3)
+        Label("浏览器插件尚未开放", systemImage: "safari").font(.body)
         Text("插件后面再做，这里先留设置入口。做好后可在这里和网页里共用同一份设置：网页按钮点按马上翻译、长按进设置；有字幕轨的视频可显示双语字幕。无字幕、只有声音的视频不走插件，下载后放进 App 的音视频翻译里看。")
           .font(.subheadline).foregroundStyle(.secondary)
       }
@@ -317,13 +321,36 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
       if store.providers.contains(where: { $0.isOfficialDeepSeekChat }) {
         Text("官方 DeepSeek 的旧模型别名会迁移为 deepseek-flash。Pro 等未退役的模型保持原样；请核对模型与费用。").font(.caption).foregroundStyle(.secondary)
       }
+      // 苹果翻译: selecting it is the only route to the language-pack
+      // download (no standalone 离线语言包 entry on the settings home).
+      HStack {
+        Button {
+          textPageEngineID = "apple"; appleOffline = true
+        } label: {
+          HStack {
+            Image(systemName: appleOffline ? "checkmark.circle.fill" : "circle")
+              .foregroundColor(.blue)
+            VStack(alignment: .leading) {
+              Text("苹果翻译").foregroundColor(.primary)
+              Text("离线语言包 · 无需 API Key").font(.caption).foregroundColor(.secondary)
+            }
+          }
+        }.buttonStyle(.borderless)
+        Spacer()
+        if appleOffline {
+          Button { showOfflinePacks = true } label: {
+            Label("下载语言包", systemImage: "arrow.down.circle.fill")
+          }.buttonStyle(.borderless)
+        }
+      }
       ForEach(store.providers) { p in
         HStack {
           Button {
             store.active = p.id
+            textPageEngineID = p.id.uuidString; appleOffline = false
           } label: {
             HStack {
-              Image(systemName: store.current.id == p.id ? "checkmark.circle.fill" : "circle")
+              Image(systemName: !appleOffline && store.current.id == p.id ? "checkmark.circle.fill" : "circle")
                 .foregroundColor(.blue)
               VStack(alignment: .leading) {
                 Text(p.name).foregroundColor(.primary)

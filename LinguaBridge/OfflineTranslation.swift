@@ -105,136 +105,133 @@ private enum ApplePackState: Sendable { case installed, supported, unsupported, 
   }
 }
 
-// Explicit offline selection. An unavailable language pack never falls back to a cloud API.
+// Apple language-pack download list. No original-text / paste / test
+// area: pick a source language, then select a pack from the list and
+// download it. An unavailable pack never falls back to a cloud API.
+// `initial` is kept for call-site compatibility and ignored.
 @MainActor struct OfflineTranslationView: View {
   @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var phase
-  @EnvironmentObject private var store: Store
-  @StateObject private var speech = SpeechController()
-  @State private var input: String
   @State private var fromID: String
-  @State private var toID: String
-  @State private var output = ""
+  @State private var selectedTargetID: String
+  @State private var statuses: [String: ApplePackState] = [:]
   @State private var message = ""
-  @State private var packStatus = ""
   @State private var job: OfflineTranslationJob?
   init(initial: String, fromID: String, toID: String) {
-    _input = State(initialValue: initial)
+    _ = initial
     let target = Language.all.contains { $0.id == toID } ? toID : "zh-CN"
     let source = Language.all.contains { $0.id == fromID && $0.id != target } ? fromID : (target == "zh-CN" ? "it-IT" : "zh-CN")
-    _fromID = State(initialValue: source); _toID = State(initialValue: target)
+    _fromID = State(initialValue: source)
+    _selectedTargetID = State(initialValue: target)
   }
-  private var from: Language { Language.all.first { $0.id == fromID } ?? Language.all[0] }
-  private var to: Language { Language.all.first { $0.id == toID } ?? Language.all[1] }
-  private var availabilityCheck: OfflineAvailabilityCheck {
-    .init(source: fromID, target: toID, active: phase == .active, busy: job != nil)
-  }
+  private var from: Language { Language.all.first { $0.id == fromID } ?? Language.all[1] }
+  private var targets: [Language] { Language.all.filter { $0.id != fromID } }
   var body: some View {
     NavigationStack {
-      Form {
-        Section("离线语言包") {
-          Picker("原文", selection: $fromID) {
-            ForEach(Language.all.filter { $0.id != toID }) { Text($0.name).tag($0.id) }
+      List {
+        Section {
+          Picker("原文语言", selection: $fromID) {
+            ForEach(Language.all) { Text($0.name).tag($0.id) }
           }.disabled(job != nil)
-          Picker("译文", selection: $toID) {
-            ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) }
-          }.disabled(job != nil)
-          Button("下载或检查语言包") { begin(install: true) }.disabled(job != nil)
-          if !packStatus.isEmpty { Text(packStatus).font(.caption).foregroundStyle(.secondary) }
-          Text("初次下载语言包需要网络。下载完成后使用 Apple 端侧翻译，无需第三方 API Key，不会自动切换到云端。支持语种和下载状态由系统判断。术语表和云端场景提示不适用于此模式。").font(.caption).foregroundStyle(.secondary)
         }
-        Section("原文") {
-          TextEditor(text: $input).frame(minHeight: 140).disabled(job != nil)
-          PasteButton(payloadType: String.self) { values in if let first = values.first { input = first } }.disabled(job != nil)
-          Button("离线翻译") { begin(install: false) }
-            .disabled(job != nil || input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          if job != nil { ProgressView("Apple 翻译处理中…"); Button("取消", role: .cancel) { cancel() } }
-        }
-        if !message.isEmpty { Section { Text(message).font(.footnote).foregroundStyle(.secondary) } }
-        if !output.isEmpty {
-          Section("译文") {
-            Text(output).textSelection(.enabled)
-            Button("朗读") { speech.speak(output, locale: toID) }
-            Button("复制") { UIPasteboard.general.string = output }
-            ShareLink(item: output)
+        Section("可下载语言包") {
+          ForEach(targets) { target in
+            packRow(target)
           }
         }
-      }.navigationTitle("Apple 离线翻译")
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { cancel(); dismiss() } } }
-        .onChange(of: input) { _, _ in clearAfterEdit() }
-        .onChange(of: fromID) { _, _ in clearAfterEdit(); message = "" }
-        .onChange(of: toID) { _, _ in clearAfterEdit(); message = "" }
-        .onChange(of: phase) { _, value in if value == .background { cancel() } }
-        .task(id: availabilityCheck) { await refreshAvailability(availabilityCheck) }
-        .task(id: job?.id) {
-          guard let pending = job, !pending.install else { return }
-          do { try await ContinuousClock().sleep(until: pending.deadline) } catch { return }
-          guard !Task.isCancelled, job?.id == pending.id else { return }
-          job = nil; message = "Apple 离线翻译超时，请检查语言包后重试。"
+        if !message.isEmpty {
+          Section { Text(message).font(.footnote).foregroundStyle(.secondary) }
         }
+      }.navigationTitle("下载语言包").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { cancel(); dismiss() } } }
+        .onChange(of: fromID) { _, value in
+          if selectedTargetID == value {
+            selectedTargetID = targets.first?.id ?? "zh-CN"
+          }
+          message = ""
+        }
+        .onChange(of: phase) { _, value in if value == .background { cancel() } }
+        .task(id: fromID) { await refreshStatuses(sourceID: fromID) }
         .onDisappear { cancel() }
         .background {
           if let job { OfflineTranslationWorker(job: job, isCurrent: {
-            self.job?.id == job.id && job.matches(input: input, from: fromID, to: toID)
+            self.job?.id == job.id
           }) { id, outcome in
             guard self.job?.id == id else { return }
             self.job = nil
-            guard job.matches(input: input, from: fromID, to: toID) else { return }
-            if !job.install, ContinuousClock().now >= job.deadline {
-              message = "Apple 离线翻译超时，请检查语言包后重试。"; return
-            }
             switch outcome {
-            case .success(let value):
-              if job.install { message = "语言包已准备好。" }
-              else {
-                output = value
-                store.record(.init(original: job.text, translated: value, from: from.name, to: to.name, model: "Apple 离线翻译", kind: .text))
-              }
+            case .success:
+              statuses[job.targetID] = .installed
+              message = "语言包已准备好。"
             case .failure(let error):
-              if !(error is CancellationError) { message = (error as? AppError)?.message ?? "Apple 翻译失败，请检查语言支持和语言包下载状态。" }
+              if !(error is CancellationError) {
+                message = (error as? AppError)?.message ?? "语言包下载失败，请检查网络后重试。"
+              }
             }
           }.id(job.id).frame(width: 1, height: 1).accessibilityHidden(true) }
         }
     }
   }
-  private func refreshAvailability(_ check: OfflineAvailabilityCheck) async {
-    guard check.active, !check.busy, !Task.isCancelled else { return }
-    packStatus = "正在检查语言包…"
-    let pair = OfflineTranslationJob(text: "", sourceID: check.source, targetID: check.target, install: false)
-    let status: ApplePackState
-    do { status = try await ApplePackProbe.status(from: pair.source, to: pair.target) }
-    catch {
-      guard !Task.isCancelled, availabilityCheck == check else { return }
-      packStatus = (error as? AppError)?.message ?? "暂时无法确认语言包状态。"
-      return
-    }
-    guard !Task.isCancelled, availabilityCheck == check else { return }
+  @ViewBuilder private func packRow(_ target: Language) -> some View {
+    let status = statuses[target.id]
+    let downloading = job?.targetID == target.id
+    HStack(spacing: 12) {
+      Button { selectedTargetID = target.id } label: {
+        HStack(spacing: 12) {
+          Image(systemName: selectedTargetID == target.id ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(selectedTargetID == target.id ? Color.accentColor : Color.secondary)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("\(from.name) ↔ \(target.name)").foregroundStyle(.primary)
+            Text(statusText(status, downloading: downloading))
+              .font(.caption).foregroundStyle(.secondary)
+          }
+        }
+      }.buttonStyle(.plain).disabled(job != nil)
+      Spacer()
+      if downloading {
+        ProgressView()
+        Button("取消", role: .cancel) { cancel() }.buttonStyle(.borderless)
+      } else if status == .installed {
+        Image(systemName: "checkmark.icloud.fill").foregroundStyle(.green)
+          .accessibilityLabel("已下载")
+      } else {
+        Button {
+          selectedTargetID = target.id
+          beginDownload(targetID: target.id)
+        } label: {
+          Image(systemName: "arrow.down.circle.fill").font(.title2)
+        }.buttonStyle(.plain)
+          .disabled(job != nil || status == .unsupported)
+          .accessibilityLabel("下载\(target.name)语言包")
+      }
+    }.padding(.vertical, 2)
+  }
+  private func statusText(_ status: ApplePackState?, downloading: Bool) -> String {
+    if downloading { return "正在下载…" }
     switch status {
-    case .installed: packStatus = "语言包已安装，可离线翻译。"
-    case .supported: packStatus = "语言组合受支持，语言包尚未准备好。"
-    case .unsupported: packStatus = "Apple 暂不支持这个语言组合。"
-    case .unknown: packStatus = "暂时无法确认语言包状态。"
+    case .installed: return "已下载，可离线翻译"
+    case .supported: return "可下载"
+    case .unsupported: return "Apple 暂不支持"
+    case .unknown: return "状态未知，可下载"
+    case nil: return "正在检查…"
     }
   }
-  private func begin(install: Bool) {
-    guard phase == .active, job == nil, fromID != toID else { return }
-    guard install || input.utf8.count <= 64_000 else { message = "离线翻译原文过长，请分段处理。"; return }
-    speech.stopPlayback(); message = ""; packStatus = ""
-    if !install { output = "" }
-    job = .init(text: input, sourceID: fromID, targetID: toID, install: install)
+  private func refreshStatuses(sourceID: String) async {
+    statuses = [:]
+    for target in Language.all where target.id != sourceID {
+      if Task.isCancelled || fromID != sourceID { return }
+      let pair = OfflineTranslationJob(text: "", sourceID: sourceID, targetID: target.id, install: true)
+      let status = try? await ApplePackProbe.status(from: pair.source, to: pair.target)
+      if Task.isCancelled || fromID != sourceID { return }
+      statuses[target.id] = status ?? .unknown
+    }
   }
-  private func clearAfterEdit() {
-    if let job, !job.matches(input: input, from: fromID, to: toID) { self.job = nil }
-    output = ""; speech.stopPlayback()
+  private func beginDownload(targetID: String) {
+    guard phase == .active, job == nil, fromID != targetID else { return }
+    message = ""
+    job = .init(text: "", sourceID: fromID, targetID: targetID, install: true)
   }
-  private func cancel() { job = nil; speech.stopPlayback() }
-}
-
-private struct OfflineAvailabilityCheck: Equatable {
-  let source: String
-  let target: String
-  let active: Bool
-  let busy: Bool
+  private func cancel() { job = nil }
 }
 
 private struct OfflineTranslationJob {

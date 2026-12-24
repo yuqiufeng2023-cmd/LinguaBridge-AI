@@ -144,8 +144,8 @@ enum MediaCaptionPlacement: String, CaseIterable {
   var toggled: Self { self == .overlay ? .below : .overlay }
 }
 
-// Subtitle save format, chosen on the media page itself (default SRT)
-// and shared by the audio and video flows.
+// Subtitle save format (default SRT), chosen in 音视频设置 and shared
+// by the audio and video flows.
 enum MediaSubtitleFormatSetting {
   static let storageKey = "mediaSubtitleFormatV1"
 }
@@ -156,6 +156,51 @@ enum MediaSubtitleFormatSetting {
     Picker("字幕保存格式", selection: $format) {
       ForEach(MediaSubtitleFormat.allCases) { Text($0.label).tag($0) }
     }.pickerStyle(.segmented)
+  }
+}
+
+// 音视频设置 (sheet): everything that used to clutter the media pages --
+// subtitle format (SRT etc.), subtitle language, recognition precision,
+// on-device speech and caption display. Reached from the gear button in
+// the bottom row of the 音视频 page; deliberately not in global 设置.
+@MainActor struct MediaSettingsView: View {
+  @Binding var format: MediaSubtitleFormat
+  @Binding var language: MediaSubtitleLanguage
+  var recognitionMode: Binding<MediaRecognitionMode>?
+  var onDevice: Binding<Bool>?
+  @Environment(\.dismiss) private var dismiss
+  @AppStorage(MediaCaptionPlacement.storageKey) private var captionPlacement = MediaCaptionPlacement.overlay
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section("字幕") {
+          MediaSubtitleFormatPicker(format: $format)
+          Picker("字幕语言", selection: $language) {
+            ForEach(MediaSubtitleLanguage.allCases) { Text($0.label).tag($0) }
+          }
+        }
+        if recognitionMode != nil || onDevice != nil {
+          Section("识别") {
+            if let recognitionMode {
+              Picker("识别精度", selection: recognitionMode) {
+                ForEach(MediaRecognitionMode.allCases) { Text($0.label).tag($0) }
+              }
+            }
+            if let onDevice {
+              Toggle("仅设备端语音识别", isOn: onDevice)
+            }
+          }
+        }
+        Section("字幕显示") {
+          Picker("字幕位置", selection: $captionPlacement) {
+            Text("叠在视频上").tag(MediaCaptionPlacement.overlay)
+            Text("在视频下方").tag(MediaCaptionPlacement.below)
+          }.pickerStyle(.segmented)
+          MediaCaptionStyleControls()
+        }
+      }.navigationTitle("音视频设置").navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+    }
   }
 }
 
@@ -283,9 +328,8 @@ private final class LiveVideoAccess: @unchecked Sendable {
     sessionCache.reset(); resumeContext.clear(); canPlayWithoutCaption = false
   }
   func open(_ url: URL) {
-    guard !running, !opening, !draining else { return }
-    languageIDGeneration = UUID(); languageIDTask?.cancel(); languageIDTask = nil
-    identifyingLanguage = false; autoLanguageID = nil; languageIDNote = ""; lastStart = nil; seekState.close()
+    // A new selection always wins: close() cancels and clears the old
+    // job (running, opening or draining) before the new file opens.
     close(); opening = true; status = "正在检查\(kind.label)和音轨"; error = ""
     let retained = LiveVideoAccess(url)
     access = retained
@@ -294,24 +338,39 @@ private final class LiveVideoAccess: @unchecked Sendable {
       defer { if generation == id { opening = false; work = nil } }
       do {
         try check(id)
-        let opened = try await NativeProviderWait.playbackMetadata.run(timeout: .seconds(120)) {
-          defer { withExtendedLifetime(retained) {} }
-          let asset = AVURLAsset(url: retained.url)
-          let seconds = try await asset.load(.duration).seconds
-          try Task.checkCancellation()
-          let playable = try await asset.load(.isPlayable)
-          let audio = try await asset.loadTracks(withMediaType: .audio)
-          let video = try await asset.loadTracks(withMediaType: .video)
-          try Task.checkCancellation()
-          guard playable, let total = LiveVideoWindow.duration(seconds), !audio.isEmpty,
-                let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A), exporter.supportedFileTypes.contains(.m4a) else {
-            throw AppError(message: "原生播放器无法读取该文件或转换其音轨；请选择兼容的本地文件")
+        // If the abandoned file's metadata read is still retiring, wait
+        // for its admission slot instead of failing the new selection.
+        let admissionDeadline = ContinuousClock.now.advanced(by: .seconds(180))
+        var opened: LiveVideoOpenedAsset?
+        while opened == nil {
+          do {
+            opened = try await NativeProviderWait.playbackMetadata.run(timeout: .seconds(120)) {
+              defer { withExtendedLifetime(retained) {} }
+              let asset = AVURLAsset(url: retained.url)
+              let seconds = try await asset.load(.duration).seconds
+              try Task.checkCancellation()
+              let playable = try await asset.load(.isPlayable)
+              let audio = try await asset.loadTracks(withMediaType: .audio)
+              let video = try await asset.loadTracks(withMediaType: .video)
+              try Task.checkCancellation()
+              guard playable, let total = LiveVideoWindow.duration(seconds), !audio.isEmpty,
+                    let exporter = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetAppleM4A), exporter.supportedFileTypes.contains(.m4a) else {
+                throw AppError(message: "原生播放器无法读取该文件或转换其音轨；请选择兼容的本地文件")
+              }
+              guard selectedKind.accepts(audioTracks: audio.count, videoTracks: video.count) else {
+                throw AppError(message: "请选择单音轨\(selectedKind.label)文件；音频和视频翻译入口独立")
+              }
+              return LiveVideoOpenedAsset(access: retained, asset: asset, durationMS: total)
+            }
+          } catch {
+            guard generation == id, !Task.isCancelled,
+                  ContinuousClock.now < admissionDeadline,
+                  (error as? AppError)?.message.contains("仍在读取") == true else { throw error }
+            try await Task.sleep(for: .seconds(2))
+            try check(id)
           }
-          guard selectedKind.accepts(audioTracks: audio.count, videoTracks: video.count) else {
-            throw AppError(message: "请选择单音轨\(selectedKind.label)文件；音频和视频翻译入口独立")
-          }
-          return LiveVideoOpenedAsset(access: retained, asset: asset, durationMS: total)
         }
+        guard let opened else { throw CancellationError() }
         try check(id)
         self.access = opened.access; self.asset = opened.asset; durationMS = opened.durationMS; fileName = opened.access.url.lastPathComponent
         let player = AVPlayer(playerItem: AVPlayerItem(asset: opened.asset)); player.allowsExternalPlayback = false
@@ -1274,7 +1333,16 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
   @State private var language = MediaSubtitleLanguage.translation
   @State private var showPacks = false
   @State private var confirmUncaptioned = false
-  @State private var confirmReplace = false
+  @State private var showMediaSettings = false
+  @State private var showRegionVideo = false
+  @AppStorage("regionEngineV110") private var regionEngine = ""
+  @AppStorage("screenCropWidthV110") private var cropWidth = 0.90
+  @AppStorage("screenCropHeightV110") private var cropHeight = 0.16
+  @AppStorage("screenCropXV110") private var cropX = 0.5
+  @AppStorage("screenCropYV110") private var cropY = 0.82
+  private var regionCrop: ScreenCropRegion {
+    .init(width: cropWidth, height: cropHeight, horizontal: cropX, vertical: cropY)
+  }
   @State private var confirmExit = false
   @State private var confirmClear = false
   @State private var exportingTranscript = false
@@ -1319,6 +1387,7 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
           translationControls
           runControls
           transcriptControls
+          bottomRow
         }.padding()
       }.navigationBarTitleDisplayMode(.inline)
   }
@@ -1329,9 +1398,6 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
     mediaContent
         .toolbar { mediaToolbar }
         .interactiveDismissDisabled(job.transcriptDirty || job.running || exportingTranscript)
-        .confirmationDialog("本次字幕尚未保存，确定放弃并选择新文件？", isPresented: $confirmReplace, titleVisibility: .visible) {
-          Button("放弃未保存字幕并选择文件", role: .destructive) { presentPicker() }
-        }
         .confirmationDialog("本次字幕尚未保存，确定退出？", isPresented: $confirmExit, titleVisibility: .visible) {
           Button("放弃并退出", role: .destructive) { job.close(); dismiss() }
         }
@@ -1347,6 +1413,14 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
         }
         .background { AppleFeatureTranslationHost(translator: job.apple) }
         .sheet(isPresented: $showPacks) { OfflineTranslationView(initial: "", fromID: fromID, toID: toID).environmentObject(store) }
+        .sheet(isPresented: $showMediaSettings) {
+          MediaSettingsView(format: $subtitleFormat, language: $language, onDevice: $localSpeech)
+        }
+        .sheet(isPresented: $showRegionVideo) {
+          RegionLiveVideoView(crop: regionCrop, fromID: fromID, toID: toID,
+                              engineID: MediaEnginePicker.isUnselected(engineID) ? regionEngine : engineID)
+            .environmentObject(store)
+        }
         .fullScreenCover(isPresented: $showFullscreen) {
           if let player = job.player {
             MediaFullscreenPlayerView(player: player, durationMS: job.durationMS, isVideo: kind == .video,
@@ -1413,16 +1487,31 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
         .onDisappear { if !showFullscreen { piPController?.stop(); piPController = nil; job.close() } }
   }
   @ViewBuilder private var fileControls: some View {
-          Button { if job.transcriptDirty { confirmReplace = true } else { presentPicker() } } label: {
-            Label(kind == .video ? "选择视频文件" : "选择音频文件", systemImage: kind == .video ? "film" : "waveform")
-              .frame(maxWidth: .infinity)
+          // Always selectable: picking a new file clears the old job and
+          // starts fresh, even if the previous task is stuck.
+          Button { presentPicker() } label: {
+            HStack(spacing: 12) {
+              Image(systemName: kind == .video ? "film.fill" : "waveform").font(.system(size: 34))
+              Text(kind == .video ? "选择视频文件" : "选择音频文件").font(.title3.weight(.semibold))
+            }.frame(maxWidth: .infinity).padding(.vertical, 14)
           }.buttonStyle(.borderedProminent)
-            .disabled(job.running || job.opening || job.draining || exportingTranscript)
-          if kind == .audio {
-            Text("WhatsApp 语音：长按语音 → 转发/分享 → 存储到“文件” → 在此选择。支持 MP3、M4A、WAV、OGG、Opus 等。")
-              .font(.caption).foregroundStyle(.secondary)
-          }
+            .disabled(exportingTranscript)
           if job.opening { ProgressView(); Button("取消导入") { job.close() } }
+  }
+  // Bottom row: 本机视频区域翻译 + 音视频设置 (gear), one line.
+  private var bottomRow: some View {
+    HStack(spacing: 12) {
+      Button { showRegionVideo = true } label: {
+        Label("本机视频区域翻译", systemImage: "play.rectangle")
+          .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12)
+          .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+      }.buttonStyle(.plain)
+      Button { showMediaSettings = true } label: {
+        Label("音视频设置", systemImage: "gearshape.fill")
+          .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12)
+          .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+      }.buttonStyle(.plain)
+    }.padding(.top, 8)
   }
   @ViewBuilder private var playbackControls: some View {
           if let player = job.player {
@@ -1430,11 +1519,16 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
             if kind == .video {
               // One sentence at a time, never accumulated: either overlaid
               // on the picture or in a box below it (tap to switch).
-              ZStack {
+              ZStack(alignment: .bottomTrailing) {
                 LiveVideoCanvas(player: player).frame(height: 240)
                 if captionPlacement == .overlay {
                   MediaCaptionOverlay(text: job.caption.map { MediaSubtitle.playbackText($0, language: language) } ?? "", style: captionStyle)
                 }
+                Button { showFullscreen = true } label: {
+                  Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    .padding(8).background(Color.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                }.padding(8).accessibilityLabel("横屏播放")
               }.frame(maxWidth: .infinity)
               if captionPlacement == .below {
                 Text(job.caption.map { MediaSubtitle.playbackText($0, language: language) } ?? " ")
@@ -1443,11 +1537,6 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
                   .padding(.horizontal, 10).padding(.vertical, 6)
                   .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
                   .textSelection(.enabled)
-              }
-              Button { captionPlacement = captionPlacement.toggled } label: {
-                Label(captionPlacement.label + "（点按切换）",
-                      systemImage: captionPlacement == .overlay ? "captions.bubble" : "rectangle.bottomthird.inset.filled")
-                  .font(.caption)
               }
             } else {
               Image(systemName: "waveform").font(.system(size: 44)).foregroundStyle(.secondary)
@@ -1468,16 +1557,11 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
               HStack {
                 Button("后退 15 秒") { job.seek(toMS: job.positionMS - 15_000) }
                 Spacer()
-                // Landscape fullscreen is video-only.
-                if kind == .video {
-                  Button { showFullscreen = true } label: { Label("横屏", systemImage: "arrow.up.left.and.arrow.down.right") }
-                }
                 Button { togglePiP(player) } label: { Label(piPActive ? "退出画中画" : "画中画", systemImage: "pip") }
                   .disabled(!MediaPiPController.isSupported)
                 Spacer(); Button("前进 15 秒") { job.seek(toMS: job.positionMS + 15_000) }
               }.disabled(job.opening)
             }
-            if kind == .video { MediaCaptionStyleControls() }
           }
   }
   private func togglePiP(_ player: AVPlayer) {
@@ -1514,10 +1598,7 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
             }
             Picker("翻译语言", selection: $toID) { ForEach(Language.all.filter { $0.id != fromID }) { Text($0.name).tag($0.id) } }
             if resolvedEngine?.isOnDevice == true {
-              Label(resolvedEngine == .apple ? "Apple 离线模式：仅设备端语音识别"
-                    : "苹果AI（免费·端侧）：仅设备端语音识别，不发送至云端", systemImage: "lock.shield").font(.caption)
-            } else if !MediaEnginePicker.isUnselected(engineID) {
-              Toggle("仅设备端语音识别", isOn: $localSpeech)
+              Label("仅设备端语音识别", systemImage: "lock.shield").font(.caption)
             }
             if engineID == FeatureTranslationEngine.appleID {
               Button("检查 / 下载 Apple 语言包") { showPacks = true }
@@ -1526,7 +1607,6 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
                 consent = allowed && resolvedEngine != nil; consentedEngine = consent ? resolvedEngine : nil
               }))
             }
-            MediaSubtitleFormatPicker(format: $subtitleFormat)
           }.disabled(job.running || job.opening)
   }
   @ViewBuilder private var runControls: some View {
@@ -1538,10 +1618,9 @@ private final class MediaPiPPausedSnapshot: @unchecked Sendable {
             Button("确认后无字幕播放当前片段") { confirmUncaptioned = true }
               .disabled(phase != .active)
           }
-          if job.draining { Text("正在等待上一次媒体任务真正退出；完成后可继续。若系统长期不响应，请重新打开 App；先保存可导出的文字。").font(.caption).foregroundStyle(.secondary) }
+          if job.draining { Text("正在清理上一任务…").font(.caption).foregroundStyle(.secondary) }
           Text(job.status).font(.caption)
           if !job.error.isEmpty { Text(job.error).foregroundStyle(.red).font(.caption) }
-          Text("当前仅支持原生可解码的单音轨\(kind.label)文件。切到后台会暂停。Apple 离线模式强制本机识别；其他引擎关闭仅设备端识别才允许 Apple 联网识别，云端文字翻译需单独授权。仅确认近数字静音的片段自动无字幕播放；其他识别失败可重试，或明确确认后仅此段无字幕播放。") .font(.caption).foregroundStyle(.secondary)
   }
   // Audio: one box where the translation keeps accumulating; when
   // playback finishes, save it as a subtitle file in the format chosen

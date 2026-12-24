@@ -1304,23 +1304,6 @@ extension Store {
   @Binding var showPhoto: Bool
   var body: some View {
     ScreenTranslationView()
-      .safeAreaInset(edge: .bottom) {
-        Button { showPhoto = true } label: {
-          Label("拍照翻译", systemImage: "camera.fill")
-            .font(.headline)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(.indigo)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(.bar)
-      }
-      .sheet(isPresented: $showPhoto) {
-        ScreenshotView(local: local, remote: remote, visible: .constant(true))
-          .environmentObject(store)
-      }
   }
 }
 // Independent tabs share the same provider configuration, history and Keychain.
@@ -1342,24 +1325,27 @@ extension Store {
   private var scheme: ColorScheme? { appearance == "dark" ? .dark : (appearance == "system" ? nil : .light) }
   var body: some View {
     TabView(selection: $selection) {
-      TextTranslationPage(visible: Binding(get: { selection == 0 && !showScreenTranslation }, set: { _ in }), openCamera: { selection = 1; showRegionPhoto = true }).tabItem { Label("翻译", systemImage: "character.bubble") }.tag(0)
+      TextTranslationPage(visible: Binding(get: { selection == 0 && !showScreenTranslation }, set: { _ in }), openCamera: { showRegionPhoto = true }).tabItem { Label("翻译", systemImage: "character.bubble") }.tag(0)
       // Region-translation tab: ScreenTranslationView mode selection
       // (region / screen / file) plus the photo entry in its wrapper.
       // History has no tab; each page opens HistoryView from its own
       // menu instead.
       RegionTranslationTabView(local: local, remote: remote, showPhoto: $showRegionPhoto)
-        .tabItem { Label("区域翻译", systemImage: "camera.fill") }.tag(1)
+        .tabItem { Label("区域翻译", systemImage: "rectangle.dashed") }.tag(1)
       InterpreterView(visible: Binding(get: { selection == 2 && !showScreenTranslation }, set: { _ in })).tabItem { Label("同传", systemImage: "waveform") }.tag(2)
       MediaTranslationView(embedded: true).tabItem { Label("音视频翻译", systemImage: "film") }.tag(3)
       SettingsView(fontSize: $fontSize, embedded: true).tabItem { Label("设置", systemImage: "gearshape.fill") }.tag(4)
     }.tint(.indigo).preferredColorScheme(scheme)
+    .fullScreenCover(isPresented: $showRegionPhoto) {
+      ScreenshotView(local: local, remote: remote, visible: .constant(true)).environmentObject(store)
+    }
       .sheet(isPresented: $showScreenTranslation, onDismiss: {
-        if ScreenshotInbox.hasImage { selection = 1; showRegionPhoto = true }
+        if ScreenshotInbox.hasImage { showRegionPhoto = true }
       }) { ScreenTranslationView().environmentObject(store) }
       .onAppear { openScreenshotIfNeeded() }
       .onChange(of: phase) { _, value in if value == .active { openScreenshotIfNeeded() } }
       .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in openScreenshotIfNeeded() }
-      .onOpenURL { url in if url.scheme == "linguabridge", url.host == "screenshot" { selection = 1; showRegionPhoto = true } }
+      .onOpenURL { url in if url.scheme == "linguabridge", url.host == "screenshot" { showRegionPhoto = true } }
       .onChange(of: store.historyFailureID, initial: true) { _, _ in if !store.historyFailureMessage.isEmpty { startupError = store.historyFailureMessage } }
       .onChange(of: store.configurationError, initial: true) { _, value in if !value.isEmpty { startupError = value } }
       .alert("数据保存提示", isPresented: Binding(get: { !startupError.isEmpty }, set: { if !$0 { startupError = "" } })) {
@@ -1370,7 +1356,7 @@ extension Store {
     if ScreenshotInbox.hasAutomaticImage { showScreenTranslation = true }
     // Manual screenshots are consumed by the photo page, as before.
     else if !showScreenTranslation && ScreenshotInbox.hasImage {
-      selection = 1; showRegionPhoto = true
+      showRegionPhoto = true
     }
   }
 }
@@ -1506,6 +1492,11 @@ struct TranslationStatusView: View {
   @State private var autoTask: Task<Void, Never>?
   @State private var autoID = UUID()
   @State private var swapAutoSnapshot: TextTranslationSnapshot?
+  // A language swap that also exchanges source/result text: the snapshot
+  // change handler must keep the exchanged result instead of clearing it
+  // and auto-retranslating a pair that is already translated.
+  @State private var swapExchangeSnapshot: TextTranslationSnapshot?
+  @State private var editorActivation = 0
   @State private var sourceComposing = false
   @State private var editorActive = false
   @State private var source = ""
@@ -1529,9 +1520,7 @@ struct TranslationStatusView: View {
   @State private var comparison: ComparisonRequest?
   @State private var showOffline = false
   @State private var showHistory = false
-  @State private var showSettings = false
   @State private var flipResult = false
-  @AppStorage("fontSize") private var fontSize = 23.0
   // This page's own engine choice (provider UUID, or "apple" for offline).
   // The store still owns the single active provider; entering the page
   // restores this page's choice into it, so pages do not drag each other.
@@ -1548,7 +1537,7 @@ struct TranslationStatusView: View {
     .init(snapshot: snapshot, provider: store.current, style: style, streaming: streamTranslation,
       appleOffline: appleOffline, cloudSettings: cloudSettings)
   }
-  private var pageAvailable: Bool { visible && !showOffline && !showHistory && !showSettings && comparison == nil }
+  private var pageAvailable: Bool { visible && !showOffline && !showHistory && comparison == nil }
   private var canSend: Bool { pageAvailable && phase == .active && !busy && TextComposingGuard.permitsAutomatic(composing: sourceComposing) && snapshot.hasText && (appleOffline || store.configurationWritable) }
   private func accepts(_ captured: TextPageRequestContext, id: UUID) -> Bool {
     operation == id && !Task.isCancelled && (captured.appleOffline || store.configurationWritable) && captured.permits(current: requestContext, available: pageAvailable && phase != .background)
@@ -1590,7 +1579,7 @@ struct TranslationStatusView: View {
   }
   private var favoriteEntry: Entry? {
     guard !result.isEmpty else { return nil }
-    return store.history.first { $0.kind == .text && $0.original == source && $0.translated == result }
+    return store.history.first { $0.kind == .text && (($0.original == source && $0.translated == result) || ($0.original == result && $0.translated == source)) }
   }
   private var isFavorite: Bool { favoriteEntry?.starred == true }
   private func toggleFavorite() {
@@ -1652,7 +1641,7 @@ struct TranslationStatusView: View {
             Button { toggleFavorite() } label: {
               Image(systemName: isFavorite ? "star.fill" : "star").foregroundStyle(isFavorite ? Color.orange : Color.indigo)
             }.accessibilityLabel(isFavorite ? "取消收藏" : "收藏").disabled(result.isEmpty || busy)
-            Button { cancel(); speech.stopPlayback(); source = ""; result = ""; resultEngine = "" } label: { Image(systemName: "trash") }
+            Button { cancel(); speech.stopPlayback(); dismissEditor(); source = ""; result = ""; resultEngine = "" } label: { Image(systemName: "trash") }
               .accessibilityLabel("删除").disabled(sourceComposing || (source.isEmpty && result.isEmpty))
             Spacer()
             Button("多模型对比") { openComparison() }.font(.footnote)
@@ -1662,11 +1651,23 @@ struct TranslationStatusView: View {
         // Middle, row 1: language choice (source may be automatic).
         LanguageSelectionBar(swapDisabled: sourceComposing || resolvedSource == nil || resolvedSource?.id == targetID, onSwap: {
             guard let actual = resolvedSource, actual.id != targetID else { return }
-            cancel(); speech.stopPlayback()
-            // Swapping direction never clears/replaces the user's original.
-            sourceID = targetID; targetID = actual.id
-            swapAutoSnapshot = snapshot
-            result = ""; resultEngine = ""
+            cancel(); speech.stopPlayback(); dismissEditor()
+            if result.isEmpty {
+              // No translation yet: keep the original and retranslate it in
+              // the reversed direction.
+              sourceID = targetID; targetID = actual.id
+              swapAutoSnapshot = snapshot
+              resultEngine = ""
+            } else {
+              // Exchange the texts together with the languages: the old
+              // translation becomes the original and vice versa, with no
+              // retranslation of the already-translated pair.
+              let oldSource = source, oldResult = result
+              swapExchangeSnapshot = .init(input: oldResult, sourceID: targetID, targetID: actual.id)
+              sourceID = targetID; targetID = actual.id
+              source = oldResult; result = oldSource; resultEngine = ""
+              detected = Language.all.first { $0.id == sourceID }; detectedInput = source
+            }
           }, left: {
           Picker("原文语言", selection: $sourceID) {
             Text("自动").tag("auto")
@@ -1687,7 +1688,6 @@ struct TranslationStatusView: View {
           }
           Menu {
             Button { showHistory = true } label: { Label("历史记录", systemImage: "clock") }
-            Button { showSettings = true } label: { Label("设置", systemImage: "gearshape") }
             Menu {
               Button { pageEngineID = "apple"; appleOffline = true } label: {
                 Label("Apple 离线翻译", systemImage: appleOffline ? "checkmark.circle.fill" : "iphone")
@@ -1728,11 +1728,14 @@ struct TranslationStatusView: View {
             Toggle("输入后自动翻译", isOn: $autoTranslate)
             Toggle("流式文字翻译（实验）", isOn: $streamTranslation).disabled(busy || appleOffline)
           } label: {
-            Image(systemName: "gearshape").font(.system(size: 27, weight: .medium))
+            // Filled gear (the outline gear reads as a sun at this size);
+            // the menu only holds this page's engine/history/style choices,
+            // never the global settings page.
+            Image(systemName: "gearshape.fill").font(.system(size: 27, weight: .medium))
               .frame(maxWidth: .infinity, minHeight: 52)
               .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
               .contentShape(Rectangle())
-          }.accessibilityLabel("设置菜单").disabled(busy)
+          }.accessibilityLabel("本页设置菜单").disabled(busy)
         }.frame(maxWidth: .infinity, alignment: .center).foregroundStyle(Color.indigo)
         TranslationStatusView(text: (appleOffline ? "Apple 离线翻译（本页引擎）" : "\(store.current.name) · \(store.current.model.isEmpty ? "请在设置中选择模型" : store.current.model)") + (autoTranslate ? " · 自动翻译开" : " · 自动翻译关"))
         if appleOffline {
@@ -1751,35 +1754,52 @@ struct TranslationStatusView: View {
               InterpreterInput(value: source, fontSize: 17, label: "输入要翻译的文字",
                 onSubmit: { dismissEditor(); submit() }) { text, composing in
                 handleSourceChange(text, composing: composing)
-              }.frame(maxHeight: .infinity)
+              }.id(editorActivation).frame(maxHeight: .infinity)
               if source.isEmpty { Text("输入或粘贴要翻译的文字").foregroundStyle(.tertiary).padding(.top, 8).padding(.leading, 5).allowsHitTesting(false) }
             } else {
-              Button { editorActive = true } label: {
+              Button { editorActivation += 1; editorActive = true } label: {
                 Text(source.isEmpty ? "输入或粘贴要翻译的文字" : source)
                   .foregroundStyle(source.isEmpty ? Color.secondary : Color.primary)
                   .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                   .padding(.top, 8).padding(.leading, 5)
+                  .contentShape(Rectangle())
               }.buttonStyle(.plain).accessibilityLabel("编辑原文")
             }
           }
-          HStack {
+          // Bottom-left row, same order as the translation box above:
+          // speak / copy / favorite / delete, then paste.
+          HStack(spacing: 22) {
+            Button { speakOriginal() } label: { Image(systemName: "speaker.wave.2") }
+              .accessibilityLabel("朗读原文").disabled(sourceComposing || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Button { UIPasteboard.general.string = source } label: { Image(systemName: "doc.on.doc") }
+              .accessibilityLabel("复制原文").disabled(sourceComposing || source.isEmpty)
+            Button { toggleFavorite() } label: {
+              Image(systemName: isFavorite ? "star.fill" : "star").foregroundStyle(isFavorite ? Color.orange : Color.indigo)
+            }.accessibilityLabel(isFavorite ? "取消收藏" : "收藏").disabled(result.isEmpty || busy)
+            Button { cancel(); speech.stopPlayback(); dismissEditor(); source = ""; result = ""; resultEngine = "" } label: { Image(systemName: "trash") }
+              .accessibilityLabel("删除").disabled(sourceComposing || (source.isEmpty && result.isEmpty))
             PasteButton(payloadType: String.self) { values in
               guard let value = values.first, !value.isEmpty else { return }
               if source == value { if autoTranslate && result.isEmpty && !busy { scheduleAutomatic() } }
               else { source = value }
             }.labelStyle(.iconOnly).accessibilityLabel("粘贴").disabled(sourceComposing)
-            Button { speakOriginal() } label: { Image(systemName: "speaker.wave.2").frame(minWidth: 44, minHeight: 44) }
-              .accessibilityLabel("朗读原文").disabled(sourceComposing || source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Spacer()
             if busy { Button("取消") { cancel() }.buttonStyle(.bordered) }
-            else { Button("翻译") { submit() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(!canSend) }
-          }
+            else { Button("翻译") { dismissEditor(); submit() }.buttonStyle(.borderedProminent).tint(.indigo).disabled(!canSend) }
+          }.foregroundStyle(Color.indigo)
         } }
       }.padding(.horizontal, 16).padding(.vertical, 10).frame(maxWidth: 850).frame(maxWidth: .infinity)
     }
     }.background { AppleFeatureTranslationHost(translator: appleTranslator) }.scrollDismissesKeyboard(.interactively)
       .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
       .onChange(of: snapshot) { old, next in
+        if swapExchangeSnapshot == next {
+          // Text-exchanging swap: the result already holds the old original.
+          swapExchangeSnapshot = nil; swapAutoSnapshot = nil
+          cancel(); speech.stopPlayback(); qualityWarning = ""
+          return
+        }
+        swapExchangeSnapshot = nil
         let shouldTranslate = TextComposingGuard.permitsAutomatic(composing: sourceComposing) && TextSnapshotTransition.shouldSchedule(old: old, next: next, confirmedSwap: swapAutoSnapshot)
         swapAutoSnapshot = nil
         cancel(); speech.stopPlayback(); result = ""; resultEngine = ""; qualityWarning = ""
@@ -1812,7 +1832,6 @@ struct TranslationStatusView: View {
       }
       .onDisappear { dismissEditor(); cancel(); speech.stopPlayback() }
       .sheet(isPresented: $showHistory) { HistoryView().environmentObject(store) }
-      .sheet(isPresented: $showSettings) { SettingsView(fontSize: $fontSize).environmentObject(store) }
       .onAppear { applyPageEngine() }
       .onChange(of: visible) { _, available in if available { applyPageEngine() } }
       .sheet(isPresented: $showOffline) {
@@ -2066,7 +2085,8 @@ struct TranslationStatusView: View {
           if !typing { mic(up: false, large: false).padding(.bottom, 10) }
         }.frame(maxHeight: editingSide == .local ? 70 : .infinity).layoutPriority(editingSide == .remote ? 1 : 0)
         if !typing {
-          // Middle: language row, action row, then mode row on its own.
+          // Middle three rows: languages, text-only mode picker, then
+          // swap / 180 flip / clear / settings gear.
           LanguageSelectionBar(swapDisabled: locked, swapLabel: "互换双方语言", onSwap: {
               speech.stopPlayback()
               let old = localID
@@ -2084,13 +2104,13 @@ struct TranslationStatusView: View {
               remoteID = old
               captionBuffer.flipDirections()
             }
-            TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90", label: "180 度翻转对方屏幕", selected: flip) { flip.toggle() }
+            TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90", label: "180 度翻转对方屏幕") { flip.toggle() }
             TranslationActionButton(icon: "trash", label: "清屏") { clearInterpreterScreen() }
             Menu {
               Button { sheet = .history } label: { Label("历史记录", systemImage: "clock") }
-              Button { sheet = .settings } label: { Label("设置", systemImage: "gearshape") }
+              Button { sheet = .settings } label: { Label("设置", systemImage: "gearshape.fill") }
               Menu {
-                Button { pageEngineID = "apple"; appleOffline = true } label: {
+                Button { pageEngineID = "apple"; appleOffline = true; sheet = .offline } label: {
                   Label("Apple 离线口译", systemImage: appleOffline ? "checkmark.circle.fill" : "iphone")
                 }
                 Button {
@@ -2132,7 +2152,7 @@ struct TranslationStatusView: View {
                 Text(recognitionTier.explanation)
               } label: { Label("识别精度：\(recognitionTier.label)", systemImage: "slider.horizontal.3") }
             } label: {
-              Image(systemName: "gearshape").font(.system(size: 27, weight: .medium))
+              Image(systemName: "gearshape.fill").font(.system(size: 27, weight: .medium))
                 .frame(maxWidth: .infinity, minHeight: 52)
                 .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
                 .contentShape(Rectangle())
@@ -2183,26 +2203,6 @@ struct TranslationStatusView: View {
           } else if continuous && speech.recording && !speech.text.isEmpty {
             Text("正在识别：\(speech.text)").font(.caption2).foregroundStyle(Color.secondary).lineLimit(1)
           }
-          // Bottom row: small icons close to the bottom edge, no big frame.
-          HStack(spacing: 26) {
-            Button { beginEditing(up: true) } label: { Image(systemName: "keyboard") }
-              .accessibilityLabel("键盘输入").disabled(locked)
-            Button { clearInterpreterScreen() } label: { Image(systemName: "trash") }
-              .accessibilityLabel("删除 / 清屏")
-            Button {
-              if !top.isEmpty { speech.speak(top, locale: remote.id) }
-              else if !bottom.isEmpty { speech.speak(bottom, locale: local.id) }
-            } label: { Image(systemName: "speaker.wave.2") }
-              .accessibilityLabel("朗读译文").disabled(locked || (top.isEmpty && bottom.isEmpty))
-            Button {
-              let text = captionBuffer.sideText(localSide: false)
-              UIPasteboard.general.string = text.isEmpty ? captionBuffer.sideText(localSide: true) : text
-            } label: { Image(systemName: "doc.on.doc") }
-              .accessibilityLabel("复制译文").disabled(top.isEmpty && bottom.isEmpty)
-            Button { toggleFavorite() } label: {
-              Image(systemName: isFavorite ? "star.fill" : "star").foregroundStyle(isFavorite ? Color.orange : accent)
-            }.accessibilityLabel(isFavorite ? "取消收藏" : "收藏").disabled(captionBuffer.captions.isEmpty || locked)
-          }.font(.system(size: 17)).foregroundStyle(accent).padding(.top, 2).padding(.bottom, 2)
         }
       }.padding(.horizontal, geo.size.width > 600 ? 26 : 15).padding(
         .vertical, geo.size.height < 650 ? 2 : 5
@@ -2738,25 +2738,31 @@ struct TranslationStatusView: View {
     let accumulated = captionBuffer.sideText(localSide: up)
     let captionFont = Font.system(size: SafeNumericPreference.font(fontSize), weight: .medium)
     return VStack(spacing: 5) {
-      HStack(spacing: 14) {
-        Text(up ? local.name : remote.name).font(.caption.bold()).foregroundStyle(.secondary)
-        Spacer()
-        if editing {
-          Button("取消") { preserveDraft() }.font(.caption)
-          Button { sendDraft(up: up) } label: { Image(systemName: "paperplane.fill") }.accessibilityLabel("发送翻译").disabled(locked || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-          PasteButton(payloadType: String.self) { values in if let text = values.first { changeDraft(text, composing: false, up: up) } }.labelStyle(.iconOnly).accessibilityLabel("粘贴文字").disabled(draftComposing)
-          Button { changeDraft("", composing: false, up: up) } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("清空输入").disabled(draftComposing)
-        } else {
-          Button { speech.speak(latest, locale: (up ? local : remote).id) } label: { Image(systemName: "speaker.wave.2") }
-            .accessibilityLabel("朗读最新一句").disabled(locked || typing || latest.isEmpty)
-          Button { UIPasteboard.general.string = accumulated } label: { Image(systemName: "doc.on.doc") }
-            .accessibilityLabel("复制本侧字幕").disabled(accumulated.isEmpty)
-          Button { beginEditing(up: up) } label: { Image(systemName: "pencil") }
-            .accessibilityLabel("编辑").disabled(locked || typing)
-        }
-      }.font(.system(size: 17)).foregroundStyle(accent).buttonStyle(.borderless)
       if editing {
-        InterpreterInput(value: draft, fontSize: SafeNumericPreference.font(fontSize), label: "输入\(up ? local.name : remote.name)",
+        // Swipe down on this header cancels editing (the draft is kept);
+        // there is no separate close button.
+        VStack(spacing: 4) {
+          Capsule().fill(Color.secondary.opacity(0.4)).frame(width: 40, height: 5)
+          HStack {
+            Text(up ? local.name : remote.name).font(.caption.bold()).foregroundStyle(.secondary)
+            Spacer()
+            Text("下滑取消").font(.caption2).foregroundStyle(.secondary)
+          }
+        }.contentShape(Rectangle())
+          .gesture(DragGesture(minimumDistance: 20).onEnded { value in
+            if value.translation.height > 50,
+               abs(value.translation.height) > abs(value.translation.width) {
+              preserveDraft()
+            }
+          })
+      } else {
+        HStack {
+          Text(up ? local.name : remote.name).font(.caption.bold()).foregroundStyle(.secondary)
+          Spacer()
+        }
+      }
+      if editing {
+        InterpreterInput(value: draft, fontSize: 17, label: "输入\(up ? local.name : remote.name)",
           onSubmit: { sendDraft(up: up) }) { text, composing in
           changeDraft(text, composing: composing, up: up)
         }.frame(maxHeight: .infinity)
@@ -2773,13 +2779,29 @@ struct TranslationStatusView: View {
         Toggle("同传自动翻译", isOn: $interpreterAutoTranslate).font(.caption2)
         if interpreterAutoTranslate { Text(appleOffline ? "停顿后自动离线翻译。发送可结束输入。" : "停顿后自动翻译，可能产生 API 费用。发送可结束输入。").font(.caption2).foregroundStyle(.secondary) }
         if !draftWarning.isEmpty { Text(draftWarning).font(.caption2).foregroundStyle(.orange) }
+        HStack(spacing: 12) {
+          Button { preserveDraft() } label: {
+            Text("取消").font(.headline)
+              .frame(maxWidth: .infinity, minHeight: 52)
+              .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(Color.primary).accessibilityLabel("取消输入")
+          Button { sendDraft(up: up) } label: {
+            Label("发送", systemImage: "paperplane.fill").font(.headline)
+              .frame(maxWidth: .infinity, minHeight: 52)
+              .background(Color.indigo, in: RoundedRectangle(cornerRadius: 16))
+              .contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(Color.white).accessibilityLabel("发送翻译")
+            .disabled(locked || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .opacity(locked || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
+        }
       } else if captionBuffer.captions.isEmpty && latest.isEmpty && !busy {
         Button { beginEditing(up: up) } label: {
-          VStack(spacing: 5) {
-            Image(systemName: "keyboard").font(.system(size: typing ? 20 : 30, weight: .light))
-            if !typing { Text("点击输入，或用下方麦克风说话").font(.subheadline) }
-          }.foregroundStyle(Color.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
-        }.disabled(locked || typing)
+          Text(typing ? "" : "点击输入，或用下方麦克风说话").font(.subheadline)
+            .foregroundStyle(Color.secondary)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).disabled(locked || typing)
       } else {
         ScrollViewReader { proxy in
           ScrollView {
@@ -2793,7 +2815,7 @@ struct TranslationStatusView: View {
                 provisionalRow(provisional, up: up, font: captionFont)
               }
               Color.clear.frame(height: 1).id(up ? "captionEndLocal" : "captionEndRemote")
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4).padding(.bottom, 30)
           }
           .onChange(of: captionBuffer.captions.count) { _, _ in scrollCaption(proxy, side: up, force: true) }
           .onChange(of: captionBuffer.provisional?.original) { _, _ in scrollCaption(proxy, side: up) }
@@ -2810,10 +2832,26 @@ struct TranslationStatusView: View {
           }
         }.frame(maxHeight: .infinity)
       }
+      if !typing {
+        HStack(spacing: 2) {
+          Button { beginEditing(up: up) } label: {
+            Image(systemName: "keyboard").font(.system(size: 15)).frame(width: 28, height: 32).contentShape(Rectangle())
+          }.accessibilityLabel("键盘输入").disabled(locked)
+          Button { speech.speak(latest, locale: (up ? local : remote).id) } label: {
+            Image(systemName: "speaker.wave.2").font(.system(size: 15)).frame(width: 28, height: 32).contentShape(Rectangle())
+          }.accessibilityLabel("朗读最新一句").disabled(locked || latest.isEmpty)
+          Button { UIPasteboard.general.string = accumulated } label: {
+            Image(systemName: "doc.on.doc").font(.system(size: 15)).frame(width: 28, height: 32).contentShape(Rectangle())
+          }.accessibilityLabel("复制本侧字幕").disabled(accumulated.isEmpty)
+          Button { toggleFavorite() } label: {
+            Image(systemName: isFavorite ? "star.fill" : "star")
+              .font(.system(size: 15)).frame(width: 28, height: 32).contentShape(Rectangle())
+              .foregroundStyle(isFavorite ? Color.orange : accent)
+          }.accessibilityLabel(isFavorite ? "取消收藏" : "收藏").disabled(captionBuffer.captions.isEmpty || locked)
+          Spacer()
+        }.foregroundStyle(accent).buttonStyle(.borderless)
+      }
     }.padding(typing ? 8 : 13)
-      // Reserve room inside the card for the microphone overlaid at its
-      // bottom center, so captions are not hidden behind it.
-      .padding(.bottom, editingSide == nil && !editing ? 54 : 0)
       .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 22))
   }
   func submitText(_ text: String, up: Bool, recognizedSpeech: Bool = false) {

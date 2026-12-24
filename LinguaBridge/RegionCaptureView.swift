@@ -197,6 +197,21 @@ private struct RegionCapturePollKey: Equatable {
         channelSection
       }.background { AppleFeatureTranslationHost(translator: apple) }
         .navigationTitle("跨应用区域翻译")
+        .onAppear {
+          if independentEngineID.isEmpty { independentEngineID = FeatureTranslationEngine.appleID }
+        }
+        .safeAreaInset(edge: .bottom) {
+          HStack(spacing: 12) {
+            Button { if armed == nil { prepare() } } label: {
+              Label("开始区域翻译", systemImage: "crop")
+                .font(.headline).frame(maxWidth: .infinity).padding(.vertical, 12)
+            }.buttonStyle(.borderedProminent)
+              .disabled(channel == nil || !foregroundActive || sceneCaptured || pipSelection != nil)
+            if armed != nil, let bundle = Bundle.main.bundleIdentifier {
+              RegionSystemPicker(extensionID: bundle + ".BroadcastOCR").frame(width: 50, height: 50)
+            }
+          }.padding(.horizontal, 16).padding(.vertical, 8).background(.bar)
+        }
   }
   private var capturePresentation: some View {
     captureForm
@@ -359,7 +374,7 @@ private struct RegionCapturePollKey: Equatable {
           Text("采集状态只能检测本 App 的场景，不代表其他 App 未在录屏。准备或清理前请在控制中心确认没有其他广播。")
             .font(.caption).foregroundStyle(.secondary)
           if channel == nil {
-            Text("共享容器不可用：请检查主 App 与广播扩展的全能签 App Group 权限是否一致。跨应用广播暂不可用；返回屏幕翻译页仍可使用截图区域翻译或本机视频区域翻译。")
+            Text("共享容器不可用：请检查主 App 与广播扩展的全能签 App Group 权限是否一致。跨应用广播暂不可用；返回屏幕翻译页仍可使用截图区域翻译。")
               .font(.footnote).foregroundStyle(.secondary)
           }
           Toggle("目标画面为横屏", isOn: $landscape).disabled(armed != nil)
@@ -415,7 +430,7 @@ private struct RegionCapturePollKey: Equatable {
           Toggle("跟随区域翻译引擎", isOn: $followsRegion)
             .disabled(returnTicket != nil || translationEnabled || cloudConfirmation || translationTask != nil || pipSelection != nil)
           if !followsRegion {
-            FeatureEnginePicker(providers: store.providers, selection: $independentEngineID)
+            IndependentEnginePicker(providers: store.providers, selection: $independentEngineID)
               .disabled(returnTicket != nil || translationEnabled || cloudConfirmation || translationTask != nil || pipSelection != nil)
           }
           Text("实际引擎：\(engineDescription)").font(.caption)

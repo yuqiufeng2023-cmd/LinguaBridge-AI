@@ -1,3 +1,4 @@
+import UIKit
 import SwiftUI
 import VisionKit
 import AVFoundation
@@ -10,6 +11,9 @@ import AVFoundation
   @Environment(\.openURL) private var openURL
   @EnvironmentObject private var store: Store
   let selected: (String) -> Void
+  // Page engine passed in (photo page choice), not the global active one.
+  let pageProvider: Provider?
+  let localFirst: Bool
   @State private var fromID: String
   @State private var toID: String
   @State private var permitted = false
@@ -28,22 +32,26 @@ import AVFoundation
   @AppStorage(TranslationPreferences.glossaryKey) private var translationGlossary = ""
   @State private var offline = false
   @StateObject private var appleTranslator = AppleFeatureTranslator()
-  init(from: Language, to: Language, selected: @escaping (String) -> Void) {
+  init(from: Language, to: Language, provider: Provider? = nil, localFirst: Bool = false,
+       selected: @escaping (String) -> Void) {
     self.selected = selected
+    self.pageProvider = provider
+    self.localFirst = localFirst
     _fromID = State(initialValue: from.id); _toID = State(initialValue: to.id)
   }
+  private var engineProvider: Provider { pageProvider ?? store.current }
   private var from: Language { Language.all.first { $0.id == fromID } ?? Language.all[0] }
   private var to: Language { Language.all.first { $0.id == toID } ?? Language.all[1] }
   private var context: ScreenshotRequestContext {
-    .init(snapshot: .init(input: recognized, sourceID: fromID, targetID: toID), provider: store.current,
+    .init(snapshot: .init(input: recognized, sourceID: fromID, targetID: toID), provider: engineProvider,
       positioned: false, cloudSettings: .init(prompt: translationPrompt, style: "", scene: translationScene,
         glossary: translationGlossary, credentialRevision: store.credentialRevision))
   }
   private var configurationIssue: String? {
-    if store.current.appleAIUnavailable { return nil }
+    if engineProvider.appleAIUnavailable || localFirst { return nil }
     guard store.configurationWritable else { return "配置尚未恢复，请先在设置中重新读取配置。" }
-    guard !store.current.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "请先配置翻译模型。" }
-    if let issue = store.current.textModelIssue { return issue }
+    guard !engineProvider.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return "请先配置翻译模型。" }
+    if let issue = engineProvider.textModelIssue { return issue }
     return authenticated ? nil : "请先配置翻译引擎和密钥，或解锁设备后重试。"
   }
   var body: some View {
@@ -64,12 +72,18 @@ import AVFoundation
                   Text(issue).font(.caption).foregroundStyle(.orange)
                   Button("重新检查翻译配置") { refreshAuthentication() }
                 }
-                Button("翻译此区域 · \(store.current.name)") { translate() }.disabled(configurationIssue != nil || recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("翻译此区域 · \(engineProvider.name)") { translate() }.disabled(configurationIssue != nil || recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button("Apple 离线翻译此区域") { offline = true }
               }
             }
             if !message.isEmpty { Text(message).font(.footnote).foregroundStyle(.orange) }
-            if resultContext == context && store.configurationWritable && !translated.isEmpty { Section("译文") { Text(translated).textSelection(.enabled); ShareLink(item: translated) } }
+            if resultContext == context && store.configurationWritable && !translated.isEmpty {
+              Section("译文") {
+                Text(translated).textSelection(.enabled)
+                Button("复制译文") { UIPasteboard.general.string = translated }
+                ShareLink(item: translated)
+              }
+            }
             Section {
               Button("继续扫描") { cancel(); recognized = ""; translated = ""; message = ""; refreshCamera() }
               Button("导入拍照翻译页面") { cancel(); selected(recognized); dismiss() }.disabled(translationTask != nil)
@@ -138,8 +152,8 @@ import AVFoundation
     failure = ""; permitted = true
   }
   private func refreshAuthentication() {
-    authenticated = store.current.isAppleFoundationModels
-      || (store.configurationWritable && TranslationAPI.canAuthenticate(store.current, key: KeyStore.availableKey(store.current)))
+    authenticated = localFirst || engineProvider.isAppleFoundationModels
+      || (store.configurationWritable && TranslationAPI.canAuthenticate(engineProvider, key: KeyStore.availableKey(engineProvider)))
   }
   private func cancel() {
     operation = UUID()
@@ -150,15 +164,20 @@ import AVFoundation
     cancel(); translated = ""; resultContext = nil
   }
   private func translate() {
-    guard translationTask == nil, phase == .active, !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, fromID != toID else { return }
+    guard translationTask == nil, phase == .active, !recognized.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+    guard fromID != toID else { message = "原文与译文语言相同，请更换译文语言。"; return }
     refreshAuthentication()
     if let issue = configurationIssue { message = issue; return }
     let captured = context, input = recognized, src = from, dst = to, provider = captured.provider
     guard let settings = captured.cloudSettings else { return }
     let key: String
-    do { key = provider.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(provider) }
-    catch { message = error.localizedDescription; return }
-    guard provider.isAppleFoundationModels || TranslationAPI.canAuthenticate(provider, key: key) else { message = "请先配置翻译引擎和密钥。"; return }
+    if localFirst || provider.appleAIUnavailable {
+      key = ""
+    } else {
+      do { key = provider.isAppleFoundationModels ? "" : try KeyStore.requireAvailableKey(provider) }
+      catch { message = error.localizedDescription; return }
+      guard provider.isAppleFoundationModels || TranslationAPI.canAuthenticate(provider, key: key) else { message = "请先配置翻译引擎和密钥。"; return }
+    }
     let id = UUID()
     guard TranslationRunLease.shared.begin(.camera, id: id) else { message = "上次相机翻译仍在退出，请稍后重试。"; return }
     operation = id; cancelling = false; translated = ""; resultContext = nil; message = ""
@@ -166,7 +185,7 @@ import AVFoundation
       defer { TranslationRunLease.shared.finish(.camera, id: id); translationTask = nil; cancelling = false }
       do {
         let output: String
-        if provider.appleAIUnavailable {
+        if localFirst || provider.appleAIUnavailable {
           output = try await appleTranslator.translate(input, from: src.id, to: dst.id)
         } else {
           output = try await AuthorizedCloudTranslation(provider: provider, key: key, settings: settings).translate(
@@ -175,7 +194,7 @@ import AVFoundation
             }, currentKey: { provider.isAppleFoundationModels ? "" : KeyStore.availableKey(provider) })
         }
         guard operation == id, !Task.isCancelled, phase == .active, store.configurationWritable,
-          captured == context, provider.isAppleFoundationModels || KeyStore.matches(key, provider: provider) else { return }
+          captured == context, localFirst || provider.appleAIUnavailable || provider.isAppleFoundationModels || KeyStore.matches(key, provider: provider) else { return }
         translated = output; resultContext = captured
         store.record(.init(original: input, translated: output, from: src.name, to: dst.name, model: provider.model, kind: .photo))
       } catch { if operation == id, !Task.isCancelled { message = error.localizedDescription } }

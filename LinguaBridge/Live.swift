@@ -2504,6 +2504,12 @@ private final class LiveViewLifetime: ObservableObject {
   @State private var launchID = UUID()
   @State private var confirmClose = false
   @State private var showConfig = false
+  @State private var showHistory = false
+  @State private var showOffline = false
+  // This page's own text-translation engine choice (provider UUID),
+  // restored into the store on entry like the other pages, so pages do
+  // not drag each other's engine along. Empty follows the store.
+  @AppStorage("livePageEngineV1") private var pageEngineID = ""
   @State private var error = ""
   @AppStorage("liveFlipRemote") private var flip = true
   @AppStorage("liveAutoReconnect") private var autoReconnect = false
@@ -2814,7 +2820,7 @@ private final class LiveViewLifetime: ObservableObject {
   }
   private func autoKey(up: Bool) -> DraftAutoKey {
     .init(snapshot: draftSnapshot(up: up), enabled: interpreterAutoTranslate,
-      active: phase == .active && !showConfig && !confirmClose && typedRoute.configurationAvailable,
+      active: phase == .active && !showConfig && !showHistory && !showOffline && !confirmClose && typedRoute.configurationAvailable,
       composing: draftComposing, route: typedRoute)
   }
   private func sendDraft(up: Bool, automatic: Bool = false) {
@@ -2823,7 +2829,7 @@ private final class LiveViewLifetime: ObservableObject {
     guard !text.isEmpty, !activeOrLaunching, !typingBusy, !draftComposing,
       editing == (up ? .local : .remote) else { return }
     let route = typedRoute
-    guard route.permits(current: typedRoute), phase == .active, !showConfig, !confirmClose else { return }
+    guard route.permits(current: typedRoute), phase == .active, !showConfig, !showHistory, !showOffline, !confirmClose else { return }
     if automatic {
       guard InterpreterDraftPolicy.shouldSubmit(captured, current: draftSnapshot(up: up), baseline: draftBaseline,
         enabled: interpreterAutoTranslate, active: autoKey(up: up).active, busy: typingBusy,
@@ -2906,16 +2912,56 @@ private final class LiveViewLifetime: ObservableObject {
     live.stopByUser()
     handoffPendingHistoryOnExit()
   }
-  private func control(_ icon: String, _ label: String, caption: String? = nil,
-    disabled: Bool = false, action: @escaping () -> Void) -> some View {
+  // Small plain icon buttons pinned to each panel's bottom-left:
+  // keyboard / speak / copy / favorite (plus a small send while typing).
+  private func smallControl(_ icon: String, _ label: String,
+    disabled: Bool = false, tint: Color = .indigo, action: @escaping () -> Void) -> some View {
     Button(action: action) {
-      VStack(spacing: 2) {
-        Image(systemName: icon).font(.system(size: 19, weight: .semibold))
-          .frame(width: 44, height: 44)
-          .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
-        if let caption { Text(caption).font(.caption2).lineLimit(1) }
-      }
-    }.buttonStyle(.plain).foregroundStyle(Color.primary).disabled(disabled).accessibilityLabel(label)
+      Image(systemName: icon).font(.system(size: 17, weight: .medium))
+        .frame(width: 30, height: 30).contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(tint).disabled(disabled).accessibilityLabel(label)
+  }
+  // The text shown on one side, for copy/speak/favorite. While typing,
+  // the edited side reads the draft; the other side keeps its caption.
+  private func sideText(_ localSide: Bool) -> String {
+    if editing == (localSide ? .local : .remote) { return draft }
+    let autoDisplay = resultAutomatic && !typedMode
+    if autoDisplay { return live.automaticCaption(first: localSide == resultUp) }
+    return LiveScreenRouting.isSource(localSide: localSide, localToRemote: currentUp) ? displaySource : displayTarget
+  }
+  private func favoriteEntry(localSide: Bool) -> Entry? {
+    let mine = sideText(localSide), other = sideText(!localSide)
+    guard !mine.isEmpty, !other.isEmpty else { return nil }
+    // Either orientation counts, so both panels show the same star.
+    return store.history.first {
+      $0.kind == .live && (($0.original == mine && $0.translated == other)
+        || ($0.original == other && $0.translated == mine))
+    }
+  }
+  private func toggleFavorite(localSide: Bool) {
+    let mine = sideText(localSide), other = sideText(!localSide)
+    guard !mine.isEmpty, !other.isEmpty else { return }
+    if let entry = favoriteEntry(localSide: localSide) { store.toggleEntry(entry.id); return }
+    // No history row yet (e.g. history was off): save a starred record
+    // so the favorite is real, not just a filled icon.
+    store.record(.init(original: mine, translated: other,
+      from: language(localSide).name, to: language(!localSide).name,
+      model: resultModel.isEmpty ? store.current.model : resultModel, starred: true, kind: .live))
+  }
+  private func applyPageEngine() {
+    guard !activeOrLaunching, !typingBusy, editing == nil,
+      let id = UUID(uuidString: pageEngineID),
+      store.providers.contains(where: { $0.id == id }) else { return }
+    if store.active != id { store.active = id }
+  }
+  private func selectPageProvider(_ provider: Provider) {
+    pageEngineID = provider.id.uuidString
+    store.active = provider.id
+  }
+  private func selectPageModel(_ provider: Provider, model: String) {
+    var updated = provider; updated.model = model
+    pageEngineID = provider.id.uuidString
+    store.update(updated, activate: true)
   }
   private func scrollCaption(_ proxy: ScrollViewProxy, side: Bool, force: Bool = false) {
     let now = ProcessInfo.processInfo.systemUptime
@@ -2929,65 +2975,63 @@ private final class LiveViewLifetime: ObservableObject {
     let lang = language(localSide)
     let isSource = LiveScreenRouting.isSource(localSide: localSide, localToRemote: currentUp)
     let autoDisplay = resultAutomatic && !typedMode
-    let text = autoDisplay ? live.automaticCaption(first: localSide == resultUp) : (isSource ? displaySource : displayTarget)
+    let text = sideText(localSide)
     let isEditing = editing == (localSide ? .local : .remote)
     let isRecording = live.active && live.ready && !live.finishing && (activeAudioAutomatic || activeAudioUp == localSide)
     let isConnecting = live.active && !live.ready && !live.finishing && (activeAudioAutomatic || activeAudioUp == localSide)
     let isQueued = reverseAfterFinish == localSide
     let isFinishing = live.active && live.finishing && (activeAudioAutomatic || activeAudioUp == localSide)
-    let micTitle = isEditing ? "发送" : (isQueued ? "取消切换" : (isConnecting ? "连接中·取消" : (isRecording ? "停止" : (isFinishing ? "再次说话" : "说话"))))
-    let visibleMicTitle = lang.id.hasPrefix("it") ? (isEditing ? "Invia" : (isQueued ? "Annulla" : (isConnecting ? "Connetto" : (isRecording ? "Stop" : (isFinishing ? "Riparla" : "Parla"))))) : micTitle
-    let micIcon = isEditing ? "paperplane.fill" : (isQueued ? "xmark" : (isRecording || isConnecting ? "stop.fill" : "mic.fill"))
+    let micTitle = isQueued ? "取消切换" : (isConnecting ? "连接中·取消" : (isRecording ? "停止" : (isFinishing ? "再次说话" : "说话")))
+    let visibleMicTitle = lang.id.hasPrefix("it") ? (isQueued ? "Annulla" : (isConnecting ? "Connetto" : (isRecording ? "Stop" : (isFinishing ? "Riparla" : "Parla")))) : micTitle
+    let micIcon = isQueued ? "xmark" : (isRecording || isConnecting ? "stop.fill" : "mic.fill")
     let isOtherSideEditing = editing != nil && !isEditing
+    // Embedded realtime has one microphone, centered in the lower
+    // (local) panel, owning the whole bidirectional automatic session.
+    // Typing hides the big microphone: return key or the small send
+    // button submits, swipe down from the panel top cancels.
+    let micVisible = editing == nil && (!embedded || localSide)
+    let favorite = !activeOrLaunching && favoriteEntry(localSide: localSide)?.starred == true
     return VStack(alignment: .leading, spacing: 6) {
       HStack(spacing: 4) {
-        if embedded { Text(lang.name).font(.headline) } else { languagePicker(localSide: localSide) }
+        Text(lang.name).font(.headline)
         Text(isEditing ? (lang.id.hasPrefix("it") ? "Testo" : "输入") : (autoDisplay ? (lang.id.hasPrefix("it") ? "Sottotitoli" : "双向字幕") : (lang.id.hasPrefix("it") ? (isSource ? "Originale" : "Traduzione") : (isSource ? "原文" : "译文"))))
           .font(.caption).foregroundStyle(.secondary)
         Spacer(minLength: 0)
-        if !isEditing {
-          control("doc.on.doc", "复制\(lang.name)字幕", disabled: text.isEmpty || isOtherSideEditing) {
-            UIPasteboard.general.string = text
-          }
-          control("speaker.wave.2", "朗读\(lang.name)字幕",
-            disabled: text.isEmpty || activeOrLaunching || typingBusy || isOtherSideEditing) {
-            speech.error = ""
-            speech.speak(text, locale: lang.id)
-          }
-        } else {
-          PasteButton(payloadType: String.self) { values in if let text = values.first { changeDraft(text, composing: false, up: localSide) } }.labelStyle(.iconOnly).accessibilityLabel("粘贴文字").disabled(draftComposing)
-          Button { changeDraft("", composing: false, up: localSide) } label: { Image(systemName: "xmark.circle") }.accessibilityLabel("清空输入").disabled(draftComposing)
-          Button("取消") { cancelEditing() }.font(.subheadline)
-        }
       }
       if isEditing {
+        // Inline editor in this panel, like the home page: return sends
+        // (marked/pinyin composing text keeps the system confirm and
+        // never submits), auto-translate pauses while composing.
         InterpreterInput(value: draft, fontSize: fontSize, label: "输入\(lang.name)文字",
           onSubmit: { sendDraft(up: localSide) }) { text, composing in
           changeDraft(text, composing: composing, up: localSide)
-        }.modifier(InterpreterAutoSubmit(key: autoKey(up: localSide)) { key in
-          guard key == autoKey(up: localSide) else { return }
-          sendDraft(up: localSide, automatic: true)
-        })
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+          .modifier(InterpreterAutoSubmit(key: autoKey(up: localSide)) { key in
+            guard key == autoKey(up: localSide) else { return }
+            sendDraft(up: localSide, automatic: true)
+          })
         if typingBusy { ProgressView("正在翻译…").font(.caption2) }
         if !draftWarning.isEmpty { Text(draftWarning).font(.caption2).foregroundStyle(.orange) }
-        Toggle("实时同传自动翻译", isOn: $interpreterAutoTranslate).font(.caption2)
-        if interpreterAutoTranslate { Text("停顿后自动翻译，可能产生 API 费用。发送可结束输入。").font(.caption2).foregroundStyle(.secondary) }
       } else {
         ScrollViewReader { proxy in
           ScrollView {
             VStack(alignment: .leading, spacing: 0) {
               if text.isEmpty && !activeOrLaunching && !typingBusy && editing == nil {
                 Button { beginEditing(localSide) } label: {
-                  Text(lang.id.hasPrefix("it") ? "Tocca per scrivere o usa il microfono" : "点击输入文字，或使用麦克风")
+                  Text(lang.id.hasPrefix("it") ? "Tocca per scrivere" : (localSide ? "点击输入文字，或使用下方麦克风" : "点击输入文字"))
                     .font(.system(size: CGFloat(fontSize))).foregroundStyle(Color.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }.buttonStyle(.plain)
               } else {
+                // After a translation, tapping the text re-opens the
+                // inline editor on this side.
                 Text(text.isEmpty ? (lang.id.hasPrefix("it") ? (isSource ? "In attesa della trascrizione…" : "La traduzione apparirà qui") : (isSource ? "等待原文字幕…" : "译文将显示在这里")) : text)
                   .font(.system(size: CGFloat(fontSize)))
                   .foregroundStyle(text.isEmpty ? Color.secondary : Color.primary)
                   .textSelection(.enabled)
                   .frame(maxWidth: .infinity, alignment: .leading)
+                  .contentShape(Rectangle())
+                  .onTapGesture { beginEditing(localSide) }
               }
               if isSource && live.active && !live.provisionalSource.isEmpty && !typedMode {
                 Text(lang.id.hasPrefix("it") ? "Trascrizione provvisoria" : "正在识别 · 临时原文（未确认）").font(.caption2).foregroundStyle(.secondary).padding(.top, 6)
@@ -3001,7 +3045,8 @@ private final class LiveViewLifetime: ObservableObject {
               }
               Color.clear.frame(height: 1).id("captionEnd")
             }
-          }.onChange(of: text) { _, _ in
+          }.scrollDismissesKeyboard(.interactively)
+          .onChange(of: text) { _, _ in
             if live.active { scrollCaption(proxy, side: localSide) }
           }.onChange(of: live.provisionalSource) { _, _ in
             if live.active && isSource { scrollCaption(proxy, side: localSide) }
@@ -3019,34 +3064,72 @@ private final class LiveViewLifetime: ObservableObject {
           .onDisappear { pendingCaptionScroll.removeValue(forKey: localSide); lastCaptionScroll.removeValue(forKey: localSide) }
         }
       }
-      HStack {
-        control("keyboard", "输入\(lang.name)文字", disabled: activeOrLaunching || typingBusy || editing != nil) {
-          beginEditing(localSide)
+      Spacer(minLength: 0)
+      ZStack {
+        HStack(spacing: 2) {
+          smallControl("keyboard", isEditing ? "取消输入" : "输入\(lang.name)文字",
+            disabled: activeOrLaunching || typingBusy || isOtherSideEditing || (isEditing && draftComposing)) {
+            if isEditing { cancelEditing() } else { beginEditing(localSide) }
+          }
+          smallControl("speaker.wave.2", "朗读\(lang.name)字幕",
+            disabled: text.isEmpty || activeOrLaunching || typingBusy || isOtherSideEditing) {
+            speech.error = ""
+            speech.speak(text, locale: lang.id)
+          }
+          smallControl("doc.on.doc", "复制\(lang.name)字幕",
+            disabled: text.isEmpty || isOtherSideEditing) {
+            UIPasteboard.general.string = text
+          }
+          smallControl(favorite ? "star.fill" : "star", favorite ? "取消收藏" : "收藏",
+            disabled: text.isEmpty || sideText(!localSide).isEmpty || activeOrLaunching || typingBusy || editing != nil,
+            tint: favorite ? .orange : .indigo) {
+            toggleFavorite(localSide: localSide)
+          }
+          if isEditing {
+            smallControl("paperplane.fill", "发送翻译",
+              disabled: typingBusy || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+              sendDraft(up: localSide)
+            }
+          }
+          Spacer(minLength: 0)
         }
-        Spacer()
-        if !embedded || localSide {
+        if micVisible {
           MicrophoneControlButton(icon: micIcon, title: visibleMicTitle,
             label: "\(lang.name) · \(visibleMicTitle)",
             active: isRecording, warning: isQueued || isConnecting,
-            disabled: typingBusy || (embedded && sessionState == .stopping && !isEditing) || isOtherSideEditing ||
-              (isEditing && (draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))) {
+            disabled: typingBusy || (embedded && sessionState == .stopping)) {
             mic(localSide)
           }
         }
-        Spacer()
-        // Equal spacer keeps the microphone in the center.
-        Color.clear.frame(width: 44, height: 44)
+      }.frame(minHeight: micVisible ? 72 : 36)
+      if isEditing {
+        HStack(spacing: 12) {
+          Button("取消") { cancelEditing() }.font(.headline)
+            .frame(maxWidth: .infinity, minHeight: 52).background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+          Button { sendDraft(up: localSide) } label: { Label("发送", systemImage: "paperplane.fill").font(.headline) }
+            .frame(maxWidth: .infinity, minHeight: 52).background(Color.indigo, in: RoundedRectangle(cornerRadius: 14)).foregroundStyle(.white)
+            .disabled(typingBusy || draftComposing || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
       }
     }.padding(12)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
       .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 22))
       .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(Color.secondary.opacity(0.13)))
       .rotationEffect(.degrees(!localSide && flip && !isEditing ? 180 : 0))
+      // Swipe down from the top of the editing panel cancels typing
+      // (no big cancel button); composing text is never discarded.
+      .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+        guard isEditing, value.startLocation.y < 64, value.translation.height > 56,
+          abs(value.translation.width) < value.translation.height, !draftComposing else { return }
+        cancelEditing()
+      })
   }
   private var configuration: some View {
     NavigationStack {
       Form {
         Section("实时接口") {
+          LabeledContent("本页文字翻译引擎", value: "\(store.current.name) · \(store.current.model.isEmpty ? "未配置模型" : store.current.model)")
+          Text("引擎与模型在齿轮菜单里切换；这里只放高级项。").font(.caption).foregroundStyle(.secondary)
           if embedded { Text("实时同传固定使用自动双向识别：中文自动译意大利语，意大利语自动译中文，无需手动切换方向。").font(.caption).foregroundStyle(.secondary) }
           Picker("语音模式", selection: $fixedLanguage) {
             Text("指定语种 · 原文优先（推荐）").tag(true)
@@ -3134,7 +3217,7 @@ private final class LiveViewLifetime: ObservableObject {
           }
           Text("同传无固定总时长：每条连接到期前会自动续接新连接，续接期间收音本地暂存，字幕、编号与上下文不中断；早期字幕会滚动归档并已自动保存到历史。清屏只清除屏幕显示，不会断开连接。双屏打字仍使用主页面普通翻译模型。")
         }.font(.footnote)
-      }.navigationTitle("实时同传设置").navigationBarTitleDisplayMode(.inline)
+      }.navigationTitle("高级同传设置").navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { showConfig = false } } }
     }
   }
@@ -3149,24 +3232,88 @@ private final class LiveViewLifetime: ObservableObject {
       .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 12))
       .rotationEffect(.degrees(!localSide && flip ? 180 : 0))
   }
+  // The gear is a short menu, not the long form: history, this page's
+  // translation engine/model, Apple offline language packs, the typing
+  // auto-translate switch, and the advanced settings as a second level
+  // (every advanced option stays reachable there, nothing is deleted).
+  private var gearMenu: some View {
+    Menu {
+      Button { showHistory = true } label: { Label("历史记录", systemImage: "clock") }
+        .disabled(typingBusy)
+      Menu {
+        Text("当前：\(store.current.name) · \(store.current.model.isEmpty ? "未配置模型" : store.current.model)")
+        Button {
+          if let id = store.activateAppleFoundationModels() { pageEngineID = id.uuidString }
+        } label: {
+          Label("苹果AI（免费）", systemImage: store.activeIsAppleFoundationModels ? "checkmark.circle.fill" : "sparkles")
+        }
+        // The Apple AI provider is the pinned entry above; excluding it
+        // here prevents a duplicate menu row.
+        ForEach(store.providers.filter { !$0.isAppleFoundationModels }) { provider in
+          Section(provider.name) {
+            Button { selectPageProvider(provider) } label: {
+              Label(provider.model.isEmpty ? "未配置模型" : provider.model,
+                systemImage: store.active == provider.id ? "checkmark.circle.fill" : "circle")
+            }.disabled(provider.model.isEmpty || provider.textModelIssue != nil)
+            ForEach((store.favorites[provider.id.uuidString] ?? []).filter { provider.mode != .gemini || Provider.geminiTextModelIssue($0) == nil }, id: \.self) { model in
+              Button(model) { selectPageModel(provider, model: model) }
+            }
+          }
+        }
+      } label: { Label("选择本页翻译引擎 / 模型", systemImage: "cpu") }
+        .disabled(activeOrLaunching || typingBusy)
+      // Apple offline lives with its language packs: realtime voice
+      // still needs the OpenAI transcription key plus the engine above.
+      Button { showOffline = true } label: { Label("Apple 离线翻译 / 语言包", systemImage: "arrow.down.circle") }
+        .disabled(typingBusy)
+      Toggle("输入后自动翻译", isOn: $interpreterAutoTranslate)
+      Button { showConfig = true } label: { Label("高级同传设置", systemImage: "slider.horizontal.3") }
+        .disabled(activeOrLaunching || typingBusy)
+    } label: {
+      Image(systemName: "gearshape.fill").font(.system(size: 27, weight: .medium))
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .contentShape(Rectangle())
+    }.foregroundStyle(Color.indigo).accessibilityLabel("设置菜单").disabled(editing != nil)
+  }
+  // 180° flip on a plain white card like its neighbours (no selected
+  // tint); a small dot marks the flipped state.
+  private var flipButton: some View {
+    Button { flip.toggle() } label: {
+      Image(systemName: "arrow.trianglehead.clockwise.rotate.90")
+        .font(.system(size: 27, weight: .medium))
+        .frame(maxWidth: .infinity, minHeight: 52)
+        .background(Color(uiColor: .systemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .overlay(alignment: .bottom) {
+          if flip { Circle().fill(Color.indigo).frame(width: 6, height: 6).padding(.bottom, 6) }
+        }
+        .contentShape(Rectangle())
+    }.buttonStyle(.plain).foregroundStyle(Color.indigo)
+      .disabled(editing != nil)
+      .accessibilityLabel(flip ? "对方屏幕180度，点击恢复0度" : "对方屏幕0度，点击旋转180度")
+      .accessibilityValue(flip ? "已翻转" : "未翻转")
+  }
   var body: some View {
     NavigationStack {
       VStack(spacing: 8) {
         if editing == .local { compactTranslation(localSide: false) }
         else { panel(localSide: false) }
-        LanguageSelectionBar(swapDisabled: !canChangeLanguages, swapLabel: "互换双方语言", onSwap: { swapLanguages() },
-          left: { languagePicker(localSide: true) }, right: { languagePicker(localSide: false) })
-        if embedded { InterpretationModePicker(mode: $mode, onSelect: onSelectMode) }
-        HStack(spacing: 8) {
-          TranslationActionButton(icon: "arrow.left.arrow.right", label: "互换双方语言",
-            disabled: !canChangeLanguages) { swapLanguages() }
-          TranslationActionButton(icon: "arrow.trianglehead.clockwise.rotate.90",
-            label: flip ? "对方屏幕180度，点击恢复0度" : "对方屏幕0度，点击旋转180度",
-            disabled: editing != nil, selected: flip) { flip.toggle() }
-          TranslationActionButton(icon: "trash", label: "清除当前屏幕字幕") { clearScreen() }
-          TranslationActionButton(icon: "gearshape", label: "实时同传设置",
-            disabled: activeOrLaunching || typingBusy || editing != nil) { showConfig = true }
-        }.frame(maxWidth: .infinity, alignment: .center)
+        // Middle three rows between the panels: language choice, the
+        // text-only mode switch, then swap / 180° / clear / gear.
+        // Typing hides them so the inline editor gets the room.
+        if editing == nil {
+          LanguageSelectionBar(swapDisabled: !canChangeLanguages, swapLabel: "互换双方语言", onSwap: { swapLanguages() },
+            left: { languagePicker(localSide: true) }, right: { languagePicker(localSide: false) })
+          if embedded { InterpretationModePicker(mode: $mode, onSelect: onSelectMode) }
+          HStack(spacing: 8) {
+            TranslationActionButton(icon: "arrow.left.arrow.right", label: "互换双方语言",
+              disabled: !canChangeLanguages) { swapLanguages() }
+            flipButton
+            TranslationActionButton(icon: "trash", label: "删除 / 清除当前屏幕字幕",
+              disabled: draftComposing) { clearScreen() }
+            gearMenu
+          }.frame(maxWidth: .infinity, alignment: .center)
+        }
         if editing == .remote { compactTranslation(localSide: true) }
         else { panel(localSide: true) }
         if editing == nil {
@@ -3252,6 +3399,10 @@ private final class LiveViewLifetime: ObservableObject {
         } }
         .interactiveDismissDisabled(historySaving || activeOrLaunching || typingBusy || editing != nil)
         .sheet(isPresented: $showConfig) { configuration }
+        .sheet(isPresented: $showHistory) { HistoryView().environmentObject(store) }
+        .sheet(isPresented: $showOffline) {
+          OfflineTranslationView(initial: "", fromID: local.id, toID: remote.id).environmentObject(store)
+        }
         .confirmationDialog("关闭会结束当前翻译。已定稿字幕已自动保存到历史，未发送的输入会被丢弃。", isPresented: $confirmClose, titleVisibility: .visible) {
           Button("结束并关闭", role: .destructive) { stopAll(); dismiss() }
           Button("继续", role: .cancel) {}
@@ -3317,6 +3468,7 @@ private final class LiveViewLifetime: ObservableObject {
             }
           }
           _ = live.foregroundChanged(phase == .active)
+          applyPageEngine()
           backend = store.current.mode == .gemini ? .gemini : .openAI
           if !Language.all.contains(where: { $0.id == localID }) { localID = "zh-CN" }
           if !Language.all.contains(where: { $0.id == remoteID }) { remoteID = "it-IT" }
