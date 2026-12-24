@@ -25,11 +25,11 @@ checks = [
   ('export streams to temp file', 'MediaCueStreaming.export(' in s and 'MediaSubtitleDocument(fileURL: url)' in s),
   ('document is file-backed', 'FileWrapper(url: fileURL' in s),
   ('playback uses windowed source', 'source: try job.cueSource()' in s and 'MediaWindowedCaptionBox' in s),
-  ('burn refuses before materializing', 'materializedCues(limit: MediaBurnPolicy.maximumCues)' in s),
+  ('burn refuses before materializing', 'guard totalCount <= limit else { throw MediaSubtitleError.tooManyCues }' in s),
   ('history saves all segments', 'historyEntries()' in s and 'recordMediaEntries(entries)' in s),
   ('segment browsing wired', 'job.showSegment(' in s and 'job.shownCues' in s),
   ('7-day bound copy retained', '最长7天' in s),
-  ('per-segment bound copy retained', '每段最长2小时' in s),
+  ('per-segment bound copy retained', '每2小时一段' in s),
 ]
 assert all(ok for _, ok in checks), [name for name, ok in checks if not ok]
 print(f'PASS {len(checks)} P2 source integration checks (not native runtime)')

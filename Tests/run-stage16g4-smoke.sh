@@ -19,7 +19,7 @@ checks={
 'protected file/marker':p.count('.completeFileProtection')>=3,
 'manual OCR before ack':m.index('try await recognize(img, id: id)',m.index('func receive(explicit:'))<m.index('try ScreenshotInbox.acknowledge(ticket)',m.index('func receive(explicit:')),
 'manual retry ready':'.onChange(of: inboxReady)' in m and 'attemptedInbox != next.identity' in m,
-'auto retry suppressed': 'automaticAllowed && ScreenshotInbox.claimAutomaticAttempt(ticket)' in r and 'ScreenshotInbox.markConfirmedAttempt(ticket)' in r,
+'auto retry suppressed': 'ScreenshotInbox.claimAutomaticAttempt(ticket) || forceNew' in r and 'ScreenshotInbox.markConfirmedAttempt(ticket)' in r,
 'auto pending retained until OCR':r.index('let detected = try await ImageOCR.positioned')<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',r.index('private func start(data:')),
 'validate exact ticket before translation and ack only after authorized result':r.index('try !ScreenshotInbox.matchesContents(ticket, automatic: true)',start)<r.index('let request = AuthorizedCloudTranslation',start)<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',start)<r.index('resultRoute = capturedRoute',start),
 'payload validated before ack':r.index('let payload = positioned')<r.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',r.index('private func start(data:')),

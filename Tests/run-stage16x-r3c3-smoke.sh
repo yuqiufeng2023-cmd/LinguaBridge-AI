@@ -27,7 +27,7 @@ checks = [
   ('recovery failure presented to user', '字幕存储恢复未完成' in view),
   ('cue source attempts recovery before export/play/history', 'attemptRecovery' in view),
   ('edit catch refreshes recovery state', view.count('refreshCueStoreRecoveryState') >= 3),
-  ('playback disabled while recovery-required', '播放原音视频及同步字幕' in view and view.count('cueStoreRecoveryRequired') >= 6),
+  ('playback disabled while recovery-required', '字幕存储恢复后可播放。' in view and view.count('cueStoreRecoveryRequired') >= 6),
   ('export disabled while recovery-required', '.disabled(job.cueStoreRecoveryRequired)' in view),
   ('history save disabled while recovery-required', '!job.canSave || job.cueStoreRecoveryRequired' in view),
   ('edit entry disabled while recovery-required', '编辑字幕及时间' in view and '.disabled(job.cueStoreRecoveryRequired)' in view),

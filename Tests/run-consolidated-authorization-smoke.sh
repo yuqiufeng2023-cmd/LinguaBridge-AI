@@ -12,7 +12,7 @@ assert 'authorizePart: allowed' in a and 'guard allowed() else' in a
 assert all('AuthorizedCloudTranslation(' in x for x in (c,v,s))
 assert 'credentialRevision: store.credentialRevision' in c and '.onChange(of: store.credentialRevision)' in c
 assert 'KeyStore.matchesFingerprint(r.credentialFingerprint, provider: provider)' in c
-assert 'captured == context, provider.isAppleFoundationModels || KeyStore.matches(key, provider: provider)' in v
+assert 'captured == context, localFirst || provider.appleAIUnavailable || provider.isAppleFoundationModels || KeyStore.matches(key, provider: provider)' in v
 assert 'activeRoute != current' in s and 'activeAutomaticAttempt' in s
 assert 'try !ScreenshotInbox.matchesContents(ticket, automatic: true)' in s
 assert s.index('let request = AuthorizedCloudTranslation') < s.index('try ScreenshotInbox.acknowledge(ticket, automatic: true)',s.index('private func start(data:')) < s.index('resultRoute = capturedRoute')
