@@ -188,7 +188,7 @@ class UnifiedPlanTests(unittest.TestCase):
         workflow=(ROOT/'.github/workflows/build-ios.yml').read_text()
         build=(ROOT/'Scripts/build-ios.sh').read_text()
         probe=(ROOT/'Tests/check-stage16e7-native-sdk.sh').read_text()
-        self.assertIn('runs-on: macos-26-intel',workflow)
+        self.assertIn('runs-on: macos-15-intel',workflow)
         self.assertLess(workflow.index('bash Tests/check-stage16e7-native-sdk.sh'),workflow.index('bash Scripts/build-ios.sh'))
         self.assertIn('experimental-check',probe)
         self.assertNotIn('swiftc -typecheck',probe)
