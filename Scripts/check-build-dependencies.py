@@ -172,14 +172,14 @@ def check(root=ROOT, checkout=None):
         return result
     for config in configurations(project_object).values():
         require(not any(k in config for k in ('CODE_SIGN_ENTITLEMENTS','DEVELOPMENT_TEAM','REGION_CAPTURE_GROUP','PRODUCT_BUNDLE_IDENTIFIER','CODE_SIGN_STYLE')), 'Unexpected project-wide signing override')
-    for target in (app, ext, kb, native):
+    for target in (app, ext, kb, safari, native):
         configs = configurations(target)
         for config in configs.values():
             require(config.get('CODE_SIGN_STYLE') == 'Automatic', 'Signing style changed')
             require(config.get('DEVELOPMENT_TEAM') == '', 'Unsigned re-signing route changed')
-            if target is app or target is ext or target is kb:
-                expected_entitlements = {id(app): 'LinguaBridge/RegionCapture.entitlements', id(ext): 'BroadcastOCR/RegionCapture.entitlements', id(kb): 'KeyboardExtension/KeyboardExtension.entitlements'}[id(target)]
-                expected_bundle = {id(app): 'com.linguabridge.ai.interpreter', id(ext): 'com.linguabridge.ai.interpreter.BroadcastOCR', id(kb): 'com.linguabridge.ai.interpreter.KeyboardExtension'}[id(target)]
+            if target is app or target is ext or target is kb or target is safari:
+                expected_entitlements = {id(app): 'LinguaBridge/RegionCapture.entitlements', id(ext): 'BroadcastOCR/RegionCapture.entitlements', id(kb): 'KeyboardExtension/KeyboardExtension.entitlements', id(safari): 'SafariExtension/SafariExtension.entitlements'}[id(target)]
+                expected_bundle = {id(app): 'com.linguabridge.ai.interpreter', id(ext): 'com.linguabridge.ai.interpreter.BroadcastOCR', id(kb): 'com.linguabridge.ai.interpreter.KeyboardExtension', id(safari): 'com.linguabridge.ai.interpreter.SafariExtension'}[id(target)]
                 require(config.get('CODE_SIGN_ENTITLEMENTS') == expected_entitlements, 'App Group entitlements wiring changed')
                 require(config.get('REGION_CAPTURE_GROUP') == 'group.com.linguabridge.ai.interpreter', 'App Group identifier changed')
                 require(config.get('PRODUCT_BUNDLE_IDENTIFIER') == expected_bundle, 'App/extension bundle identifier changed')
@@ -188,9 +188,9 @@ def check(root=ROOT, checkout=None):
             require(config.get('IPHONEOS_DEPLOYMENT_TARGET') == '18.0', 'Deployment target changed')
             flags = config.get('SWIFT_ACTIVE_COMPILATION_CONDITIONS', '')
             if isinstance(flags, list): flags = ' '.join(flags)
-            if target is ext or target is kb:
+            if target is ext or target is kb or target is safari:
                 require(config.get('APPLICATION_EXTENSION_API_ONLY') == 'YES' and 'LINGUABRIDGE_REQUIRE_VAD' not in flags, 'Unsafe extension configuration')
-                require(config.get('INFOPLIST_FILE') == ('BroadcastOCR/Info.plist' if target is ext else 'KeyboardExtension/Info.plist'), 'Extension Info.plist wiring changed')
+                require(config.get('INFOPLIST_FILE') == ('BroadcastOCR/Info.plist' if target is ext else 'KeyboardExtension/Info.plist' if target is kb else 'SafariExtension/Info.plist'), 'Extension Info.plist wiring changed')
             elif target is app:
                 require('LINGUABRIDGE_REQUIRE_VAD' in flags.split(), 'App VAD requirement missing')
             else:
