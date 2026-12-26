@@ -145,10 +145,7 @@
         000000000000000000000524 = { isa = PBXFileReference; lastKnownFileType = text.html; path = popup.html; sourceTree = "<group>"; };
         000000000000000000000525 = { isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = popup.js; sourceTree = "<group>"; };
         000000000000000000000526 = { isa = PBXFileReference; lastKnownFileType = text.css; path = popup.css; sourceTree = "<group>"; };
-        000000000000000000000527 = { isa = PBXFileReference; lastKnownFileType = image.png; path = images/icon-48.png; sourceTree = "<group>"; };
-        000000000000000000000528 = { isa = PBXFileReference; lastKnownFileType = image.png; path = images/icon-96.png; sourceTree = "<group>"; };
-        000000000000000000000529 = { isa = PBXFileReference; lastKnownFileType = image.png; path = images/icon-128.png; sourceTree = "<group>"; };
-        000000000000000000000520 = { isa = PBXGroup; children = (000000000000000000000521, 000000000000000000000522, 000000000000000000000523, 000000000000000000000524, 000000000000000000000525, 000000000000000000000526, 000000000000000000000527, 000000000000000000000528, 000000000000000000000529,); path = Resources; sourceTree = "<group>"; };
+        000000000000000000000527 = { isa = PBXFileReference; lastKnownFileType = text.xml; path = images/icon.svg; sourceTree = "<group>"; };
         000000000000000000000500 = { isa = PBXGroup; children = (000000000000000000000501, 000000000000000000000502, 000000000000000000000503, 000000000000000000000504, 000000000000000000000520,); path = SafariExtension; sourceTree = "<group>"; };
         000000000000000000000511 = { isa = PBXBuildFile; fileRef = 000000000000000000000501; };
         000000000000000000000512 = { isa = PBXBuildFile; fileRef = 000000000000000000000504; };
@@ -161,13 +158,10 @@
         000000000000000000000534 = { isa = PBXBuildFile; fileRef = 000000000000000000000525; };
         000000000000000000000535 = { isa = PBXBuildFile; fileRef = 000000000000000000000526; };
         000000000000000000000536 = { isa = PBXBuildFile; fileRef = 000000000000000000000527; };
-        000000000000000000000537 = { isa = PBXBuildFile; fileRef = 000000000000000000000528; };
-        000000000000000000000538 = { isa = PBXBuildFile; fileRef = 000000000000000000000529; };
         000000000000000000000540 = { isa = PBXFileReference; explicitFileType = wrapper.app-extension; includeInIndex = 0; path = SafariExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
         000000000000000000000541 = { isa = PBXBuildFile; fileRef = 000000000000000000000540; settings = { ATTRIBUTES = (RemoveHeadersOnCopy,); }; };
         000000000000000000000542 = { isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000511, 000000000000000000000513, 000000000000000000000514,); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000543 = { isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
-        000000000000000000000544 = { isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000512, 000000000000000000000530, 000000000000000000000531, 000000000000000000000532, 000000000000000000000533, 000000000000000000000534, 000000000000000000000535, 000000000000000000000536, 000000000000000000000537, 000000000000000000000538,); runOnlyForDeploymentPostprocessing = 0; };
         000000000000000000000545 = { isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000548; buildPhases = (000000000000000000000542, 000000000000000000000543, 000000000000000000000544,); buildRules = (); dependencies = (); name = SafariExtension; productName = SafariExtension; productReference = 000000000000000000000540; productType = "com.apple.product-type.app-extension"; };
         000000000000000000000546 = { isa = PBXContainerItemProxy; containerPortal = 000000000000000000000008; proxyType = 1; remoteGlobalIDString = 000000000000000000000545; remoteInfo = SafariExtension; };
         000000000000000000000547 = { isa = PBXTargetDependency; target = 000000000000000000000545; targetProxy = 000000000000000000000546; };
