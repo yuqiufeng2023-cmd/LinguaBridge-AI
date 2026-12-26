@@ -243,6 +243,65 @@ enum KeyboardCore {
     return .authorized(config)
   }
 
+  // Safari plugin decision: same manifest boundary, bound to the
+  // plugin engine's digest/fingerprint instead of the keyboard's, so a
+  // separately selected plugin engine is authorized on its own merits
+  // (and a keyboard-only publish never authorizes the plugin).
+  // Digest of the plugin engine catalog the host published: every
+  // provider the plugin may switch to, bound by config digest +
+  // credential fingerprint. Lets the plugin switch engines in-page
+  // without the host republishing, while a tampered/stale catalog
+  // still fails closed against the manifest.
+  static func safariCatalogDigest(entries: [KeyboardProviderConfig]) -> String {
+    let material = entries
+      .sorted { ($0.providerID ?? "") < ($1.providerID ?? "") }
+      .map { entry in
+        "\(entry.providerID ?? "")|\(configDigest(config: entry))|\(credentialFingerprint(config: entry) ?? "")"
+      }
+      .joined(separator: ";")
+    return String(ContextDigest(material).hash, radix: 16)
+  }
+
+  static func safariAuthorizationDecision(
+    freshJSON: String?, manifestJSON: String?, catalogJSON: String? = nil,
+    highestSeenGeneration: Int = 0, highestRevokedThrough: Int = 0
+  ) -> KeyboardAuthorizationDecision {
+    guard let manifestJSON, !manifestJSON.isEmpty,
+      let manifest = KeyboardAuthorizationManifest.decode(json: manifestJSON)
+    else { return .missing }
+    guard manifest.authGeneration >= highestSeenGeneration,
+      manifest.revokedThroughGeneration >= highestRevokedThrough,
+      manifest.authGeneration >= manifest.revokedThroughGeneration,
+      manifest.revokedThroughGeneration >= 0, manifest.authGeneration > 0
+    else { return .revoked }
+    guard manifest.credentialState == .active else { return .revoked }
+    guard let freshJSON, !freshJSON.isEmpty else { return .missing }
+    guard let config = KeyboardProviderConfig.decode(json: freshJSON) else { return .mismatch }
+    guard let generation = config.authGeneration else { return .mismatch }
+    guard generation > manifest.revokedThroughGeneration else { return .revoked }
+    guard generation == manifest.authGeneration else { return .mismatch }
+    if let catalogDigest = manifest.safariCatalogDigest {
+      guard let catalogJSON,
+        let data = catalogJSON.data(using: .utf8),
+        let entries = try? JSONDecoder().decode([KeyboardProviderConfig].self, from: data),
+        safariCatalogDigest(entries: entries) == catalogDigest,
+        entries.contains(where: {
+          $0.providerID == config.providerID
+            && $0.credentialVersion == config.credentialVersion
+            && $0.authGeneration == config.authGeneration
+            && configDigest(config: $0) == configDigest(config: config)
+        })
+      else { return .mismatch }
+      return .authorized(config)
+    }
+    guard let digest = manifest.safariConfigDigest,
+      let fingerprint = manifest.safariCredentialFingerprint,
+      configDigest(config: config) == digest,
+      credentialFingerprint(config: config) == fingerprint
+    else { return .mismatch }
+    return .authorized(config)
+  }
+
   // Send-time decision. The cached snapshot is accepted only as
   // context for callers; trust comes exclusively from the fresh
   // shared state and manifest.
@@ -721,6 +780,10 @@ struct KeyboardAuthorizationManifest: Codable, Equatable, Sendable {
   var issuedAt: String
   var revokedAt: String? = nil
   var revocationReason: String? = nil
+  // Safari plugin binding (see host publish); keyboard ignores these.
+  var safariConfigDigest: String? = nil
+  var safariCredentialFingerprint: String? = nil
+  var safariCatalogDigest: String? = nil
 
   static func decode(json: String) -> KeyboardAuthorizationManifest? {
     guard let data = json.data(using: .utf8) else { return nil }

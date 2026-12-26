@@ -5,8 +5,12 @@ import SafariServices
 // content/background send {type:"translate", texts:[...]} here, this
 // handler reads the shared provider config + mirrored Keychain credential
 // (same store the keyboard extension uses) and calls the provider.
-// Settings (source/target language) live in the App Group defaults under
-// safari* keys, shared with the main app; popup writes go through here.
+// Settings (source/target language, auto-translate, selected engine)
+// live in the App Group defaults under safari* keys, shared with the
+// main app; popup/panel writes go through here. The main app publishes
+// an engine catalog (configs without key material) so the plugin can
+// switch engines in-page; the native client re-verifies the selected
+// config against the authorization manifest before every send.
 final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
   private let client = KeyboardTranslationClient()
 
@@ -40,15 +44,45 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
       .flatMap(KeyboardProviderConfig.decode)
   }
 
+  // Engine options published by the main app (id/name/model/ready only).
+  private var providerOptions: [[String: Any]] {
+    guard let text = shared?.string(forKey: "safariProviderOptionsJSON"),
+      let data = text.data(using: .utf8),
+      let list = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+    else { return [] }
+    return list
+  }
+
   private func configReply() -> [String: Any] {
     let provider = providerConfig
+    // Ready means a config is published AND its mirrored credential is
+    // actually readable from this extension (re-signing can strip the
+    // shared keychain group, which previously looked like "no engine").
+    var ready = false
+    var status = shared?.string(forKey: "safariEngineStatus") ?? ""
+    if let provider {
+      if case .key = KeyboardKeyReader.selection(for: provider) {
+        ready = true
+        status = "ready"
+      } else if status.isEmpty || status == "ready" {
+        status = "missingKey"
+      }
+    } else if status.isEmpty {
+      status = "unpublished"
+    }
     return [
       "ok": true,
       "sourceID": shared?.string(forKey: "safariSourceID") ?? "auto",
       "targetID": shared?.string(forKey: "safariTargetID") ?? "zh-CN",
-      "providerName": provider?.name ?? "",
-      "providerModel": provider?.model ?? "",
-      "providerReady": provider != nil,
+      "autoTranslate": shared?.bool(forKey: "safariAutoTranslate") ?? false,
+      "providerID": shared?.string(forKey: "safariProviderID") ?? "",
+      "providers": providerOptions,
+      "providerName": provider?.name
+        ?? shared?.string(forKey: "safariEngineName") ?? "",
+      "providerModel": provider?.model
+        ?? shared?.string(forKey: "safariEngineModel") ?? "",
+      "providerReady": ready,
+      "providerStatus": status,
     ]
   }
 
@@ -59,7 +93,49 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     if let target = message["targetID"] as? String {
       shared?.set(target, forKey: "safariTargetID")
     }
+    if let auto = message["autoTranslate"] as? Bool {
+      shared?.set(auto, forKey: "safariAutoTranslate")
+    }
+    if let providerID = message["providerID"] as? String {
+      selectProvider(providerID)
+    }
     return configReply()
+  }
+
+  // Switch the plugin engine from popup/panel. The catalog entry (if the
+  // engine has a verified mirror) becomes the published config at once;
+  // otherwise the choice is recorded and takes effect after the main app
+  // next publishes (it owns mirroring and the manifest).
+  private func selectProvider(_ providerID: String) {
+    shared?.set(providerID, forKey: "safariProviderID")
+    if providerID.isEmpty {
+      // Follow main engine: drop the separate config so the published
+      // main-engine config applies; main app republishes on next open.
+      shared?.removeObject(forKey: "safariProviderJSON")
+      return
+    }
+    guard let text = shared?.string(forKey: "safariProviderCatalogJSON"),
+      let data = text.data(using: .utf8),
+      let catalog = try? JSONDecoder().decode(
+        [KeyboardProviderConfig].self, from: data),
+      let entry = catalog.first(where: { $0.providerID == providerID }),
+      let entryData = try? JSONEncoder().encode(entry),
+      let entryJSON = String(data: entryData, encoding: .utf8)
+    else {
+      shared?.removeObject(forKey: "safariProviderJSON")
+      shared?.set("missingKey", forKey: "safariEngineStatus")
+      if let option = providerOptions.first(where: {
+        ($0["id"] as? String) == providerID
+      }) {
+        shared?.set(option["name"] as? String ?? "", forKey: "safariEngineName")
+        shared?.set(option["model"] as? String ?? "", forKey: "safariEngineModel")
+      }
+      return
+    }
+    shared?.set(entryJSON, forKey: "safariProviderJSON")
+    shared?.set("ready", forKey: "safariEngineStatus")
+    shared?.set(entry.name, forKey: "safariEngineName")
+    shared?.set(entry.model, forKey: "safariEngineModel")
   }
 
   private func translate(_ message: [String: Any]) async -> [String: Any] {
@@ -71,7 +147,10 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     }
     guard let config = providerConfig
     else {
-      return ["ok": false, "error": "未找到引擎配置，请先打开 LinguaBridge 主 App 设置引擎"]
+      return [
+        "ok": false,
+        "error": "引擎还没同步到插件：打开 LinguaBridge 主 App 一次（或设置→浏览器插件选引擎）后重试",
+      ]
     }
     let sourceID = message["sourceID"] as? String
       ?? shared?.string(forKey: "safariSourceID") ?? "auto"
@@ -88,7 +167,8 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     do {
       for text in texts {
         translations.append(
-          try await client.translate(config: config, text: text, from: from, to: to))
+          try await client.translate(
+            config: config, text: text, from: from, to: to, safari: true))
       }
       return ["ok": true, "translations": translations]
     } catch let error as KeyboardClientError {

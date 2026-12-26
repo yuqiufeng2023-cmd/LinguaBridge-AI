@@ -565,6 +565,12 @@ enum KeyboardRevocationBarrierPolicy {
     // only). Optional for compatibility with older manifests; the
     // keyboard ignores unknown fields.
     var providerIDs: [String]? = nil
+    // Safari plugin authorization, bound the same way as the keyboard
+    // fields above but for the separately selectable plugin engine.
+    // Optional: older manifests and the keyboard ignore them.
+    var safariConfigDigest: String? = nil
+    var safariCredentialFingerprint: String? = nil
+    var safariCatalogDigest: String? = nil
   }
   private static let keyboardAppGroup = "group.com.linguabridge.ai.interpreter"
   private static let keyboardManifestFileName = "credential-auth.json"
@@ -721,6 +727,11 @@ enum KeyboardRevocationBarrierPolicy {
     // refusal marker set at this generation, verified by readback.
     shared.removeObject(forKey: "keyboardProviderJSON")
     shared.removeObject(forKey: "safariProviderJSON")
+    shared.removeObject(forKey: "safariProviderCatalogJSON")
+    shared.removeObject(forKey: "safariProviderOptionsJSON")
+    shared.set("untrusted", forKey: "safariEngineStatus")
+    shared.set(current.name, forKey: "safariEngineName")
+    shared.set(current.model, forKey: "safariEngineModel")
     shared.set(generation, forKey: Self.keyboardAuthorizationRevokedGenerationKey)
     let defaultsVerified = KeyboardRevocationBarrierPolicy.sharedDefaultsBarrierVerified(
       providerJSONPresent: shared.string(forKey: "keyboardProviderJSON") != nil,
@@ -769,6 +780,17 @@ enum KeyboardRevocationBarrierPolicy {
       // manifest failure (if any) still retries on the next sync.
     }
   }
+  // Re-publish on foreground when a previous publish is missing (e.g.
+  // first open after install/re-sign, or the app was already running in
+  // the background when the plugin was enabled). Avoids generation churn
+  // on every foreground when a publish already exists.
+  func publishSharedConfigIfNeeded() {
+    guard let shared = UserDefaults(suiteName: Self.keyboardAppGroup) else { return }
+    if shared.string(forKey: "safariProviderJSON") == nil
+      || shared.string(forKey: "keyboardProviderJSON") == nil {
+      syncKeyboardSharedConfig()
+    }
+  }
   func syncKeyboardSharedConfig() {
     guard let shared = UserDefaults(suiteName: Self.keyboardAppGroup) else { return }
     retryPendingMirrorRevocations()
@@ -779,62 +801,127 @@ enum KeyboardRevocationBarrierPolicy {
     guard configurationWritable else { revokeKeyboardSharedAuthorization(shared: shared); return }
     // Allocate the generation first so mirrors are created for exactly
     // the generation that will be published. Mirror first, publish
-    // second: if the active provider's mirror cannot be verified,
-    // revoke instead of publishing a configuration that could pair a
-    // stale mirror with a new endpoint.
+    // second: a configuration is published only with a verified mirror
+    // version, so it can never pair a stale mirror with a new endpoint.
     let generation = Self.nextKeyboardGeneration()
     let versions = KeyStore.remirrorAllKeys(providers: providers, generation: generation)
     Self.recordEverMirroredProviderIDs(providers.map(\.id))
     let provider = current
-    if let version = versions[provider.id],
-      let scope = TranslationAPI.credentialScope(provider)
-    {
-      // appleOffline mirrors the text page's engine choice so the keyboard
-      // can refuse cloud sending instead of silently substituting it for
-      // on-device translation. Every publish carries a fresh authorization
-      // generation, superseding results produced under earlier ones.
-      let appleOffline = UserDefaults.standard.bool(forKey: "textAppleOfflineV110")
-      let payload: [String: Any] = ["name": provider.name, "base": provider.base, "model": provider.model,
-        "mode": provider.mode.rawValue, "providerID": provider.id.uuidString, "credentialVersion": version,
-        "authGeneration": generation,
-        "appleOffline": appleOffline]
-      let configDigest = KeyStore.authorizationDigest([
-        provider.name, provider.base, provider.model, provider.mode.rawValue,
-        provider.id.uuidString, appleOffline ? "1" : "0",
+    let appleOffline = UserDefaults.standard.bool(forKey: "textAppleOfflineV110")
+    // Safari plugin engine: separately selectable in plugin settings
+    // (safariProviderID in shared defaults); empty/unknown follows the
+    // main engine. It is published independently of the keyboard engine:
+    // previously a main engine without a usable key (or a failed mirror)
+    // revoked everything, so the plugin reported "no engine" even when
+    // its own selected engine was fully configured. The key itself never
+    // enters the extension JS; only name/model/status are shared.
+    let safariID = shared.string(forKey: "safariProviderID") ?? ""
+    let safari = providers.first(where: { $0.id.uuidString == safariID }) ?? provider
+    let safariFollowsMain = safari.id == provider.id
+    shared.set(safari.name, forKey: "safariEngineName")
+    shared.set(safari.model, forKey: "safariEngineModel")
+    func payload(_ p: Provider, version: String, offline: Bool) -> [String: Any] {
+      ["name": p.name, "base": p.base, "model": p.model,
+       "mode": p.mode.rawValue, "providerID": p.id.uuidString,
+       "credentialVersion": version, "authGeneration": generation,
+       "appleOffline": offline]
+    }
+    func digest(_ p: Provider, offline: Bool) -> String {
+      KeyStore.authorizationDigest([
+        p.name, p.base, p.model, p.mode.rawValue,
+        p.id.uuidString, offline ? "1" : "0",
       ].joined(separator: "|"))
+    }
+    func json(_ object: [String: Any]) -> String? {
+      (try? JSONSerialization.data(withJSONObject: object))
+        .flatMap { String(data: $0, encoding: .utf8) }
+    }
+    let keyboardVersion = versions[provider.id]
+    let keyboardScope = TranslationAPI.credentialScope(provider)
+    let safariBlockedOffline = safariFollowsMain && appleOffline
+    let safariVersion = safariBlockedOffline ? nil : versions[safari.id]
+    let safariScope = TranslationAPI.credentialScope(safari)
+    let keyboardJSON = keyboardVersion.flatMap {
+      json(payload(provider, version: $0, offline: appleOffline))
+    }
+    let safariJSON = safariVersion.flatMap {
+      json(payload(safari, version: $0, offline: false))
+    }
+    // Engine catalog for in-plugin switching: every provider with a
+    // verified mirror, as a publishable config (no key material). The
+    // manifest binds its digest; the plugin may select any entry and
+    // the native client re-verifies membership before sending.
+    let catalog: [[String: Any]] = providers.compactMap { candidate in
+      guard let version = versions[candidate.id],
+        TranslationAPI.credentialScope(candidate) != nil
+      else { return nil }
+      return payload(candidate, version: version, offline: false)
+    }
+    let catalogDigest = KeyStore.authorizationDigest(
+      catalog.compactMap { entry -> String? in
+        guard let id = entry["providerID"] as? String,
+          let candidate = providers.first(where: { $0.id.uuidString == id }),
+          let version = versions[candidate.id],
+          let scope = TranslationAPI.credentialScope(candidate)
+        else { return nil }
+        return "\(id)|\(digest(candidate, offline: false))|\(KeyStore.credentialFingerprint(scope: scope, version: version))"
+      }
+      .sorted()
+      .joined(separator: ";"))
+    // Options for popup/panel engine picker (id/name/model only).
+    let options: [[String: Any]] = providers.map { candidate in
+      ["id": candidate.id.uuidString, "name": candidate.name,
+       "model": candidate.model,
+       "ready": versions[candidate.id] != nil]
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: options),
+      let text = String(data: data, encoding: .utf8) {
+      shared.set(text, forKey: "safariProviderOptionsJSON")
+    }
+    if let data = try? JSONSerialization.data(withJSONObject: catalog),
+      let text = String(data: data, encoding: .utf8) {
+      shared.set(text, forKey: "safariProviderCatalogJSON")
+    } else {
+      shared.removeObject(forKey: "safariProviderCatalogJSON")
+    }
+    if keyboardJSON == nil && safariJSON == nil && catalog.isEmpty {
+      shared.set(safariBlockedOffline ? "appleOffline" : "missingKey",
+                 forKey: "safariEngineStatus")
+      revokeKeyboardSharedAuthorization(shared: shared, reason: "mirrorUnverified")
+      // Revoke overwrote the status; restore the specific reason.
+      shared.set(safariBlockedOffline ? "appleOffline" : "missingKey",
+                 forKey: "safariEngineStatus")
+      shared.set(safari.name, forKey: "safariEngineName")
+      shared.set(safari.model, forKey: "safariEngineModel")
+    } else {
       let manifest = KeyboardAuthorizationManifest(
         authGeneration: generation,
         revokedThroughGeneration: Self.readKeyboardManifest()?.revokedThroughGeneration ?? 0,
         credentialState: "active",
-        credentialFingerprint: KeyStore.credentialFingerprint(scope: scope, version: version),
-        configDigest: configDigest,
+        credentialFingerprint: keyboardVersion.flatMap { v in
+          keyboardScope.map { KeyStore.credentialFingerprint(scope: $0, version: v) }
+        } ?? "",
+        configDigest: keyboardJSON == nil ? "" : digest(provider, offline: appleOffline),
         issuedAt: ISO8601DateFormatter().string(from: Date()),
-        providerIDs: Self.everMirroredProviderIDs().map(\.uuidString))
-      if let data = try? JSONSerialization.data(withJSONObject: payload),
-        let json = String(data: data, encoding: .utf8),
-        Self.writeKeyboardManifest(manifest)
-      {
-        shared.set(json, forKey: "keyboardProviderJSON")
-        // Safari plugin engine: separately selectable in plugin settings
-        // (safariProviderID in shared defaults); empty/unknown follows the
-        // main engine above. Same generation + mirrored credential version,
-        // key itself never enters the extension JS.
-        let safariID = shared.string(forKey: "safariProviderID") ?? ""
-        if let safari = providers.first(where: { $0.id.uuidString == safariID }),
-          safari.id != provider.id, let safariVersion = versions[safari.id] {
-          let safariPayload: [String: Any] = ["name": safari.name, "base": safari.base,
-            "model": safari.model, "mode": safari.mode.rawValue,
-            "providerID": safari.id.uuidString, "credentialVersion": safariVersion,
-            "authGeneration": generation, "appleOffline": false]
-          if let safariData = try? JSONSerialization.data(withJSONObject: safariPayload),
-            let safariJSON = String(data: safariData, encoding: .utf8) {
-            shared.set(safariJSON, forKey: "safariProviderJSON")
-          } else { shared.removeObject(forKey: "safariProviderJSON") }
-        } else { shared.removeObject(forKey: "safariProviderJSON") }
+        providerIDs: Self.everMirroredProviderIDs().map(\.uuidString),
+        safariConfigDigest: safariJSON == nil ? nil : digest(safari, offline: false),
+        safariCredentialFingerprint: safariVersion.flatMap { v in
+          safariScope.map { KeyStore.credentialFingerprint(scope: $0, version: v) }
+        },
+        safariCatalogDigest: catalog.isEmpty ? nil : catalogDigest)
+      if Self.writeKeyboardManifest(manifest) {
+        if let keyboardJSON { shared.set(keyboardJSON, forKey: "keyboardProviderJSON") }
+        else { shared.removeObject(forKey: "keyboardProviderJSON") }
+        if let safariJSON {
+          shared.set(safariJSON, forKey: "safariProviderJSON")
+          shared.set("ready", forKey: "safariEngineStatus")
+        } else {
+          shared.removeObject(forKey: "safariProviderJSON")
+          shared.set(safariBlockedOffline ? "appleOffline" : "missingKey",
+                     forKey: "safariEngineStatus")
+        }
         shared.removeObject(forKey: Self.keyboardAuthorizationRevokedGenerationKey)
         Self.postKeyboardAuthorizationChanged()
-        // A verified publish supersedes any recorded revocation
-        // failure; an unverifiable readback revokes instead.
         let published = Self.readKeyboardManifest()
         if published?.authGeneration == generation, published?.credentialState == "active" {
           UserDefaults.standard.removeObject(forKey: Self.keyboardRevocationFailureKey)
@@ -845,8 +932,6 @@ enum KeyboardRevocationBarrierPolicy {
       } else {
         revokeKeyboardSharedAuthorization(shared: shared, reason: "publishFailed")
       }
-    } else {
-      revokeKeyboardSharedAuthorization(shared: shared, reason: "mirrorUnverified")
     }
     shared.set(UserDefaults.standard.string(forKey: "remoteLanguage") ?? "it-IT", forKey: "keyboardSourceID")
     shared.set(UserDefaults.standard.string(forKey: "localLanguage") ?? "zh-CN", forKey: "keyboardTargetID")
@@ -1360,7 +1445,7 @@ extension Store {
         if ScreenshotInbox.hasImage { showRegionPhoto = true }
       }) { ScreenTranslationView().environmentObject(store) }
       .onAppear { openScreenshotIfNeeded() }
-      .onChange(of: phase) { _, value in if value == .active { openScreenshotIfNeeded() } }
+      .onChange(of: phase) { _, value in if value == .active { store.publishSharedConfigIfNeeded(); openScreenshotIfNeeded() } }
       .onReceive(NotificationCenter.default.publisher(for: ScreenshotInbox.notification).receive(on: DispatchQueue.main)) { _ in openScreenshotIfNeeded() }
       .onOpenURL { url in if url.scheme == "linguabridge", url.host == "screenshot" { showRegionPhoto = true } }
       .onChange(of: store.historyFailureID, initial: true) { _, _ in if !store.historyFailureMessage.isEmpty { startupError = store.historyFailureMessage } }

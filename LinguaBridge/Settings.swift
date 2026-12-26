@@ -59,6 +59,12 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   private var safariTargetID = "zh-CN"
   @AppStorage("safariProviderID", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
   private var safariProviderID = ""
+  @AppStorage("safariAutoTranslate", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariAutoTranslate = false
+  @AppStorage("safariEngineStatus", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariEngineStatus = ""
+  @AppStorage("safariEngineName", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariEngineName = ""
   @AppStorage("textPageEngineV1") private var textPageEngineID = ""
   var embedded = false
   init(fontSize: Binding<Double>, embedded: Bool = false) {
@@ -278,7 +284,13 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
               .tag(provider.id.uuidString)
           }
         }.onChange(of: safariProviderID) { _, _ in store.syncKeyboardSharedConfig() }
-        Text("引擎与 API Key 在「翻译引擎」里管理，这里只选插件用哪一个，无需重复填写；Key 只留在 App 里，不进网页。")
+        Text("引擎与 API Key 在「翻译引擎」里管理，这里只选插件用哪一个，无需重复填写；Key 只留在 App 里，不进网页。网页悬浮按钮长按、或 Safari 插件弹窗里也能换引擎，三处共用同一份。")
+          .font(.caption).foregroundStyle(.secondary)
+        Text(safariStatusText).font(.caption).foregroundStyle(.secondary)
+      }
+      Section("网页自动翻译") {
+        Toggle("打开网页自动双语翻译", isOn: $safariAutoTranslate)
+        Text("也可以只对某个网站开启：网页悬浮按钮长按打开面板，打开「本站自动翻译」，之后这个网站每次打开自动翻译。")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("怎么启用") {
@@ -288,6 +300,15 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
           .font(.subheadline).foregroundStyle(.secondary)
       }
     }.navigationTitle("浏览器插件").navigationBarTitleDisplayMode(.inline)
+    .onAppear { store.syncKeyboardSharedConfig() }
+  }
+  private var safariStatusText: String {
+    switch safariEngineStatus {
+    case "ready": return "插件引擎已同步：\(safariEngineName.isEmpty ? "已就绪" : safariEngineName)，Safari 里可直接翻译。"
+    case "missingKey": return "插件引擎还没同步成功：所选引擎可能没填 API Key，或重签后共享钥匙串不可用。请在「翻译引擎」确认 Key 后回到本页。"
+    case "appleOffline": return "主引擎当前是 Apple 离线，插件不能用离线引擎；请在上方给插件单独选一个云端引擎。"
+    default: return "打开本页会自动把引擎同步给插件；同步后 Safari 弹窗会显示引擎名。"
+    }
   }
   // Chinese / Italian male & female system voices, stored through the same
   // per-language voice keys the speech controller already reads.

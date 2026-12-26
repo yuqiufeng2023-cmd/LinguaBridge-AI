@@ -91,6 +91,20 @@ enum KeyboardAuthorizationStore {
       observed.revokedThrough, forKey: KeyboardCore.highestRevokedThroughKey)
   }
 
+  static func safariDecision(cached: KeyboardProviderConfig?) -> KeyboardAuthorizationDecision {
+    let manifest = manifestJSON()
+    let decision = KeyboardCore.safariAuthorizationDecision(
+      freshJSON: UserDefaults(suiteName: KeyboardCore.appGroup)?
+        .string(forKey: "safariProviderJSON"),
+      manifestJSON: manifest,
+      catalogJSON: UserDefaults(suiteName: KeyboardCore.appGroup)?
+        .string(forKey: "safariProviderCatalogJSON"),
+      highestSeenGeneration: highestSeenGeneration(),
+      highestRevokedThrough: highestRevokedThrough())
+    observe(manifestJSON: manifest)
+    return decision
+  }
+
   static func decision(cached: KeyboardProviderConfig?) -> KeyboardAuthorizationDecision {
     let manifest = manifestJSON()
     let decision = KeyboardCore.sendDecision(
@@ -224,14 +238,16 @@ actor KeyboardTranslationClient {
   }
 
   func translate(
-    config: KeyboardProviderConfig, text: String, from: KeyboardLanguage, to: KeyboardLanguage
+    config: KeyboardProviderConfig, text: String, from: KeyboardLanguage, to: KeyboardLanguage,
+    safari: Bool = false
   ) async throws -> String {
     // Re-read the latest shared authorization at send time: the
     // passed configuration may be a stale snapshot from before the
     // host revoked or republished it. Only a fresh authorized
     // decision whose generation matches the passed configuration
     // may proceed to build a request.
-    switch KeyboardAuthorizationStore.decision(cached: config) {
+    switch safari ? KeyboardAuthorizationStore.safariDecision(cached: config)
+      : KeyboardAuthorizationStore.decision(cached: config) {
     case .authorized(let fresh):
       guard fresh.authGeneration == config.authGeneration,
         KeyboardCore.providerFingerprint(config: fresh)
@@ -268,7 +284,9 @@ actor KeyboardTranslationClient {
       // The provider rejected the credential: re-check the manifest
       // before reporting, so a revocation that landed mid-flight is
       // surfaced as such instead of a generic auth failure.
-      if case .authorized = KeyboardAuthorizationStore.decision(cached: config) {
+      if case .authorized = safari
+          ? KeyboardAuthorizationStore.safariDecision(cached: config)
+          : KeyboardAuthorizationStore.decision(cached: config) {
         throw KeyboardClientError.httpStatus(status)
       }
       throw KeyboardClientError.authorizationRevoked
