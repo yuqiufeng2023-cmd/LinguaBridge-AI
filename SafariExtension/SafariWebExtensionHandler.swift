@@ -42,7 +42,6 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
 
   private func configReply() -> [String: Any] {
     let provider = providerConfig
-      .flatMap(KeyboardProviderConfig.decode)
     return [
       "ok": true,
       "sourceID": shared?.string(forKey: "safariSourceID") ?? "auto",
