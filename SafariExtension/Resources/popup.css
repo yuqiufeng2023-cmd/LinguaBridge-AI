@@ -1,0 +1,7 @@
+body{font-family:-apple-system,sans-serif;width:280px;margin:16px;color:#111}
+h1{font-size:18px;margin:0 0 8px}
+label{display:flex;justify-content:space-between;margin:10px 0;font-size:15px}
+select{font-size:15px}
+button{display:block;width:100%;margin:10px 0;padding:12px;border:0;border-radius:12px;background:#007aff;color:#fff;font-size:16px}
+.muted{color:#666;font-size:13px}
+@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#fff}.muted{color:#aaa}}

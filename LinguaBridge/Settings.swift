@@ -51,6 +51,12 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   // 苹果翻译 (Apple offline) selection, shared with the text page: the
   // language-pack download lives inside 翻译引擎 under this choice.
   @AppStorage("textAppleOfflineV110") private var appleOffline = false
+  // Safari plugin language choice, shared with the extension popup through
+  // the App Group defaults (same safari* keys the native handler reads).
+  @AppStorage("safariSourceID", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariSourceID = "auto"
+  @AppStorage("safariTargetID", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariTargetID = "zh-CN"
   @AppStorage("textPageEngineV1") private var textPageEngineID = ""
   var embedded = false
   init(fontSize: Binding<Double>, embedded: Bool = false) {
@@ -183,7 +189,7 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
           settingsRow(icon: "circle.lefthalf.filled", color: .gray, title: "外观", subtitle: appearanceLabel)
         }
         NavigationLink { browserPluginPage } label: {
-          settingsRow(icon: "safari.fill", color: .blue, title: "浏览器插件", subtitle: "尚未开放，插件后做")
+          settingsRow(icon: "safari.fill", color: .blue, title: "浏览器插件", subtitle: "网页双语 · 有字幕视频双语字幕")
         }
       }
       Section {
@@ -249,15 +255,29 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   }
   private var browserPluginPage: some View {
     Form {
-      Section {
-        Label("浏览器插件尚未开放", systemImage: "safari").font(.body)
-        Text("插件后面再做，这里先留设置入口。做好后可在这里和网页里共用同一份设置：网页按钮点按马上翻译、长按进设置；有字幕轨的视频可显示双语字幕。无字幕、只有声音的视频不走插件，下载后放进 App 的音视频翻译里看。")
-          .font(.subheadline).foregroundStyle(.secondary)
+      Section("插件语言（与网页里共用同一份）") {
+        Picker("原文", selection: $safariSourceID) {
+          Text("自动识别").tag("auto")
+          Text("中文").tag("zh-CN")
+          Text("意大利语").tag("it-IT")
+          Text("英语").tag("en-US")
+        }
+        Picker("译文", selection: $safariTargetID) {
+          Text("中文").tag("zh-CN")
+          Text("意大利语").tag("it-IT")
+          Text("英语").tag("en-US")
+        }
       }
-      Section("将与插件共用") {
-        LabeledContent("翻译引擎", value: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
-        Text("引擎与 API Key 仍在「翻译引擎」里管理；插件开放后自动共用，无需重复填写。")
+      Section("翻译引擎（共用）") {
+        LabeledContent("当前引擎", value: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
+        Text("引擎与 API Key 在「翻译引擎」里管理，插件自动共用，无需重复填写；Key 只留在 App 里，不进网页。")
           .font(.caption).foregroundStyle(.secondary)
+      }
+      Section("怎么启用") {
+        Text("装好新版后，到 iOS 设置 → Safari 浏览器 → 扩展，打开 LinguaBridge 并允许访问网站；再在 Safari 里点插件按钮翻译网页，或给有字幕的视频开双语字幕。")
+          .font(.subheadline).foregroundStyle(.secondary)
+        Text("无字幕、只有声音的视频插件拿不到音频，不走插件；下载后放进 App 的音视频翻译里边播边译。")
+          .font(.subheadline).foregroundStyle(.secondary)
       }
     }.navigationTitle("浏览器插件").navigationBarTitleDisplayMode(.inline)
   }
