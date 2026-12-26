@@ -13,7 +13,8 @@ import zipfile
 ROOT = 'Payload/LinguaBridge.app/'
 EXT = ROOT + 'PlugIns/BroadcastOCR.appex/'
 KB_EXT = ROOT + 'PlugIns/KeyboardExtension.appex/'
-EXTENSIONS = (EXT, KB_EXT)
+SAFARI_EXT = ROOT + 'PlugIns/SafariExtension.appex/'
+EXTENSIONS = (EXT, KB_EXT, SAFARI_EXT)
 MACH_MAGICS = {b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf', b'\xce\xfa\xed\xfe',
                b'\xfe\xed\xfa\xce', b'\xca\xfe\xba\xbe', b'\xbe\xba\xfe\xca',
                b'\xca\xfe\xba\xbf', b'\xbf\xba\xfe\xca'}
