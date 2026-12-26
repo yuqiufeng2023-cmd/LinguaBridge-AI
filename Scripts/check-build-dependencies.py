@@ -112,12 +112,12 @@ def check(root=ROOT, checkout=None):
     project_object = obj(project['rootObject'], 'PBXProject')
     targets = {key: obj(key, 'PBXNativeTarget') for key in project_object['targets']}
     by_name = {value['name']: (key, value) for key, value in targets.items()}
-    require(len(targets) == len(by_name) == 4 and set(by_name) == {'LinguaBridge', 'BroadcastOCR', 'KeyboardExtension', 'LinguaBridgeNativeTests'}, 'Unexpected target graph')
-    app_id, app = by_name['LinguaBridge']; ext_id, ext = by_name['BroadcastOCR']; kb_id, kb = by_name['KeyboardExtension']; native_id, native = by_name['LinguaBridgeNativeTests']
+    require(len(targets) == len(by_name) == 5 and set(by_name) == {'LinguaBridge', 'BroadcastOCR', 'KeyboardExtension', 'SafariExtension', 'LinguaBridgeNativeTests'}, 'Unexpected target graph')
+    app_id, app = by_name['LinguaBridge']; ext_id, ext = by_name['BroadcastOCR']; kb_id, kb = by_name['KeyboardExtension']; safari_id, safari = by_name['SafariExtension']; native_id, native = by_name['LinguaBridgeNativeTests']
     attrs = project_object['attributes']['TargetAttributes']
     capability = 'com.apple.ApplicationGroups.iOS'
     enabled = {key for key, value in attrs.items() if capability in value.get('SystemCapabilities', {})}
-    require(enabled == {app_id, ext_id, kb_id}, 'App Groups capability assigned to wrong targets')
+    require(enabled == {app_id, ext_id, kb_id, safari_id}, 'App Groups capability assigned to wrong targets')
     for key in enabled:
         require(attrs[key]['SystemCapabilities'][capability].get('enabled') == '1', 'App Groups capability disabled')
     remotes = [key for key, value in objects.items() if value.get('isa') == 'XCRemoteSwiftPackageReference']
@@ -131,7 +131,7 @@ def check(root=ROOT, checkout=None):
     require(local_package.get('relativePath') == 'Vendor/COpus', 'Local package path mismatch')
     require((root / 'Vendor/COpus/Package.swift').is_file(), 'Vendored COpus package missing')
     products = app['packageProductDependencies']; require(len(products) == 2, 'Main app package product mismatch')
-    require(not ext.get('packageProductDependencies') and not kb.get('packageProductDependencies') and not native.get('packageProductDependencies'), 'Unexpected non-app package dependency')
+    require(not ext.get('packageProductDependencies') and not kb.get('packageProductDependencies') and not safari.get('packageProductDependencies') and not native.get('packageProductDependencies'), 'Unexpected non-app package dependency')
     by_product = {}
     for key in products:
         product = obj(key, 'XCSwiftPackageProductDependency')
