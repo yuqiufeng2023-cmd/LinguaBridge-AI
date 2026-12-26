@@ -62,6 +62,8 @@
       border-radius:50%;border:0;background:#007aff;color:#fff;font-size:17px;font-weight:600;
       box-shadow:0 2px 10px rgba(0,0,0,.35);touch-action:none;-webkit-user-select:none;user-select:none}
     #lb-fab.lb-on{background:#34c759}
+    #lb-vfab{position:fixed;z-index:2147483646;width:38px;height:38px;border-radius:10px;border:0;background:rgba(0,122,255,.92);color:#fff;font-size:15px;font-weight:600;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+    #lb-vfab.lb-on{background:rgba(52,199,89,.95)}
     #lb-fab.lb-busy{opacity:.65}
     #lb-panel{position:fixed;right:10px;top:calc(42% + 54px);z-index:2147483646;width:min(300px,86vw);
       background:rgba(255,255,255,.97);color:#111;border-radius:16px;padding:14px;
@@ -251,7 +253,7 @@
   }
 
   // ---------- floating button + panel ----------
-  let fab = null, panel = null;
+  let fab = null, panel = null, vfab = null;
   function updateFab() {
     if (!fab) return;
     fab.classList.toggle("lb-on", pageOn);
@@ -353,7 +355,8 @@
     };
   }
   function mountFab() {
-    if (fab || !document.body) return;
+    if (fab && fab.isConnected) return;
+    if (!document.body) return;
     fab = document.createElement("button");
     fab.id = "lb-fab"; fab.textContent = "译";
     document.body.appendChild(fab);
@@ -384,9 +387,26 @@
     }, true);
   }
 
+  function mountVideoFab() {
+    const video = document.querySelector("video");
+    if (!video) { vfab && vfab.remove(); vfab = null; return; }
+    if (!vfab || !vfab.isConnected) {
+      vfab = document.createElement("button");
+      vfab.id = "lb-vfab"; vfab.textContent = "译";
+      vfab.title = "双语字幕开关";
+      vfab.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); setVideo(!videoOn); mountVideoFab(); });
+      document.body.appendChild(vfab);
+    }
+    const r = video.getBoundingClientRect();
+    vfab.style.left = `${Math.max(6, r.right - 48)}px`;
+    vfab.style.top = `${Math.max(6, r.top + 8)}px`;
+    vfab.classList.toggle("lb-on", videoOn);
+    vfab.style.display = r.width > 120 && r.bottom > 0 && r.top < innerHeight ? "" : "none";
+  }
+
   // ---------- boot / SPA ----------
   async function boot() {
-    mountFab();
+    mountFab(); mountVideoFab();
     const saved = await storageGet(["lbDisplayMode", "lbSubtitleScale", "lbAutoSites"]);
     if (saved.lbDisplayMode) displayMode = saved.lbDisplayMode;
     if (saved.lbSubtitleScale) subtitleScale = saved.lbSubtitleScale;
@@ -397,6 +417,7 @@
   }
   let lastURL = location.href;
   setInterval(() => {
+    mountFab(); mountVideoFab();
     if (location.href === lastURL) return;
     lastURL = location.href;
     cache.clear();
