@@ -226,6 +226,13 @@ def validate(path, built_app=None, source_root=None):
             if prefix == KB_EXT:
                 extension = dict(expected['NSExtension'], NSExtensionPrincipalClass='KeyboardExtension.KeyboardViewController')
                 require(info.get('NSExtension') == extension, 'keyboard extension metadata differs')
+        for name in ('manifest.json', 'content.js', 'background.js', 'popup.html',
+                     'popup.js', 'popup.css', 'icon.svg'):
+            require(SAFARI_EXT+name in files
+                    and z.read(SAFARI_EXT+name) == (source_root/'SafariExtension'/'Resources'/name).read_bytes(),
+                    f'safari extension resource missing or differs: {name}')
+        require(plistlib.loads(z.read(SAFARI_EXT+'PrivacyInfo.xcprivacy')) == plistlib.loads((source_root/'SafariExtension'/'PrivacyInfo.xcprivacy').read_bytes()), 'safari extension: privacy manifest differs')
+        require(plistlib.loads(z.read(SAFARI_EXT+'Info.plist')).get('CFBundleIdentifier') == 'com.linguabridge.ai.interpreter.SafariExtension', 'safari extension: wrong bundle')
         require(z.read(ROOT+'ThirdPartyNotices.txt') == (source_root/'LinguaBridge/ThirdPartyNotices.txt').read_bytes(), 'notices differ')
         require(ROOT+'Assets.car' in files and files[ROOT+'Assets.car'].file_size > 0, 'compiled asset catalog missing or empty')
         # A framework may be statically linked by SwiftPM. Require any actually

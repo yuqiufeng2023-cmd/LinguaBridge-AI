@@ -57,6 +57,8 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
   private var safariSourceID = "auto"
   @AppStorage("safariTargetID", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
   private var safariTargetID = "zh-CN"
+  @AppStorage("safariProviderID", store: UserDefaults(suiteName: "group.com.linguabridge.ai.interpreter"))
+  private var safariProviderID = ""
   @AppStorage("textPageEngineV1") private var textPageEngineID = ""
   var embedded = false
   init(fontSize: Binding<Double>, embedded: Bool = false) {
@@ -268,9 +270,15 @@ private func appVersionLabel(bundle: Bundle = .main) -> String {
           Text("英语").tag("en-US")
         }
       }
-      Section("翻译引擎（共用）") {
-        LabeledContent("当前引擎", value: "\(store.current.name) · \(store.current.model.isEmpty ? "未设置模型" : store.current.model)")
-        Text("引擎与 API Key 在「翻译引擎」里管理，插件自动共用，无需重复填写；Key 只留在 App 里，不进网页。")
+      Section("插件翻译引擎（可单独选）") {
+        Picker("引擎", selection: $safariProviderID) {
+          Text("跟随主引擎（\(store.current.name)）").tag("")
+          ForEach(store.providers) { provider in
+            Text("\(provider.name) · \(provider.model.isEmpty ? "未设置模型" : provider.model)")
+              .tag(provider.id.uuidString)
+          }
+        }.onChange(of: safariProviderID) { _, _ in store.syncKeyboardSharedConfig() }
+        Text("引擎与 API Key 在「翻译引擎」里管理，这里只选插件用哪一个，无需重复填写；Key 只留在 App 里，不进网页。")
           .font(.caption).foregroundStyle(.secondary)
       }
       Section("怎么启用") {

@@ -32,8 +32,16 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     UserDefaults(suiteName: KeyboardCore.appGroup)
   }
 
+  private var providerConfig: KeyboardProviderConfig? {
+    // Plugin may pick its own engine (safariProviderJSON); empty = follow
+    // the main app engine published for the keyboard.
+    (shared?.string(forKey: "safariProviderJSON")
+      ?? shared?.string(forKey: KeyboardCore.providerJSONKey))
+      .flatMap(KeyboardProviderConfig.decode)
+  }
+
   private func configReply() -> [String: Any] {
-    let provider = shared?.string(forKey: KeyboardCore.providerJSONKey)
+    let provider = providerConfig
       .flatMap(KeyboardProviderConfig.decode)
     return [
       "ok": true,
@@ -62,8 +70,7 @@ final class SafariWebExtensionHandler: NSObject, NSExtensionRequestHandling {
     guard !texts.isEmpty, texts.count <= 20 else {
       return ["ok": false, "error": "没有可翻译的文字"]
     }
-    guard let config = shared?.string(forKey: KeyboardCore.providerJSONKey)
-      .flatMap(KeyboardProviderConfig.decode)
+    guard let config = providerConfig
     else {
       return ["ok": false, "error": "未找到引擎配置，请先打开 LinguaBridge 主 App 设置引擎"]
     }

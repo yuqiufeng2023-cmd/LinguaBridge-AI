@@ -14,7 +14,7 @@ async function init() {
   if (config && config.ok) {
     $("source").value = config.sourceID; $("target").value = config.targetID;
     $("engine").textContent = config.providerReady
-      ? `引擎：${config.providerName} · ${config.providerModel}（在主 App 设置）`
+      ? `引擎：${config.providerName} · ${config.providerModel}（在主 App 插件设置里选）`
       : "未找到引擎，请先打开主 App 设置";
   } else $("engine").textContent = "读取引擎失败，请打开主 App 后重试";
 }

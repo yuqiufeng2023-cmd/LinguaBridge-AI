@@ -24,6 +24,7 @@ def validate(app, source_root, experimental=False):
     source_root = pathlib.Path(source_root)
     extension = app / 'PlugIns' / 'BroadcastOCR.appex'
     keyboard = app / 'PlugIns' / 'KeyboardExtension.appex'
+    safari = app / 'PlugIns' / 'SafariExtension.appex'
     require(app.is_dir() and extension.is_dir() and keyboard.is_dir(), 'host app or embedded app extension missing')
     require({p.name for p in (app / 'PlugIns').iterdir() if p.name.endswith('.appex')} == {'BroadcastOCR.appex', 'KeyboardExtension.appex', 'SafariExtension.appex'}, 'unexpected embedded app extension set')
     group = None
@@ -53,6 +54,21 @@ def validate(app, source_root, experimental=False):
         require(current_group == group == EXPECTED_GROUP, 'App Group mismatch or differs from reviewed identifier')
         require(plist(bundle / 'PrivacyInfo.xcprivacy') == plist(source_root / name / 'PrivacyInfo.xcprivacy'),
                 f'{name}: missing or mismatched privacy manifest')
+    # Safari web extension is useless without its web resources; a missing
+    # Resources build phase once shipped an appex Safari would not list.
+    for name in ('manifest.json', 'content.js', 'background.js', 'popup.html',
+                 'popup.js', 'popup.css', 'icon.svg'):
+        bundled = safari / name
+        require(bundled.is_file() and bundled.stat().st_size > 0
+                and bundled.read_bytes() == (source_root / 'SafariExtension' / 'Resources' / name).read_bytes(),
+                f'safari extension resource missing or differs: {name}')
+    require(plist(safari / 'PrivacyInfo.xcprivacy') == plist(source_root / 'SafariExtension' / 'PrivacyInfo.xcprivacy'),
+            'safari extension: missing or mismatched privacy manifest')
+    safari_info = plist(safari / 'Info.plist')
+    require(safari_info.get('CFBundleIdentifier') == EXPECTED_HOST_ID + '.SafariExtension',
+            'safari extension: unexpected bundle identifier')
+    require((safari / 'SafariExtension').is_file() and (safari / 'SafariExtension').stat().st_size > 0,
+            'safari extension: executable missing or invalid')
     require((app / 'ThirdPartyNotices.txt').is_file() and (app / 'ThirdPartyNotices.txt').read_bytes() == (source_root / 'LinguaBridge' / 'ThirdPartyNotices.txt').read_bytes(), 'Third-party notices missing or changed')
     host = plist(app / 'Info.plist')
     child = plist(extension / 'Info.plist')

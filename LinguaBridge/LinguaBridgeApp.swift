@@ -720,6 +720,7 @@ enum KeyboardRevocationBarrierPolicy {
     // Shared-defaults refusal barrier: provider JSON removed and the
     // refusal marker set at this generation, verified by readback.
     shared.removeObject(forKey: "keyboardProviderJSON")
+    shared.removeObject(forKey: "safariProviderJSON")
     shared.set(generation, forKey: Self.keyboardAuthorizationRevokedGenerationKey)
     let defaultsVerified = KeyboardRevocationBarrierPolicy.sharedDefaultsBarrierVerified(
       providerJSONPresent: shared.string(forKey: "keyboardProviderJSON") != nil,
@@ -814,6 +815,22 @@ enum KeyboardRevocationBarrierPolicy {
         Self.writeKeyboardManifest(manifest)
       {
         shared.set(json, forKey: "keyboardProviderJSON")
+        // Safari plugin engine: separately selectable in plugin settings
+        // (safariProviderID in shared defaults); empty/unknown follows the
+        // main engine above. Same generation + mirrored credential version,
+        // key itself never enters the extension JS.
+        let safariID = shared.string(forKey: "safariProviderID") ?? ""
+        if let safari = providers.first(where: { $0.id.uuidString == safariID }),
+          safari.id != provider.id, let safariVersion = versions[safari.id] {
+          let safariPayload: [String: Any] = ["name": safari.name, "base": safari.base,
+            "model": safari.model, "mode": safari.mode.rawValue,
+            "providerID": safari.id.uuidString, "credentialVersion": safariVersion,
+            "authGeneration": generation, "appleOffline": false]
+          if let safariData = try? JSONSerialization.data(withJSONObject: safariPayload),
+            let safariJSON = String(data: safariData, encoding: .utf8) {
+            shared.set(safariJSON, forKey: "safariProviderJSON")
+          } else { shared.removeObject(forKey: "safariProviderJSON") }
+        } else { shared.removeObject(forKey: "safariProviderJSON") }
         shared.removeObject(forKey: Self.keyboardAuthorizationRevokedGenerationKey)
         Self.postKeyboardAuthorizationChanged()
         // A verified publish supersedes any recorded revocation
