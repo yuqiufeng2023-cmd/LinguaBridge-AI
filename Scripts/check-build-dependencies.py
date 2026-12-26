@@ -149,8 +149,8 @@ def check(root=ROOT, checkout=None):
     require(source_names(kb) == {p.name for p in (root/'KeyboardExtension').glob('*.swift')}, 'Keyboard source membership mismatch')
     require(kb['productType'] == 'com.apple.product-type.app-extension', 'Keyboard target type changed')
     embed = phase(app, 'PBXCopyFilesBuildPhase')
-    require({obj(key, 'PBXBuildFile')['fileRef'] for key in embed['files']} == {ext['productReference'], kb['productReference']}, 'Embedded app extensions mismatch')
-    require({obj(key, 'PBXTargetDependency')['target'] for key in app['dependencies']} == {ext_id, kb_id}, 'App extension dependencies mismatch')
+    require({obj(key, 'PBXBuildFile')['fileRef'] for key in embed['files']} == {ext['productReference'], kb['productReference'], safari['productReference']}, 'Embedded app extensions mismatch')
+    require({obj(key, 'PBXTargetDependency')['target'] for key in app['dependencies']} == {ext_id, kb_id, safari_id}, 'App extension dependencies mismatch')
     all_configs = {key for key,value in objects.items() if value.get('isa') == 'XCBuildConfiguration'}
     used_configs = set()
     def configurations(target):
@@ -196,7 +196,7 @@ def check(root=ROOT, checkout=None):
             else:
                 require(config.get('TEST_HOST') == '$(BUILT_PRODUCTS_DIR)/LinguaBridge.app/LinguaBridge' and config.get('BUNDLE_LOADER') == '$(TEST_HOST)', 'Native test host settings changed')
         if target is app: require(configs['Debug'].get('ENABLE_TESTABILITY') == 'YES', 'App Debug testability missing')
-    require(len(all_configs) == 10 and used_configs == all_configs, 'Unexpected build configuration count')
+    require(len(all_configs) == 12 and used_configs == all_configs, 'Unexpected build configuration count')
     require(native['productType'] == 'com.apple.product-type.bundle.unit-test', 'Native XCTest target type changed')
     require(len(native['dependencies']) == 1 and obj(native['dependencies'][0], 'PBXTargetDependency')['target'] == app_id, 'Native test host dependency missing')
     require(source_names(native) == {p.name for p in (root/'NativeTests').glob('*.swift')} == {'ProductionModuleTests.swift'}, 'Native test source membership mismatch')
