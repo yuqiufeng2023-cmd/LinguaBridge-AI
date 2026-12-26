@@ -25,7 +25,7 @@ def validate(app, source_root, experimental=False):
     extension = app / 'PlugIns' / 'BroadcastOCR.appex'
     keyboard = app / 'PlugIns' / 'KeyboardExtension.appex'
     require(app.is_dir() and extension.is_dir() and keyboard.is_dir(), 'host app or embedded app extension missing')
-    require({p.name for p in (app / 'PlugIns').iterdir() if p.name.endswith('.appex')} == {'BroadcastOCR.appex', 'KeyboardExtension.appex'}, 'unexpected embedded app extension set')
+    require({p.name for p in (app / 'PlugIns').iterdir() if p.name.endswith('.appex')} == {'BroadcastOCR.appex', 'KeyboardExtension.appex', 'SafariExtension.appex'}, 'unexpected embedded app extension set')
     group = None
     for name, bundle, kind in [('LinguaBridge', app, 'APPL'), ('BroadcastOCR', extension, 'XPC!'), ('KeyboardExtension', keyboard, 'XPC!')]:
         expected_name = 'Info-SCK-Experimental.plist' if name == 'LinguaBridge' and experimental else 'Info.plist'
